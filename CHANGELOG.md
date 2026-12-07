@@ -6,6 +6,29 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Added
+
+- `rustmc_core::ad`, reverse-mode automatic differentiation for log densities written
+  as ordinary Rust. Write the density once, generic over `ad::Real`; evaluate it with
+  `f64` for a value, or with `ad::Var` on an `ad::Tape` (`Tape::gradient`,
+  `ad::value_and_gradient`) for the value and its gradient. `Real::from_parts` records
+  a term whose value and partials you computed yourself as one node, so a vectorized
+  likelihood over thousands of rows can be one node whose parents are the parameters;
+  `ad::sum`, `ad::dot` and `ad::dot_rr` are built on it. `ad::check_gradient` compares
+  a gradient with finite differences. A density written this way can be sampled
+  today through a hand-written `target::LogDensity`; there is no model API on top of
+  it yet. In code generic over `R: Real`, write `z * -0.5` rather than `-0.5 * z`,
+  because Rust cannot carry `f64 * R` from the trait to its users. On a 300-row
+  logistic regression and a Gaussian regression with an inferred scale, values and
+  gradients agree with the graph evaluator's to within 1e-14 relative
+  (`rust_core/tests/ad_reference.rs`), and NUTS on an `ad` density of the exactness
+  gate's conjugate regression passes the gate (`rust_core/tests/ad_sampler.rs`).
+- Internal special functions the `ad` module uses: erf, erfc and the scaled erfcx
+  (Cody's rational approximations), the standard normal distribution function, its
+  logarithm and that logarithm's derivative, trigamma, and a shifted log-sum-exp. They
+  match mpmath to within 5e-16 relative for erf, erfc and the normal functions,
+  including `ln Φ(-40)` and its slope, and 3e-15 for trigamma.
+
 ### Fixed
 
 - `numerics::ln_gamma` returned infinity for positive arguments below about 6e-307
