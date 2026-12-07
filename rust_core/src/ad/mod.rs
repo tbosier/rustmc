@@ -60,6 +60,12 @@
 //!
 //! - In code generic over `R: Real`, write `z * -0.5`, not `-0.5 * z`. See
 //!   [`Real`] for why.
+//! - Pass the function to [`Tape::gradient`] as a closure written in the
+//!   call, as above (`|b| log_density(b, &x, &y)`). A closure bound to a
+//!   name first, or a generic `fn` passed by name, does not get the
+//!   signature that works for every tape lifetime, and the call fails to
+//!   compile with a lifetime error ("one type is more general than the
+//!   other", or "implementation of `FnOnce` is not general enough").
 //! - A tape is for one thread. Give each chain its own.
 //! - Partials are formed before the adjoint that multiplies them is known,
 //!   so a composition whose exact gradient is representable can still

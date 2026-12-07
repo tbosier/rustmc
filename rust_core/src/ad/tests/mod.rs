@@ -521,7 +521,7 @@ fn erf_and_erfc_match_mpmath_to_a_few_ulp() {
         let (erf, d_erf) = on_tape(Unary::Erf, x);
         let (erfc, d_erfc) = on_tape(Unary::Erfc, x);
         worst[0] = worst[0].max(check("erf", x, erf, row[1], 4e-16));
-        worst[1] = worst[1].max(check("erfc", x, erfc, row[2], 1e-15));
+        worst[1] = worst[1].max(check("erfc", x, erfc, row[2], 5e-16));
         worst[2] = worst[2].max(check("d erf", x, d_erf, row[3], 4e-16));
         assert_eq!(d_erfc, -d_erf);
     }
@@ -538,10 +538,10 @@ fn the_normal_distribution_function_matches_mpmath_in_both_tails() {
         let x = row[0];
         let (cdf, pdf) = on_tape(Unary::NormalCdf, x);
         let (log_cdf, mills) = on_tape(Unary::NormalLogCdf, x);
-        worst[0] = worst[0].max(check("Phi", x, cdf, row[1], 2e-15));
-        worst[1] = worst[1].max(check("ln Phi", x, log_cdf, row[2], 2e-15));
-        worst[2] = worst[2].max(check("phi", x, pdf, row[3], 1e-15));
-        worst[3] = worst[3].max(check("phi / Phi", x, mills, row[4], 2e-15));
+        worst[0] = worst[0].max(check("Phi", x, cdf, row[1], 5e-16));
+        worst[1] = worst[1].max(check("ln Phi", x, log_cdf, row[2], 5e-16));
+        worst[2] = worst[2].max(check("phi", x, pdf, row[3], 5e-16));
+        worst[3] = worst[3].max(check("phi / Phi", x, mills, row[4], 5e-16));
     }
     println!(
         "normal worst relative errors: Phi {:e}, ln Phi {:e}, phi {:e}, phi / Phi {:e}",
@@ -555,25 +555,24 @@ fn trigamma_matches_mpmath_and_the_gamma_family_is_within_its_documented_accurac
     for row in GAMMA {
         let x = row[0];
         let (digamma, trigamma) = on_tape(Unary::Digamma, x);
-        worst[2] = worst[2].max(check("trigamma", x, trigamma, row[3], 4e-15));
+        worst[2] = worst[2].max(check("trigamma", x, trigamma, row[3], 3e-15));
         // numerics::digamma truncates its series after the x^-6 term at
-        // x >= 8, about 2.5e-10 absolute (scale by max(1, |psi|)).
+        // x >= 8: up to 2.4e-10 absolute (scaled by max(1, |psi|)).
         let scale = row[2].abs().max(1.0);
         let digamma_error = (digamma - row[2]).abs() / scale;
         assert!(
-            digamma_error < 1e-9,
+            digamma_error < 3e-10,
             "digamma at {x}: {digamma} against {}",
             row[2]
         );
         worst[1] = worst[1].max(digamma_error);
         if x > 0.0 {
-            // numerics::ln_gamma is Lanczos with about 2e-10 accuracy, and
-            // +inf at and below 0 by design.
+            // numerics::ln_gamma (Lanczos) is +inf at and below 0 by design.
             let (ln_gamma, d_ln_gamma) = on_tape(Unary::LnGamma, x);
             let scale = row[1].abs().max(1.0);
             let error = (ln_gamma - row[1]).abs() / scale;
             assert!(
-                error < 1e-9,
+                error < 1e-12,
                 "ln_gamma at {x}: {ln_gamma} against {}",
                 row[1]
             );

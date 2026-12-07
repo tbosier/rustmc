@@ -134,12 +134,19 @@ pub trait Real:
     fn softplus(self) -> Self;
     /// `ln Γ(x)` for `x > 0`; `+inf` at and below 0.
     ///
-    /// The value is `crate::numerics::ln_gamma`, a Lanczos approximation
-    /// accurate to about 1e-10 absolute, and the derivative is
-    /// [`digamma`](Self::digamma).
+    /// The value is the crate's Lanczos approximation, within 4e-13 of
+    /// mpmath at the points the tests check (relative where the value
+    /// exceeds 1, absolute below). The derivative is
+    /// [`digamma`](Self::digamma), which is less accurate than that.
     fn ln_gamma(self) -> Self;
     /// The digamma function ψ(x) = d/dx ln Γ(x), with derivative the trigamma
     /// function. NaN at the poles 0, -1, -2, ...
+    ///
+    /// The value is the crate's existing series, off by up to about 2.4e-10
+    /// absolute below x = 8. That error changes with the number of
+    /// recurrence steps, so the value jumps by about 1.5e-10 at each positive
+    /// integer. The derivative, trigamma, is within 3e-15 relative of mpmath
+    /// at the points the tests check.
     fn digamma(self) -> Self;
     /// The error function.
     fn erf(self) -> Self;
