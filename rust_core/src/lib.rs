@@ -1,3 +1,4 @@
+pub mod ad;
 mod adaptation;
 pub mod autodiff;
 pub mod bayesian_ar;
