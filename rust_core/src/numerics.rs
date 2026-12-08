@@ -479,7 +479,16 @@ pub(crate) fn tanh_slope(a: f64) -> f64 {
 /// constant in `b`; forming `0 * ln(0)` would give a false NaN.
 #[inline]
 pub(crate) fn pow_derivatives(a: f64, b: f64, value: f64, log_a: f64) -> (f64, f64) {
-    let da = if b == 0.0 { 0.0 } else { b * a.powf(b - 1.0) };
+    let da = if b == 0.0 {
+        0.0
+    } else if b.abs() > 9007199254740992.0 && a != 0.0 && a.is_finite() {
+        // Above 2^53, `b - 1` is not representable and can round to an
+        // integer of the wrong parity, which flips the sign of `a^(b-1)` for
+        // a negative base. `a^b / a` has the right sign.
+        b * (value / a)
+    } else {
+        b * a.powf(b - 1.0)
+    };
     let db = if a == 0.0 && b > 0.0 {
         0.0
     } else {
@@ -599,20 +608,28 @@ pub fn ln_gamma(x: f64) -> f64 {
         -0.000005395239384953,
     ];
     let y = x;
-    let tmp = y + 5.5;
-    let tmp = tmp - (y + 0.5) * tmp.ln();
+    let shifted = y + 5.5;
+    let tmp = shifted - (y + 0.5) * shifted.ln();
     let mut ser = 1.000000000190015f64;
     for (i, &c) in coeffs.iter().enumerate() {
         ser += c / (y + 1.0 + i as f64);
     }
     let scale = std::f64::consts::TAU.sqrt() * ser;
     let ratio = scale / y;
-    if ratio.is_finite() {
-        ratio.ln() - tmp
+    // Below about 6e-307 the ratio overflows although its logarithm (about
+    // -ln x) is ordinary.
+    let log_ratio = if ratio.is_finite() {
+        ratio.ln()
     } else {
-        // Below about 1e-308 the ratio overflows although its logarithm
-        // (about -ln x) is ordinary.
-        scale.ln() - y.ln() - tmp
+        scale.ln() - y.ln()
+    };
+    if tmp.is_finite() {
+        log_ratio - tmp
+    } else {
+        // Above about 2.556e305, (x + 0.5) ln(x + 5.5) overflows before the
+        // subtraction brings it back into range. Factor out x + 0.5, using
+        // x + 5.5 = (x + 0.5) + 5.
+        (y + 0.5) * (shifted.ln() - 1.0) - 5.0 + log_ratio
     }
 }
 
@@ -689,10 +706,17 @@ mod tests {
             }
         }
         // `derivatives` keeps the formula it had before it was routed through
-        // `pow_derivatives`.
+        // `pow_derivatives`, except above 2^53, where `b - 1` is inexact and
+        // the base derivative goes through `a^b / a` instead.
         for &a in &points {
             for &b in &points {
-                let da = if b == 0.0 { 0.0 } else { b * a.powf(b - 1.0) };
+                let da = if b == 0.0 {
+                    0.0
+                } else if b.abs() > 9007199254740992.0 && a != 0.0 && a.is_finite() {
+                    b * (a.powf(b) / a)
+                } else {
+                    b * a.powf(b - 1.0)
+                };
                 let db = if a == 0.0 && b > 0.0 {
                     0.0
                 } else {
@@ -771,6 +795,39 @@ mod tests {
             }
             let old = (std::f64::consts::TAU.sqrt() * ser / x).ln() - tmp;
             assert_eq!(ln_gamma(x).to_bits(), old.to_bits(), "{x}");
+        }
+    }
+
+    #[test]
+    fn ln_gamma_is_finite_wherever_its_value_is() {
+        // mpmath at 60 digits: loggamma(2.558e305) = 1.7962984030516992e308,
+        // inside the f64 range, but (x + 0.5) ln(x + 5.5) alone is not.
+        let value = ln_gamma(2.558e305);
+        let expected = 1.7962984030516992e308;
+        assert!((value - expected).abs() <= 1e-15 * expected, "{value}");
+        // Past about 2.55998e305 the value itself leaves the range.
+        assert_eq!(ln_gamma(2.56e305), f64::INFINITY);
+        assert_eq!(ln_gamma(f64::MAX), f64::INFINITY);
+    }
+
+    #[test]
+    fn the_pow_base_derivative_keeps_its_sign_when_the_exponent_is_huge() {
+        // d/da a^b = b a^(b - 1). At a = -1 and an even b above 2^53,
+        // b - 1 rounds to an even integer, so a^(b - 1) came out +1 instead
+        // of -1.
+        let b = 9007199254740994.0; // 2^53 + 2
+        let (da, _) = pow_derivatives(-1.0, b, (-1.0f64).powf(b), (-1.0f64).ln());
+        assert_eq!(da, -b);
+        let (da, _) = pow_adjoints(1.0, -1.0, b, (-1.0f64).powf(b));
+        assert_eq!(da, -b);
+        // Odd b: a^b = -1, a^(b - 1) = 1.
+        let b = 9007199254740993.0 * 2.0 + 1.0; // rounds to an even value
+        let (da, _) = pow_derivatives(-1.0, b, (-1.0f64).powf(b), (-1.0f64).ln());
+        assert_eq!(da, b * (-1.0f64).powf(b) / -1.0);
+        // Below 2^53 the old expression is kept, to the bit.
+        for (a, b) in [(-1.5f64, 3.0f64), (2.0, 0.5), (0.3, -2.25), (-2.0, 1e15)] {
+            let (da, _) = pow_derivatives(a, b, a.powf(b), a.ln());
+            assert_eq!(da.to_bits(), (b * a.powf(b - 1.0)).to_bits(), "{a} {b}");
         }
     }
 
