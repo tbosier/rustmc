@@ -1,12 +1,70 @@
-//! `PathfinderResult`: the Python view of a core `ModelPathfinder`.
+//! `PathfinderResult`: the Python view of a core `ModelPathfinder`, and the
+//! `init=` argument the sampling entry points share.
 use crate::generic_results;
 use numpy::{IntoPyArray, PyArray1};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rustmc_core::model::ModelPathfinder;
+use rustmc_core::pathfinder::PathfinderConfig;
 use rustmc_core::psis::TailFit;
 use std::sync::Arc;
+
+/// How chains start: at random (`None`), at the caller's positions, or at
+/// Pathfinder draws (`"pathfinder"`).
+pub(crate) enum Init {
+    Random,
+    Positions(Vec<Vec<f64>>),
+    Pathfinder,
+}
+
+impl Init {
+    pub(crate) fn parse(value: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let Some(value) = value else {
+            return Ok(Self::Random);
+        };
+        if value.is_none() {
+            return Ok(Self::Random);
+        }
+        if let Ok(text) = value.extract::<String>() {
+            return match text.as_str() {
+                "pathfinder" => Ok(Self::Pathfinder),
+                _ => Err(PyValueError::new_err(format!(
+                    "init must be None, \"pathfinder\", or one unconstrained vector per chain; \
+                     got {text:?}"
+                ))),
+            };
+        }
+        // As pyo3's own argument extraction does, an error of exactly type
+        // TypeError gets the argument's name, and any other error (an
+        // OverflowError from a huge int, or a TypeError subclass) passes
+        // through unchanged.
+        let py = value.py();
+        match value.extract::<Vec<Vec<f64>>>() {
+            Ok(positions) => Ok(Self::Positions(positions)),
+            Err(error) if error.get_type(py).is(py.get_type::<PyTypeError>()) => {
+                let remapped = PyTypeError::new_err(format!(
+                    "argument 'init': expected None, \"pathfinder\", or one unconstrained \
+                     vector per chain ({error})"
+                ));
+                remapped.set_cause(py, error.cause(py));
+                Err(remapped)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Pathfinder settings for `init="pathfinder"`: Stan's defaults with the
+/// fit's seed and thread count. Pathfinder's streams are keyed apart from
+/// the sampler's, so sharing the seed does not correlate them.
+pub(crate) fn init_config(seed: u64, threads: usize) -> PathfinderConfig {
+    PathfinderConfig {
+        seed,
+        num_threads: threads,
+        ..Default::default()
+    }
+}
 
 /// Draws and diagnostics of a Pathfinder run, from
 /// `CompiledModel.pathfinder()`.

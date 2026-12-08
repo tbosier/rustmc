@@ -579,7 +579,11 @@ Notes:
 - `init` supplies starting positions. With `None`, each chain starts at its own random
   point, uniform on (-2, 2) in unconstrained coordinates, as Stan does. A start whose
   log density or gradient is not finite is redrawn; if none of 100 draws works, the
-  origin is tried, and failing that `sample()` asks for `init`.
+  origin is tried, and failing that `sample()` asks for `init`. A list (or tuple, or
+  2-D array) gives one unconstrained vector per chain. `init="pathfinder"` starts each chain at a draw of
+  a [Pathfinder](#compiledmodelpathfinder) run on the same data, with the default
+  Pathfinder settings and this call's `seed` and `threads`. `CompiledModel.sample()`
+  accepts the same values.
 - Chain `c` draws from a stream derived from `seed` and `c` through separate mixing
   rounds, so neither neighbouring seeds nor any fixed offset of the seed reproduce
   another fit's chains.
@@ -636,12 +640,13 @@ found = compiled.pathfinder(
 
 Returns a `PathfinderResult`: draws from a normal approximation to the posterior,
 found without sampling, and the diagnostics that say whether to trust them. Use it
-for a quick first look at a model. It is not a replacement for `sample()`: on the
-models below it is accurate for some and far off for others. Every far-off unimodal
-case measured below got a warning, from a k-hat above the threshold or, in one case,
-from a k-hat that could not be estimated. But k-hat only sees how each draw compares with
-the approximation that produced it. It cannot flag a mode that no path found, nor
-wrong mass between modes that different paths found (see below).
+for a quick first look at a model, or for chain starts (`init="pathfinder"`). It is
+not a replacement for `sample()`: on the models below it is accurate for some and far
+off for others. Every far-off unimodal case measured below got a warning, from a k-hat
+above the threshold or, in one case, from a k-hat that could not be estimated. But
+k-hat only sees how each draw compares with the approximation that produced it. It
+cannot flag a mode that no path found, nor wrong mass between modes that different
+paths found (see below).
 
 Pathfinder (Zhang, Carpenter, Gelman and Vehtari, JMLR 2022) runs L-BFGS on the
 negative log density from `num_paths` random starts. At each L-BFGS iterate it forms
@@ -799,6 +804,33 @@ This implementation differs from Stan's in these ways:
   evaluates at most 40 points; Stan allows 20 iterations and up to 10 restarts.
 - The PSIS tail holds `ceil(min(0.2 S, 3 sqrt(S)))` ratios, as ArviZ and loo do; Stan
   rounds down, so at 4000 draws it fits 189 where this fits 190.
+
+### `init="pathfinder"`
+
+`sample(..., init="pathfinder")` runs Pathfinder with the default settings and the
+call's `seed` and `threads`, then starts each chain at a returned draw where the log
+density and its gradient are finite, the condition the sampler puts on any start,
+using a different draw for each chain while there are enough. It raises `ValueError`
+if no draw qualifies. The sampler's size limits are checked before Pathfinder runs.
+The sampler's own streams are unchanged, so the default `init=None` behaves exactly as
+before. The Pathfinder run costs log density evaluations of its own, from about 5,000
+for a small regression to about 120,000 for centered eight schools, and the table
+below does not weigh that cost against the gain.
+
+Better starts help only when the random starts are the problem. With `warmup=200`,
+4 chains, and seeds 1 to 5, compared with the default starts:
+
+| Model | Warmup divergences (default / Pathfinder) | Post-warmup divergences | Lowest bulk ESS, mean over seeds |
+|-------|------|------|------|
+| Logistic regression | 54 / 44 | 0 / 0 | 2008 / 2109 |
+| Centered eight schools | 159 / 155 | 231 / 259 | 105 / 125 |
+| Non-centered eight schools | 115 / 123 | 9 / 3 | 2387 / 2358 |
+| 50-dimensional AR(1) Gaussian | 92 / 83 | 0 / 0 | 1099 / 1126 |
+| Narrow Gaussian far from the origin | 291 / 92 | 0 / 0 | 3957 / 6365 |
+
+Only the last model, whose posterior is far from where random starts land, gains
+clearly. The other differences are within what five seeds can resolve. Pathfinder
+starts do not fix a funnel: centered eight schools still diverges after warmup.
 
 ## `rmc.batch_sample()`
 

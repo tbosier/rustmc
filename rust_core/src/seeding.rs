@@ -115,8 +115,7 @@ mod tests {
 
     #[test]
     fn pathfinder_streams_avoid_the_sampler_chains_on_the_same_seed() {
-        // A Pathfinder run and a fit of the same model are often given the
-        // same seed.
+        // `init="pathfinder"` hands Pathfinder the fit's own seed.
         // Paths and chains are keyed per index; the resampling is one stream.
         let mut seeds = vec![stream_seed(42, PATHFINDER_RESAMPLE_SEED_DOMAIN)];
         for index in 0..64 {

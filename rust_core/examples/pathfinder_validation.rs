@@ -1,18 +1,20 @@
 //! Pathfinder validation report: how close its approximations come to exact
-//! Gaussian moments and to long NUTS reference runs, and what k-hat says
-//! about each.
+//! Gaussian moments and to long NUTS reference runs, what k-hat says about
+//! each, and whether starting NUTS from Pathfinder draws changes a short
+//! warmup.
 //!
 //! ```text
 //! cargo run --release -p rustmc_core --example pathfinder_validation [section...]
 //! ```
 //!
-//! Sections: `gaussian`, `reference`; both by default.
+//! Sections: `gaussian`, `reference`, `init`; all three by default.
 
 #[path = "../tests/pathfinder_support/mod.rs"]
 mod support;
 
+use rustmc_core::diagnostics::compute_diagnostics;
 use rustmc_core::pathfinder::{pathfinder, PathfinderConfig, PathfinderResult};
-use rustmc_core::sampler::SamplerConfig;
+use rustmc_core::sampler::{SampleResult, SamplerConfig};
 use rustmc_core::target::{sample_target, LogDensity};
 use support::*;
 
@@ -24,6 +26,9 @@ fn main() {
     }
     if run("reference") {
         reference();
+    }
+    if run("init") {
+        init();
     }
 }
 
@@ -311,4 +316,100 @@ fn reference() {
         &funnel_labels,
         &exact,
     );
+}
+
+/// Warmup outcomes from random and Pathfinder starts.
+fn init() {
+    println!("\n== NUTS warmup=200 from random starts vs Pathfinder starts ==");
+    println!(
+        "{:<34} {:<10} {:>5} {:>10} {:>10} {:>10} {:>10} {:>9}",
+        "model", "init", "seed", "warm div", "draw div", "min ESS", "max R-hat", "pf evals"
+    );
+    let logistic = LogisticRegression::simulated(200, 5, 17);
+    let centered = EightSchools { centered: true };
+    let noncentered = EightSchools { centered: false };
+    let ar1 = CorrelatedGaussian::ar1(50, 0.9);
+    let offset = DiagonalGaussian {
+        mean: (0..20).map(|i| 50.0 + i as f64).collect(),
+        sd: (0..20).map(|i| 0.01 * (1.0 + i as f64)).collect(),
+    };
+    let models: Vec<(&str, &dyn LogDensity)> = vec![
+        ("logistic regression", &logistic),
+        ("eight schools centered", &centered),
+        ("eight schools non-centered", &noncentered),
+        ("AR(1) Gaussian n=50", &ar1),
+        ("narrow Gaussian far from origin", &offset),
+    ];
+    for (name, target) in models {
+        let mut totals = [(0usize, 0usize, 0.0f64); 2];
+        for seed in 1..=5u64 {
+            let config = SamplerConfig {
+                num_chains: 4,
+                num_warmup: 200,
+                num_draws: 1000,
+                seed,
+                show_progress: false,
+                ..Default::default()
+            };
+            for (index, label) in ["random", "pathfinder"].iter().enumerate() {
+                let (fit, evals): (SampleResult, usize) = if index == 0 {
+                    (sample_target(target, config.clone(), None).unwrap(), 0)
+                } else {
+                    let pf_config = PathfinderConfig {
+                        seed,
+                        ..Default::default()
+                    };
+                    let (fit, found) = rustmc_core::pathfinder::sample_target_with_pathfinder_init(
+                        target,
+                        config.clone(),
+                        &pf_config,
+                    )
+                    .unwrap();
+                    (fit, found.paths.iter().map(|p| p.evaluations.total()).sum())
+                };
+                let warm_div: usize = fit
+                    .transitions
+                    .iter()
+                    .flatten()
+                    .filter(|t| t.is_warmup && t.divergent)
+                    .count();
+                let draw_div = fit
+                    .transitions
+                    .iter()
+                    .flatten()
+                    .filter(|t| !t.is_warmup && t.divergent)
+                    .count();
+                let report = compute_diagnostics(
+                    &fit.samples,
+                    &fit.param_names,
+                    &fit.accept_rates,
+                    draw_div,
+                );
+                let min_ess = report
+                    .params
+                    .iter()
+                    .map(|p| p.ess_bulk)
+                    .fold(f64::INFINITY, f64::min);
+                let max_rhat = report.params.iter().map(|p| p.r_hat).fold(0.0, f64::max);
+                totals[index].0 += warm_div;
+                totals[index].1 += draw_div;
+                totals[index].2 += min_ess;
+                println!(
+                    "{:<34} {:<10} {:>5} {:>10} {:>10} {:>10.0} {:>10.3} {:>9}",
+                    name, label, seed, warm_div, draw_div, min_ess, max_rhat, evals
+                );
+            }
+        }
+        for (index, label) in ["random", "pathfinder"].iter().enumerate() {
+            println!(
+                "{:<34} {:<10} {:>5} {:>10} {:>10} {:>10.0}",
+                name,
+                label,
+                "sum",
+                totals[index].0,
+                totals[index].1,
+                totals[index].2 / 5.0
+            );
+        }
+    }
 }

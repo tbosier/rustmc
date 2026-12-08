@@ -152,3 +152,65 @@ def test_a_non_finite_start_fails_only_its_path():
     assert not paths[0]["succeeded"] and "supplied init" in paths[0]["error"]
     assert paths[1]["succeeded"]
     assert [w["code"] for w in found.warnings()] == ["path_failed"]
+
+
+@pytest.mark.parametrize("entry", ["compiled", "module"])
+def test_sampling_can_start_from_pathfinder(entry):
+    b = builder()
+    options = dict(chains=4, draws=1500, warmup=200, seed=11, show_progress=False)
+    if entry == "compiled":
+        run = lambda **kw: b.compile().sample(DATA, **options, **kw)  # noqa: E731
+    else:
+        run = lambda **kw: r.sample(b.build(), DATA, **options, **kw)  # noqa: E731
+    fit = run(init="pathfinder")
+    (row,) = fit.diagnostics()
+    assert row["r_hat"] < 1.01
+    assert abs(row["mean"] - EXACT_MEAN) < 4 * row["mcse_mean"]
+    assert abs(row["std"] / EXACT_SD - 1) < 0.1
+    # Omitting init still means init=None (seeded random starts), which
+    # differs from the Pathfinder starts.
+    default = run()
+    np.testing.assert_array_equal(default.get_samples()["beta"], run(init=None).get_samples()["beta"])
+    assert not np.array_equal(default.get_samples()["beta"], fit.get_samples()["beta"])
+    with pytest.raises(ValueError, match="pathfinder"):
+        run(init="pathfinde")
+    with pytest.raises(TypeError, match="argument 'init'"):
+        run(init=5)
+    # Errors other than TypeError pass through as they did before init
+    # accepted strings.
+    with pytest.raises(OverflowError):
+        run(init=[[10**1000]] * 4)
+    # init is converted before the other options are checked, as before.
+    with pytest.raises(OverflowError):
+        r.sample(b.build(), DATA, chains=4, draws=0, init=[[10**1000]] * 4)
+
+    # A TypeError subclass raised while converting a coordinate keeps its type.
+    class Unconvertible(TypeError):
+        pass
+
+    class Coordinate:
+        def __float__(self):
+            raise Unconvertible("no float here")
+
+    with pytest.raises(Unconvertible):
+        run(init=[[Coordinate()]] * 4)
+    # Tuples and arrays of positions are accepted, as before.
+    starts = [[0.1]] * 4
+    np.testing.assert_array_equal(
+        run(init=tuple(starts)).get_samples()["beta"], run(init=np.array(starts)).get_samples()["beta"]
+    )
+
+
+def test_pathfinder_starts_have_a_finite_gradient():
+    # sqrt(sigmoid(2000 x)) has a finite value but a NaN gradient for x well
+    # below 0, so some Pathfinder draws can be scored but cannot start a
+    # chain. They used to be taken as starts, and the sampler refused them.
+    b = r.ModelBuilder()
+    x = b.normal_prior("x", 0.0, 1.0)
+    b.potential("kink", (x * 2000.0).sigmoid().sqrt() * 1e-8)
+    compiled = b.compile()
+    for seed in (1, 2, 3):
+        fit = compiled.sample(
+            {}, chains=4, draws=200, warmup=200, seed=seed, init="pathfinder", show_progress=False
+        )
+        assert len(fit.get_samples()["x"]) == 800
