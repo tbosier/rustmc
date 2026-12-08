@@ -369,7 +369,8 @@ pub(crate) fn sample_inverse_gamma<R: Rng + ?Sized>(
     Ok(variance)
 }
 
-/// Width, on the log scale, of the slice sampler's first bracket.
+/// Width of the slice sampler's first bracket on its unbounded coordinate,
+/// `log q` for a positive parameter.
 const SLICE_WIDTH: f64 = 1.0;
 
 /// Most brackets the slice sampler may step out across, over both sides
@@ -400,21 +401,38 @@ where
     R: Rng + ?Sized,
     F: FnMut(f64) -> f64,
 {
-    let numerical = |message: &str| BayesianForecastError::NumericalFailure(message.into());
     // A point whose parameter overflows or underflows lands outside every slice.
-    let mut log_target = |log_value: f64| {
+    let log_target = |log_value: f64| {
         let value = log_value.exp();
         if !value.is_finite() || value <= 0.0 {
             return f64::NEG_INFINITY;
         }
-        let density = log_density(value) + log_value;
+        log_density(value) + log_value
+    };
+    slice_step(current.ln(), log_target, rng).map(f64::exp)
+}
+
+/// One slice-sampling step from `start` on an unbounded coordinate whose log
+/// density, up to a constant, is `log_target`. A `NaN` from `log_target`
+/// counts as `-inf`. Returns the new coordinate.
+fn slice_step<R, F>(
+    start: f64,
+    mut log_target: F,
+    rng: &mut R,
+) -> Result<f64, BayesianForecastError>
+where
+    R: Rng + ?Sized,
+    F: FnMut(f64) -> f64,
+{
+    let numerical = |message: &str| BayesianForecastError::NumericalFailure(message.into());
+    let mut log_target = |point: f64| {
+        let density = log_target(point);
         if density.is_nan() {
             f64::NEG_INFINITY
         } else {
             density
         }
     };
-    let start = current.ln();
     let height = log_target(start);
     if !height.is_finite() {
         return Err(numerical(
@@ -444,7 +462,7 @@ where
     for _ in 0..SLICE_MAX_SHRINKS {
         let proposal = left + rng.gen::<f64>() * (right - left);
         if log_target(proposal) >= level {
-            return Ok(proposal.exp());
+            return Ok(proposal);
         }
         if proposal < start {
             left = proposal;
