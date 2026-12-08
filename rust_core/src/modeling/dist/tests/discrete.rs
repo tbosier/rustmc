@@ -309,6 +309,17 @@ fn counts_take_integer_types_and_reject_fractions() {
     // A count above 2^53 is not representable exactly.
     let g: f64 = poisson(u64::MAX, 2.5);
     assert_eq!(g, f64::NEG_INFINITY);
+    // Including just above it, where the integer would round to 2^53 if
+    // converted before the check; 2^53 itself is exact and allowed.
+    let limit = 1u64 << 53;
+    let above: f64 = poisson(limit + 1, 2.5);
+    assert_eq!(above, f64::NEG_INFINITY);
+    let at: f64 = poisson(limit, 2.5);
+    assert!(at.is_finite());
+    let trials_above: f64 = binomial(limit, limit + 1, 1.0);
+    assert!(trials_above.is_nan());
+    let signed_above: f64 = poisson(limit as i64 + 1, 2.5);
+    assert_eq!(signed_above, f64::NEG_INFINITY);
 }
 
 #[test]

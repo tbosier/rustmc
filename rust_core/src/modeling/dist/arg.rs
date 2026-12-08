@@ -136,23 +136,23 @@ pub trait Counts: sealed::SealedCounts {
 }
 
 /// Above this a count is not held exactly by an `f64`.
-const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
+const MAX_EXACT: u64 = 1 << 53;
 
+// The bound is checked on the integer: converted first, 2^53 + 1 would
+// round to 2^53 and pass.
 fn exact_unsigned(c: u64) -> f64 {
-    let v = c as f64;
-    if v > MAX_EXACT {
+    if c > MAX_EXACT {
         f64::NAN
     } else {
-        v
+        c as f64
     }
 }
 
 fn exact_signed(c: i64) -> f64 {
-    let v = c as f64;
-    if v.abs() > MAX_EXACT {
+    if c.unsigned_abs() > MAX_EXACT {
         f64::NAN
     } else {
-        v
+        c as f64
     }
 }
 
