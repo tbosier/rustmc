@@ -4,6 +4,7 @@ use crate::data_input::{data_inputs_from_maps, parse_data_dict, Data1d, Data2d};
 use crate::fit_result::FitResult;
 use crate::model_artifact;
 use crate::model_error;
+use crate::pathfinder::PyPathfinderResult;
 use crate::sampling::SamplerOptions;
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::PyValueError;
@@ -12,6 +13,7 @@ use pyo3::types::PyDict;
 use rustmc_core::data::{DataBinding as CoreDataBinding, DataInputs, MatrixBinding};
 use rustmc_core::graph::Graph;
 use rustmc_core::model::GraphModel;
+use rustmc_core::pathfinder::PathfinderConfig;
 use rustmc_core::sampler::{BatchSeedPolicy, BoundBatchOptions};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -267,6 +269,59 @@ impl PyCompiledModel {
             .allow_threads(|| model.sample(binding, config, init))
             .map_err(model_error)?;
         Ok(FitResult::new(fit))
+    }
+
+    /// Pathfinder variational inference on one dataset; see the API
+    /// reference for the arguments, which mirror Stan's.
+    #[pyo3(signature = (data, num_paths=4, draws=1000, num_psis_draws=1000, num_elbo_draws=25, history_size=5, max_lbfgs_iters=1000, seed=42, threads=0, psis_resample=true, init=None, init_alpha=1e-3, tol_obj=1e-12, tol_rel_obj=1e4, tol_grad=1e-8, tol_rel_grad=1e7, tol_param=1e-8))]
+    #[allow(clippy::too_many_arguments)]
+    fn pathfinder(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        num_paths: usize,
+        draws: usize,
+        num_psis_draws: usize,
+        num_elbo_draws: usize,
+        history_size: usize,
+        max_lbfgs_iters: usize,
+        seed: u64,
+        threads: usize,
+        psis_resample: bool,
+        init: Option<Vec<Vec<f64>>>,
+        init_alpha: f64,
+        tol_obj: f64,
+        tol_rel_obj: f64,
+        tol_grad: f64,
+        tol_rel_grad: f64,
+        tol_param: f64,
+    ) -> PyResult<PyPathfinderResult> {
+        let config = PathfinderConfig {
+            num_paths,
+            num_draws: draws,
+            num_psis_draws,
+            num_elbo_draws,
+            history_size,
+            max_lbfgs_iters,
+            init_alpha,
+            tol_obj,
+            tol_rel_obj,
+            tol_grad,
+            tol_rel_grad,
+            tol_param,
+            psis_resample,
+            seed,
+            num_threads: threads,
+        };
+        config.validate().map_err(PyValueError::new_err)?;
+        let binding = self.bind_any(data, "0".to_string())?;
+        let model = &self.model;
+        let found = py
+            .allow_threads(|| model.pathfinder(&binding, &config, init))
+            .map_err(model_error)?;
+        Ok(PyPathfinderResult {
+            inner: Arc::new(found),
+        })
     }
 
     /// Experimental and private, for `benchmarks/adaptation_attribution.py`;

@@ -16,7 +16,7 @@ mod validate;
 
 pub use compile::compile;
 pub use fit::{DeterministicDraws, ModelFit, Prediction, PredictiveDraws};
-pub use native::{sample_model_batch, GraphModel, ModelArtifact, ModelBatchCell};
+pub use native::{sample_model_batch, GraphModel, ModelArtifact, ModelBatchCell, ModelPathfinder};
 pub use spec::{
     CompiledDefinition, Data1d, Data2d, DisplayParamSpec, HyperParam, LikelihoodFamily,
     LikelihoodSpec, ModelError, ModelResult, ModelSpec, MuExpr, PriorSpec, SigmaSpec,

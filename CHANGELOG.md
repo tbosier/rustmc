@@ -19,6 +19,28 @@ versioning while the public API is stabilized.
   for more than 10 draws and 0 for 10 or fewer. Reference tests match ArviZ 0.16.0 on
   NumPy 1.26.4 to 1e-10 (1e-9 for two k-hat values), including ratios tied at the
   cutoff. This is Rust only.
+- **Pathfinder variational inference.** `CompiledModel.pathfinder(data, ...)` runs
+  multi-path Pathfinder (Zhang, Carpenter, Gelman and Vehtari, 2022) with CmdStan's
+  arguments and defaults and returns a `PathfinderResult`: constrained draws in the
+  `get_samples()` layout, each draw's log density under the target and the
+  approximation, the Pareto k-hat of the pooled importance ratios with its threshold,
+  and per path the termination reason, ELBO trace, chosen iteration and log density
+  evaluations. A failed path is reported with its reason instead of dropped, and
+  `warnings()` lists it along with a k-hat above the threshold. In Rust,
+  `rustmc_core::pathfinder` runs on any `LogDensity` or graph model, with its own
+  L-BFGS (strong Wolfe line search), and weighs the pooled draws with
+  `rustmc_core::psis`. Paths run in parallel and a seed gives the same draws at any
+  thread count, as long as the model's log density does not depend on it. Without
+  resampling, draws outside the support are left out and reported. Accuracy depends
+  on the model. With a history as long as the dimension, the highest-ELBO
+  approximation's mean for a Gaussian target is within 0.004 standard deviations up
+  to 100 dimensions, though the returned draws' mean can be off by up to 0.9 there. A
+  5-predictor logistic regression is within 0.1 standard deviations of NUTS.
+  Covariances beyond about 10 correlated dimensions are off by 30% or more, and
+  funnels collapse into the neck. k-hat exceeded its threshold in every such case
+  measured, though it cannot flag a
+  mode that no path found, or mass misallocated between modes that different paths
+  found. See [the reference](docs/reference.md#compiledmodelpathfinder).
 
 ## [0.16.0] - 2026-11-06
 
