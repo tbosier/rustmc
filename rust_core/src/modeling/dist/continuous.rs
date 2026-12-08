@@ -1,6 +1,7 @@
 //! Continuous distributions on the whole real line, and their half (folded
 //! at zero) versions.
 
+use super::incomplete::{beta_tails, Tails};
 use super::special::{digamma, ln_beta, log1m_exp_neg, log1m_exp_neg_slope, sigmoid, softplus};
 use super::{flat, invalid, outside, positive, reduce, require, vectorized, Arg, HALF_LN_TAU};
 use crate::ad::Real;
@@ -130,6 +131,64 @@ fn student_t(x: f64, nu: f64, mu: f64, sigma: f64, want_nu: bool) -> (f64, [f64;
     (value, [dx, -dx, dsigma, dnu])
 }
 
+/// `ln I_z(nu / 2, 1 / 2)` with `z = nu / (nu + t^2)`, where `|t|` is so far
+/// out (`2 ln|t| - ln nu > 640`) that `z` is below 1e-278 and would lose its
+/// precision, or underflow, if formed. There the leading term of the power
+/// series is the whole value to double precision (the next is a factor `z`
+/// smaller): `(nu / 2) ln z - ln(nu / 2) - ln B(nu / 2, 1 / 2)`, with `ln z
+/// = ln nu - 2 ln|t|`. Returns the value and its derivatives with respect
+/// to `|t|` and `nu`.
+fn student_t_far_asymptotic(t_abs: f64, nu: f64, want_nu: bool) -> (f64, f64, f64) {
+    let log_z = nu.ln() - 2.0 * t_abs.ln();
+    let value = 0.5 * nu * log_z - (0.5 * nu).ln() - ln_beta(0.5 * nu, 0.5);
+    let d_nu = if want_nu {
+        0.5 * log_z + 0.5 - 1.0 / nu - 0.5 * (digamma(0.5 * nu) - digamma(0.5 * (nu + 1.0)))
+    } else {
+        0.0
+    };
+    (value, -nu / t_abs, d_nu)
+}
+
+/// Whether `|t|` is far enough out for [`student_t_far_asymptotic`].
+fn student_t_is_far(t_abs: f64, nu: f64) -> bool {
+    2.0 * t_abs.ln() - nu.ln() > 640.0
+}
+
+/// The tails of the standard Student's t distribution at `t`, with the
+/// derivatives of each logarithm with respect to `[t, nu]` (the `nu` one
+/// only if `want_nu`). The far tail is `P(T > |t|) = I_z(nu / 2, 1 / 2) / 2`
+/// with `z = nu / (nu + t^2)`; its complement `w = t^2 / (nu + t^2)` is
+/// passed to the incomplete beta function as computed, so a small `|t|`
+/// does not lose it to `1 - z`.
+fn student_t_tails(t: f64, nu: f64, want_nu: bool) -> Tails<2> {
+    let far_is_lower = t <= 0.0;
+    if student_t_is_far(t.abs(), nu) {
+        let (log_i, d_abs, d_nu) = student_t_far_asymptotic(t.abs(), nu, want_nu);
+        let d_t = if far_is_lower { -d_abs } else { d_abs };
+        return Tails::from_small(log_i - LN_2, [d_t, d_nu], far_is_lower);
+    }
+    let t2 = t * t;
+    // t^2 overflows only for nu near the top of the range.
+    let (z, w) = if t2.is_finite() {
+        (nu / (nu + t2), t2 / (nu + t2))
+    } else {
+        (nu / t / t, 1.0)
+    };
+    let beta = beta_tails(0.5 * nu, 0.5, z, w, want_nu);
+    let log_far = beta.log_lower - LN_2;
+    // dz/dnu = t^2 / (nu + t^2)^2 = z w / nu.
+    let d_nu = if want_nu {
+        0.5 * beta.d_lower[1] + beta.d_lower[0] * z * w / nu
+    } else {
+        0.0
+    };
+    // d ln P(T > |t|) / d|t| = -f(|t|) / P(T > |t|).
+    let (log_density, _) = student_t(t, nu, 0.0, 1.0, false);
+    let slope = (log_density - log_far).exp();
+    let d_t = if far_is_lower { slope } else { -slope };
+    Tails::from_small(log_far, [d_t, d_nu], far_is_lower)
+}
+
 /// Student's t distribution with `nu` degrees of freedom, location `mu`
 /// and scale `sigma`.
 #[derive(Debug, Clone, Copy)]
@@ -146,6 +205,52 @@ impl StudentT {
                     }
                     let (value, [dx, dmu, ds, dnu]) = student_t(x, nu, mu, sigma, want_nu);
                     (value, [dx, dnu, dmu, ds])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X <= x)`, summed over the broadcast elements, through the
+        /// regularized incomplete beta function, with partials with
+        /// respect to every argument including `nu`.
+        fn lcdf(x: X / MX, nu: Nu / MNu, mu: Mu / MMu, sigma: S / MS) {
+            reduce("StudentT::lcdf", [x.operand(), nu.operand(), mu.operand(), sigma.operand()], [],
+                |[], [x, nu, mu, sigma], [_, want_nu, _, _]| {
+                    if !positive(nu) || !mu.is_finite() || !positive(sigma) || x.is_nan() {
+                        return invalid();
+                    }
+                    let t = (x - mu) / sigma;
+                    if t == f64::NEG_INFINITY {
+                        return outside();
+                    }
+                    if t == f64::INFINITY {
+                        return flat(0.0);
+                    }
+                    let tails = student_t_tails(t, nu, want_nu);
+                    let [dt, dnu] = tails.d_lower;
+                    (tails.log_lower, [dt / sigma, dnu, -dt / sigma, -dt * t / sigma])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X > x)`, summed over the broadcast elements.
+        fn lccdf(x: X / MX, nu: Nu / MNu, mu: Mu / MMu, sigma: S / MS) {
+            reduce("StudentT::lccdf", [x.operand(), nu.operand(), mu.operand(), sigma.operand()], [],
+                |[], [x, nu, mu, sigma], [_, want_nu, _, _]| {
+                    if !positive(nu) || !mu.is_finite() || !positive(sigma) || x.is_nan() {
+                        return invalid();
+                    }
+                    let t = (x - mu) / sigma;
+                    if t == f64::NEG_INFINITY {
+                        return flat(0.0);
+                    }
+                    if t == f64::INFINITY {
+                        return outside();
+                    }
+                    let tails = student_t_tails(t, nu, want_nu);
+                    let [dt, dnu] = tails.d_upper;
+                    (tails.log_upper, [dt / sigma, dnu, -dt / sigma, -dt * t / sigma])
                 })
         }
     }
@@ -787,6 +892,53 @@ impl HalfCauchy {
     }
 }
 
+/// One tail of the standard half Student's t distribution at `t > 0`: the
+/// logarithm of `P(|T| <= t)` (if `lower`) or `P(|T| > t)`, and its
+/// derivatives with respect to `t` and `nu`.
+fn half_student_t_tail(t: f64, nu: f64, want_nu: bool, lower: bool) -> (f64, f64, f64) {
+    if t == f64::INFINITY {
+        return if lower {
+            (0.0, 0.0, 0.0)
+        } else {
+            (f64::NEG_INFINITY, 0.0, 0.0)
+        };
+    }
+    if student_t_is_far(t, nu) {
+        // P(|T| > t) from the leading term; P(|T| <= t) is its complement.
+        let (log_upper, d_t, d_nu) = student_t_far_asymptotic(t, nu, want_nu);
+        let tails = Tails::from_small(log_upper, [d_t, d_nu], false);
+        let (log_tail, [d_t, d_nu]) = if lower {
+            (tails.log_lower, tails.d_lower)
+        } else {
+            (tails.log_upper, tails.d_upper)
+        };
+        return (log_tail, d_t, d_nu);
+    }
+    let t2 = t * t;
+    // t^2 overflows only for nu near the top of the range.
+    let (z, w) = if t2.is_finite() {
+        (nu / (nu + t2), t2 / (nu + t2))
+    } else {
+        (nu / t / t, 1.0)
+    };
+    let beta = beta_tails(0.5 * nu, 0.5, z, w, want_nu);
+    // P(|T| > t) is the beta's lower tail in z.
+    let (log_tail, d) = if lower {
+        (beta.log_upper, beta.d_upper)
+    } else {
+        (beta.log_lower, beta.d_lower)
+    };
+    let d_nu = if want_nu {
+        0.5 * d[1] + d[0] * z * w / nu
+    } else {
+        0.0
+    };
+    // The density of |T| is 2 f(t).
+    let (log_density, _) = student_t(t, nu, 0.0, 1.0, false);
+    let slope = (LN_2 + log_density - log_tail).exp();
+    (log_tail, if lower { slope } else { -slope }, d_nu)
+}
+
 /// The half Student's t distribution on `[0, inf)` with `nu` degrees of
 /// freedom and scale `sigma`: the absolute value of a `StudentT(nu, 0,
 /// sigma)` variable.
@@ -808,6 +960,44 @@ impl HalfStudentT {
                     }
                     let (value, [dx, _, ds, dnu]) = student_t(x, nu, 0.0, sigma, want_nu);
                     (LN_2 + value, [dx, dnu, ds])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X <= x) = ln I_w(1 / 2, nu / 2)` with `w = t^2 / (nu +
+        /// t^2)` and `t = x / sigma`, summed over the broadcast elements.
+        /// Both tails come from the incomplete beta function directly, not
+        /// as `1 - 2 P(T > t)`.
+        fn lcdf(x: X / MX, nu: Nu / MNu, sigma: S / MS) {
+            reduce("HalfStudentT::lcdf", [x.operand(), nu.operand(), sigma.operand()], [],
+                |[], [x, nu, sigma], [_, want_nu, _]| {
+                    if !positive(nu) || !positive(sigma) || x.is_nan() {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return outside();
+                    }
+                    let (log_cdf, dt, dnu) = half_student_t_tail(x / sigma, nu, want_nu, true);
+                    (log_cdf, [dt / sigma, dnu, -dt * x / (sigma * sigma)])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X > x) = ln I_z(nu / 2, 1 / 2)` with `z = nu / (nu + t^2)`,
+        /// summed over the broadcast elements.
+        fn lccdf(x: X / MX, nu: Nu / MNu, sigma: S / MS) {
+            reduce("HalfStudentT::lccdf", [x.operand(), nu.operand(), sigma.operand()], [],
+                |[], [x, nu, sigma], [_, want_nu, _]| {
+                    if !positive(nu) || !positive(sigma) || x.is_nan() {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return flat(0.0);
+                    }
+                    let (log_ccdf, dt, dnu) = half_student_t_tail(x / sigma, nu, want_nu, false);
+                    (log_ccdf, [dt / sigma, dnu, -dt * x / (sigma * sigma)])
                 })
         }
     }

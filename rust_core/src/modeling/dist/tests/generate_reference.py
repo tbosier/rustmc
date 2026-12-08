@@ -25,6 +25,7 @@ import math
 import sys
 
 import mpmath as mp
+from mpmath.libmp import NoConvergence
 import numpy as np
 import scipy
 import scipy.stats as st
@@ -535,8 +536,392 @@ def tables():
         s.append(p + (ls,))
     add("GEOMETRIC_LCDF", c)
     add("GEOMETRIC_LCCDF", [r for r in s if r[1] < 1.0])
+    incomplete_tables(add)
     return t
 
+
+# ---------------------------------------------------------------------------
+# Distribution functions through the regularized incomplete gamma and beta
+# functions (mpmath's gammainc and betainc), and their partials. Every value
+# here is computed at 60 and again at 100 digits and the two must agree to
+# 40 digits, so a slowly converging mpmath evaluation cannot pass unnoticed.
+# The partials are mpmath's numerical derivatives (mp.diff) of the same
+# functions, checked the same way. Poisson and binomial values at small
+# counts are also checked against direct sums of the mass function.
+# ---------------------------------------------------------------------------
+
+
+def stable(f, *args):
+    """f(*args) at 60 digits, after checking it against 100 digits."""
+    with mp.workdps(100):
+        hi = f(*args)
+    lo = f(*args)
+    if mp.isinf(hi) or mp.isinf(lo):
+        assert hi == lo, (f.__name__, args, lo, hi)
+        return lo
+    scale = max(abs(hi), mp.mpf(10) ** -300)
+    assert abs(lo - hi) <= mp.mpf(10) ** -40 * scale, (f.__name__, args, lo, hi)
+    return lo
+
+
+def gamma_tails(a, z):
+    a, z = m(a), m(z)
+    try:
+        return (mp.gammainc(a, 0, z, regularized=True), mp.gammainc(a, z, INF, regularized=True))
+    except NoConvergence:
+        pass
+    # mpmath's gammainc does not pass maxterms on, and its series gives up
+    # at shapes near 1e6. Kummer's series instead, P(a, z) = z^a e^-z /
+    # Gamma(a + 1) 1F1(1; a + 1; z), with Q = 1 - P at a working precision
+    # raised by the digits Q can lose (Q is at least about the prefactor).
+    # a ln z cancels against z and ln Gamma(a + 1), so the prefactor also
+    # needs the digits of a ln z.
+    with mp.workdps(30):
+        rough = a * mp.log(z) - z - mp.loggamma(a + 1)
+        extra = int(max(0, -rough) / mp.log(10) + mp.log10(abs(a * mp.log(z)) + 1)) + 20
+    with mp.workdps(mp.mp.dps + extra):
+        log_front = a * mp.log(z) - z - mp.loggamma(a + 1)
+        lower = mp.exp(log_front) * mp.hyp1f1(1, a + 1, z, maxterms=10**7)
+        upper = 1 - lower
+    return +lower, +upper
+
+
+def series_steps(p, q, u):
+    """Steps through beta_series(p, q, u) in floats, yielding until the
+    terms are negligible (1e-74 of the sum)."""
+    log_term, log_sum, n = 0.0, 0.0, 0
+    while log_term > log_sum - 170.0:
+        log_term += math.log((p + q + n) * u / (p + 1 + n))
+        log_sum = max(log_sum, log_term) + math.log1p(math.exp(-abs(log_sum - log_term)))
+        n += 1
+        yield
+
+
+def lower_series_is_shorter(a, b, x, y):
+    """Whether the series for I_x(a, b) converges in fewer terms than the
+    one for I_y(b, a): both are stepped together, and the first to finish
+    wins, so a slow one is never run to the end."""
+    lower, upper = series_steps(a, b, x), series_steps(b, a, y)
+    while True:
+        if next(lower, "end") == "end":
+            return True
+        if next(upper, "end") == "end":
+            return False
+
+
+def beta_series(p, q, u, v):
+    """I_u(p, q) by the series of positive terms (A&S 26.5.23 with 15.1.1):
+    u^p v^q / (p B(p, q)) * sum_n (p + q)_n / (p + 1)_n u^n, with v = 1 - u."""
+    tol = mp.mpf(10) ** -(mp.mp.dps + 5)
+    term = total = mp.mpf(1)
+    n = 0
+    while True:
+        term *= (p + q + n) * u / (p + 1 + n)
+        total += term
+        n += 1
+        if term < tol * total:
+            break
+    log_front = (p * mp.log(u) + q * mp.log(v) - mp.log(p)
+                 - mp.loggamma(p) - mp.loggamma(q) + mp.loggamma(p + q))
+    return mp.exp(log_front) * total
+
+
+def beta_tails_by_series(a, b, x, y=None):
+    """Both tails of I_x(a, b) from the series, summing whichever tail needs
+    fewer terms and taking the other as its complement, with the working
+    precision raised until the smaller tail keeps every digit. The
+    log-gammas of shapes near 1e6 are about 1e7, so 15 more digits cover
+    their cancellation in the prefactor."""
+    a, b, x = m(a), m(b), m(x)
+    y = 1 - x if y is None else m(y)
+    direct_lower = lower_series_is_shorter(float(a), float(b), float(x), float(y))
+    base = mp.mp.dps
+    extra = 20
+    # The smaller of x and y is taken as given (to the 60 digits it was
+    # computed with) and the larger as 1 minus it at each working
+    # precision: the series assumes y = 1 - x exactly, and a y that misses
+    # by 1e-60 puts an error of b * 1e-60 into a sum the complement may
+    # need to 1e-200.
+    given_is_x = x <= y
+    given = x if given_is_x else y
+    while True:
+        with mp.workdps(base + extra):
+            x, y = (given, 1 - given) if given_is_x else (1 - given, given)
+            if direct_lower:
+                lower = beta_series(a, b, x, y)
+                upper = 1 - lower
+            else:
+                upper = beta_series(b, a, y, x)
+                lower = 1 - upper
+        small = min(lower, upper)
+        if small > mp.mpf(10) ** -(extra - 15):
+            return +lower, +upper
+        extra = 2 * extra + (int(-mp.log10(small)) if small > 0 else base)
+        assert extra < 20000, ("the beta series did not settle", a, b, x)
+
+
+def beta_tails(a, b, x, y=None):
+    """Both tails of the regularized incomplete beta function: mpmath's
+    betainc for shapes up to 1e3, and above that the positive series (where
+    betainc's alternating hypergeometric sum takes minutes per value).
+
+    y = 1 - x can be given when the caller has it more precisely than 1 - x
+    (x = w = t^2 / (nu + t^2) for a Student's t, whose complement z = nu /
+    (nu + t^2) is near 1 for small t and loses the variation in t to
+    rounding if it is formed as 1 - w)."""
+    a, b, x = m(a), m(b), m(x)
+    y = 1 - x if y is None else m(y)
+    if max(a, b) > 1000:
+        return beta_tails_by_series(a, b, x, y)
+    # betainc(a, b, x, 1) is 1 minus the lower tail, which keeps only a few
+    # digits of a tail like 1e-54; the upper tail is the lower tail of the
+    # reflected function, I_y(b, a), which mpmath sums directly. Its
+    # hypergeometric sum is slow with the variable near 1 (minutes at 1 -
+    # 1e-400), so a tail whose variable is above 0.9 is the complement of
+    # the other, unless that leaves it with fewer than 30 of the 60 digits.
+    lower = upper = None
+    if x <= 0.9:
+        lower = mp.betainc(a, b, 0, x, regularized=True)
+    if y <= 0.9:
+        upper = mp.betainc(b, a, 0, y, regularized=True)
+    if lower is None:
+        lower = 1 - upper
+        if lower < mp.mpf(10) ** -30:
+            lower = mp.betainc(a, b, 0, x, regularized=True)
+    if upper is None:
+        upper = 1 - lower
+        if upper < mp.mpf(10) ** -30:
+            upper = mp.betainc(b, a, 0, y, regularized=True)
+    return lower, upper
+
+
+def check_beta_series():
+    """The series route agrees with mpmath's betainc where both are quick."""
+    for a, b, x in [(500.0, 700.0, 0.4), (300.5, 0.5, 0.999), (2.5, 900.0, 0.001), (40.0, 60.0, 0.45),
+                    (0.5, 800.0, 0.01)]:
+        lo, up = beta_tails_by_series(a, b, x)
+        ref_lo = mp.betainc(m(a), m(b), 0, m(x), regularized=True)
+        ref_up = mp.betainc(m(b), m(a), 0, 1 - m(x), regularized=True)
+        for got, ref in [(lo, ref_lo), (up, ref_up)]:
+            assert abs(got - ref) <= mp.mpf(10) ** -40 * ref, (a, b, x, got, ref)
+
+
+def student_t_tails_std(t, nu):
+    """P(T <= t), P(T > t) for a standard t: the far tail is I_z(nu/2, 1/2) / 2."""
+    t, nu = m(t), m(nu)
+    # P(|T| <= |t|) = I_w(1/2, nu/2) and P(|T| > |t|) = I_z(nu/2, 1/2), with
+    # w and z each formed directly, and the far tail taken from whichever of
+    # the two is the smaller (so its variation in t is not rounded away).
+    w, z = t * t / (nu + t * t), nu / (nu + t * t)
+    inner, outer = beta_tails(mp.mpf(1) / 2, nu / 2, w, z)
+    far = outer / 2 if outer < inner else (1 - inner) / 2
+    near = (1 + inner) / 2 if inner < outer else 1 - outer / 2
+    return (far, near) if t <= 0 else (near, far)
+
+
+def log_tail(tails, which):
+    lc, ls = log_from_tails(*tails)
+    return lc if which == "lcdf" else ls
+
+
+def gamma_ltail(x, a, b, which):
+    return log_tail(gamma_tails(a, m(b) * m(x)), which)
+
+
+def inverse_gamma_ltail(x, a, b, which):
+    lower, upper = gamma_tails(a, m(b) / m(x))
+    return log_tail((upper, lower), which)
+
+
+def beta_ltail(x, a, b, which):
+    return log_tail(beta_tails(a, b, x), which)
+
+
+def student_t_ltail(x, nu, mu, s, which):
+    return log_tail(student_t_tails_std((m(x) - mu) / s, nu), which)
+
+
+def half_student_t_ltail(x, nu, s, which):
+    t, nu = m(x) / s, m(nu)
+    # P(|T| <= t) = I_w(1/2, nu/2) and P(|T| > t) = I_z(nu/2, 1/2), with w
+    # and z each formed directly.
+    w, z = t * t / (nu + t * t), nu / (nu + t * t)
+    lower, upper = beta_tails(mp.mpf(1) / 2, nu / 2, w, z)
+    return log_tail((lower, upper), which)
+
+
+def poisson_ltail(k, lam, which):
+    lower, upper = gamma_tails(k + 1, lam)
+    return log_tail((upper, lower), which)
+
+
+def poisson_log_ltail(k, eta, which):
+    return poisson_ltail(k, mp.exp(m(eta)), which)
+
+
+def binomial_ltail(k, n, p, which):
+    p = m(p)
+    return log_tail(beta_tails(n - k, k + 1, 1 - p, p), which)
+
+
+def binomial_logit_ltail(k, n, eta, which):
+    eta = m(eta)
+    p, q = 1 / (1 + mp.exp(-eta)), 1 / (1 + mp.exp(eta))
+    return log_tail(beta_tails(n - k, k + 1, q, p), which)
+
+
+def negative_binomial_ltail(k, mu, phi, which):
+    mu, phi = m(mu), m(phi)
+    x, y = phi / (mu + phi), mu / (mu + phi)
+    return log_tail(beta_tails(phi, k + 1, x, y), which)
+
+
+def direct_check(name, rows, mass, n_counts):
+    """Compares a cdf table with direct sums of the mass function."""
+    for row in rows:
+        counts, params, value = row[:n_counts], row[n_counts:-1], row[-1]
+        k = counts[0]
+        if k > 2000:
+            continue
+        lower = mp.fsum(mp.exp(mass(j, *counts[1:], *params)) for j in range(int(k) + 1))
+        ref = mp.log(lower) if name.endswith("LCDF") else mp.log1p(-lower)
+        if mp.isinf(ref) or (name.endswith("LCCDF") and lower > 1 - mp.mpf(10) ** -40):
+            continue
+        assert abs(ref - value) <= mp.mpf(10) ** -30 * max(abs(value), 1), (name, row, ref)
+
+
+GAMMA_CDF_POINTS = [
+    # (x, alpha, beta)
+    (1.0, 1.0, 1.0), (0.5, 2.0, 3.0), (3.0, 0.5, 1.0), (1e-10, 0.3, 2.0), (1e-10, 4.0, 2.0),
+    (50.0, 2.0, 1.0), (1e6, 1e6, 1.0), (1.0005e6, 1e6, 1.0), (0.99e6, 1e6, 1.0), (1.02e6, 1e6, 1.0),
+    (1e4, 1e4, 1.0), (0.03, 1e3, 3e4), (700.0, 1.5, 0.5), (30.0, 3.0, 1.0), (0.2, 0.2, 1.0),
+    (0.5, 0.1, 1.0), (0.9, 0.01, 1.0), (0.5, 1e-3, 1.0), (2.0, 1e-3, 1.0), (1e-300, 0.5, 1.0),
+    (4.0, 5.0, 1.0), (6.0, 5.0, 1.0),
+]
+
+INVERSE_GAMMA_CDF_POINTS = [
+    # (x, alpha, beta)
+    (1.0, 1.0, 1.0), (0.5, 2.0, 3.0), (3.0, 0.5, 1.0), (1e-3, 3.0, 1.0), (1e5, 2.5, 4.0),
+    (1e-6, 1e6, 1.0), (1.0, 1e6, 1e6), (1.001, 1e6, 1e6), (2.0, 0.1, 1.0), (0.3, 4.0, 2.0),
+]
+
+BETA_CDF_POINTS = [
+    # (x, alpha, beta)
+    (0.3, 2.0, 3.0), (0.5, 1.0, 1.0), (0.9, 0.5, 0.5), (1e-10, 0.3, 4.0), (1e-10, 4.0, 2.0),
+    (0.999999, 2.0, 0.2), (0.5, 1e6, 1e6), (0.5001, 1e6, 1e6), (0.25, 1e4, 3e4), (0.26, 1e4, 3e4),
+    (1e-5, 1e-3, 1.0), (0.4, 30.0, 0.5), (0.6, 2.5, 2.5), (0.01, 1e3, 5.0), (0.5, 0.05, 0.05),
+    (0.3, 0.1, 1.0), (0.7, 0.5, 30.0), (0.999, 50.0, 2.0), (1e-3, 2.0, 1e3), (0.2, 3.0, 3.0),
+]
+
+STUDENT_T_CDF_POINTS = [
+    # (x, nu, mu, sigma)
+    (0.3, 3.0, 0.0, 1.0), (-2.0, 1.0, 0.5, 2.0), (4.0, 0.5, 0.0, 1.0), (1e3, 2.5, 0.0, 1.0),
+    (-1e8, 4.0, 1.0, 3.0), (0.7, 1e3, 0.0, 1.0), (-5.0, 30.0, 0.0, 1.0), (0.0, 7.0, 0.0, 1.0),
+    (1.5, 0.1, 0.0, 1.0), (2.0, 1e6, 0.0, 1.0), (-30.0, 1e4, 0.0, 1.0), (1e200, 5.0, 0.0, 1.0),
+    (-1e-10, 3.0, 0.0, 1.0), (12.0, 2.0, 2.0, 0.5),
+]
+
+HALF_STUDENT_T_CDF_POINTS = [
+    # (x, nu, sigma)
+    (0.3, 3.0, 1.0), (5.0, 1.0, 2.0), (1e6, 2.0, 1.0), (0.5, 1e5, 1.0), (2.0, 0.2, 1.0),
+    (1e-8, 3.0, 1.0), (40.0, 4.0, 0.5),
+]
+
+POISSON_CDF_POINTS = [
+    # (k, lambda)
+    (0, 1.0), (3, 2.5), (15, 15.0), (16, 15.0), (1000000, 1000000.0), (1001000, 1000000.0),
+    (999000, 1000000.0), (5, 1e-10), (100, 3.0), (2, 1e-200), (40, 1e3), (0, 800.0), (20, 0.5),
+]
+
+POISSON_LOG_CDF_POINTS = [
+    # (k, eta)
+    (0, 0.0), (3, 0.9), (15, 2.70805020110221), (1000000, 13.815510557964274), (5, -30.0),
+    (100, 1.0), (40, 7.0), (2, -650.0),
+]
+
+BINOMIAL_CDF_POINTS = [
+    # (k, n, p)
+    (3, 10, 0.3), (0, 10, 0.3), (9, 10, 0.3), (500000, 1000000, 0.5), (499000, 1000000, 0.5),
+    (1, 1000, 1e-6), (998, 1000, 0.999999), (7, 40, 0.01), (0, 1000000, 1e-7), (30, 40, 0.01),
+    (2, 50, 0.9),
+]
+
+BINOMIAL_LOGIT_CDF_POINTS = [
+    # (k, n, eta)
+    (3, 10, -0.8), (0, 10, 2.0), (500000, 1000000, 0.0), (1, 1000, -14.0), (998, 1000, 14.0),
+    (2, 5, 40.0), (2, 5, -40.0),
+]
+
+NEGATIVE_BINOMIAL_CDF_POINTS = [
+    # (k, mu, phi)
+    (0, 2.0, 1.0), (3, 2.0, 0.5), (10, 3.5, 7.0), (1000, 1000.0, 1e6), (1000, 1e3, 1e-3),
+    (0, 1e-8, 2.0), (50, 3.0, 1e8), (100000, 99000.0, 50.0), (5, 1e6, 0.1), (2, 1e-3, 1e-3),
+    (40, 5.0, 2.0),
+]
+
+# Each entry: table prefix, points, tail function, number of leading count
+# arguments, and whether the gradient table is wanted.
+INCOMPLETE = [
+    ("GAMMA", GAMMA_CDF_POINTS, gamma_ltail, 0),
+    ("INVERSE_GAMMA", INVERSE_GAMMA_CDF_POINTS, inverse_gamma_ltail, 0),
+    ("BETA", BETA_CDF_POINTS, beta_ltail, 0),
+    ("STUDENT_T", STUDENT_T_CDF_POINTS, student_t_ltail, 0),
+    ("HALF_STUDENT_T", HALF_STUDENT_T_CDF_POINTS, half_student_t_ltail, 0),
+    ("POISSON", POISSON_CDF_POINTS, poisson_ltail, 1),
+    ("POISSON_LOG", POISSON_LOG_CDF_POINTS, poisson_log_ltail, 1),
+    ("BINOMIAL", BINOMIAL_CDF_POINTS, binomial_ltail, 2),
+    ("BINOMIAL_LOGIT", BINOMIAL_LOGIT_CDF_POINTS, binomial_logit_ltail, 2),
+    ("NEGATIVE_BINOMIAL", NEGATIVE_BINOMIAL_CDF_POINTS, negative_binomial_ltail, 1),
+]
+
+
+def partials(f, point, n_counts, which):
+    """mp.diff of f with respect to each real argument, at 60 digits.
+
+    A positive argument is differentiated on the log scale, df/dx =
+    (df/d ln x) / x, so the numerical steps stay inside the support however
+    small the argument (at x = 1e-300 a plain step would cross zero)."""
+    counts, reals = point[:n_counts], [m(v) for v in point[n_counts:]]
+    out = []
+    for i in range(len(reals)):
+        def g(v, i=i):
+            args = list(reals)
+            args[i] = v
+            return f(*counts, *args, which)
+        if reals[i] > 0:
+            out.append(mp.diff(lambda u: g(mp.exp(u)), mp.log(reals[i])) / reals[i])
+        else:
+            out.append(mp.diff(g, reals[i]))
+    return out
+
+
+def stable_partials(f, point, n_counts, which):
+    with mp.workdps(100):
+        hi = partials(f, point, n_counts, which)
+    lo = partials(f, point, n_counts, which)
+    for a, b in zip(lo, hi):
+        assert abs(a - b) <= mp.mpf(10) ** -30 * max(abs(b), 1), (f.__name__, point, which, lo, hi)
+    return lo
+
+
+def incomplete_tables(add):
+    for prefix, points, f, n_counts in INCOMPLETE:
+        for which in ("lcdf", "lccdf"):
+            name = f"{prefix}_{which.upper()}"
+            print(f"computing {name}", file=sys.stderr, flush=True)
+            rows, grads = [], []
+            for p in points:
+                v = stable(f, *p, which)
+                if mp.isinf(v):
+                    continue
+                rows.append(p + (v,))
+                grads.append(p + tuple(stable_partials(f, p, n_counts, which)))
+            add(name, rows)
+            add(name + "_GRAD", grads)
+            if prefix == "POISSON":
+                direct_check(name, rows, poisson_lpmf, 1)
+            if prefix == "BINOMIAL":
+                direct_check(name, rows, binomial_lpmf, 2)
 
 # ---------------------------------------------------------------------------
 # scipy, for the cross-check only.
@@ -548,6 +933,8 @@ DISCRETE = {"BERNOULLI", "BERNOULLI_LOGIT", "BINOMIAL", "BINOMIAL_LOGIT", "POISS
 
 
 def scipy_value(name, row):
+    if name.endswith("_GRAD"):
+        return None
     a = row[:-1]
     kind = name.rsplit("_", 1)[1]
     method = {"LPDF": "logpdf", "LPMF": "logpdf", "LCDF": "logcdf", "LCCDF": "logsf"}[kind]
@@ -572,6 +959,10 @@ def scipy_value(name, row):
     elif base == "HALF_CAUCHY":
         d = st.halfcauchy(scale=a[1])
     elif base == "HALF_STUDENT_T":
+        if kind == "LCDF":
+            return None
+        if kind == "LCCDF":
+            return math.log(2) + st.t(a[1], 0, a[2]).logsf(x)
         return math.log(2) + st.t(a[1], 0, a[2]).logpdf(x)
     elif base == "EXPONENTIAL":
         d = st.expon(scale=1 / a[1])
@@ -630,6 +1021,7 @@ def rust_float(v):
 
 
 def main():
+    check_beta_series()
     t = tables()
     out = [
         "//! Reference values for the `modeling::dist` tests, generated by",
@@ -666,6 +1058,21 @@ def main():
     print("worst per table:", file=sys.stderr)
     for name, err in by_name.items():
         print(f"  {name}: {err:.3e}", file=sys.stderr)
+    # scipy takes the log of a cdf that has underflowed or rounded to 1 at
+    # many tail points (giving -inf or 0); those say nothing about the
+    # formulas here. Where scipy returns a finite, nonzero value, it should
+    # agree to many digits.
+    print("agreement with scipy where scipy is finite and nonzero:", file=sys.stderr)
+    counts = {}
+    for err, name, args, sv, ref in worst:
+        if math.isfinite(sv) and sv != 0.0:
+            agree, total = counts.get(name, (0, 0))
+            counts[name] = (agree + (err <= 1e-8), total + 1)
+            if err > 1e-8:
+                print(f"  disagrees: {err:.3e} {name} {tuple(float(a) for a in args)} scipy {sv!r} "
+                      f"mpmath {ref!r}", file=sys.stderr)
+    for name, (agree, total) in counts.items():
+        print(f"  {name}: {agree}/{total} within 1e-8", file=sys.stderr)
 
 
 if __name__ == "__main__":

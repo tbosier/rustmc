@@ -13,13 +13,20 @@ versioning while the public API is stabilized.
   HalfNormal, HalfCauchy, HalfStudentT, Exponential, Gamma, InverseGamma, Weibull,
   LogNormal, Beta and Uniform, and the discrete Bernoulli, BernoulliLogit, Binomial,
   BinomialLogit, Poisson, PoissonLog, NegativeBinomial (mean and size), BetaBinomial
-  and Geometric. Each has `lpdf` or `lpmf` and a seeded `sample`; those whose
-  distribution function needs no incomplete gamma or beta function also have `lcdf`
-  and `lccdf`, for censored data. Counts can be integers or `f64`. Arguments can be `R`, `f64` or slices of either,
+  and Geometric. Each has `lpdf` or `lpmf` and a seeded `sample`. All but SkewNormal
+  and BetaBinomial also have `lcdf` and `lccdf`, for censored data; those built on the
+  regularized incomplete gamma and beta functions (StudentT, HalfStudentT, Gamma,
+  InverseGamma, Beta, Binomial, Poisson, NegativeBinomial and their variants) have
+  partials with respect to every real parameter, including shapes, degrees of freedom
+  and the negative binomial size, from forward-mode derivatives of the series and
+  continued fractions. Counts can be integers or `f64`. Arguments can be `R`, `f64` or slices of either,
   broadcast against each other, and a log density over many elements is one tape node
   with analytic partials. Normalizing constants are always included. Values match
   mpmath to within 1e-14 at typical and tail points, apart from a few inputs that are
-  ill-conditioned or cancel (documented in the module); partials pass finite-difference checks,
+  ill-conditioned or cancel, and the incomplete-function distribution functions, which
+  lose precision at the ends of the shape range: up to 6.3e-11 at the tested shapes
+  of 1e-3 and 1e6, and progressively more below a shape of 1e-6 (3e-4 at 1e-12),
+  measured and documented in the module; partials pass finite-difference checks,
   draws pass seeded moment and Kolmogorov-Smirnov tests, and NUTS fits of normal
   means, a normal scale with an inverse-gamma prior, right-censored exponential data,
   gamma-Poisson rates and beta-binomial probabilities match their exact posteriors

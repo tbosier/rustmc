@@ -3,7 +3,7 @@
 
 use super::super::*;
 use super::reference_values::*;
-use super::{check_reference_cases, ReferenceCase};
+use super::{check_gradient_tables, check_reference_cases, ReferenceCase};
 use crate::ad::{self, Real};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -66,8 +66,28 @@ wrap!(
     [0]
 );
 wrap!(binomial_lpmf, binomial_lpmf_cols, Binomial::lpmf, [0 1], [0]);
+wrap!(binomial_lcdf, binomial_lcdf_cols, Binomial::lcdf, [0 1], [0]);
+wrap!(binomial_lccdf, binomial_lccdf_cols, Binomial::lccdf, [0 1], [0]);
 wrap!(binomial_logit_lpmf, binomial_logit_lpmf_cols, BinomialLogit::lpmf, [0 1], [0]);
+wrap!(binomial_logit_lcdf, binomial_logit_lcdf_cols, BinomialLogit::lcdf, [0 1], [0]);
+wrap!(binomial_logit_lccdf, binomial_logit_lccdf_cols, BinomialLogit::lccdf, [0 1], [0]);
 wrap!(poisson_lpmf, poisson_lpmf_cols, Poisson::lpmf, [0], [0]);
+wrap!(poisson_lcdf, poisson_lcdf_cols, Poisson::lcdf, [0], [0]);
+wrap!(poisson_lccdf, poisson_lccdf_cols, Poisson::lccdf, [0], [0]);
+wrap!(
+    poisson_log_lcdf,
+    poisson_log_lcdf_cols,
+    PoissonLog::lcdf,
+    [0],
+    [0]
+);
+wrap!(
+    poisson_log_lccdf,
+    poisson_log_lccdf_cols,
+    PoissonLog::lccdf,
+    [0],
+    [0]
+);
 wrap!(
     poisson_log_lpmf,
     poisson_log_lpmf_cols,
@@ -76,6 +96,8 @@ wrap!(
     [0]
 );
 wrap!(negative_binomial_lpmf, negative_binomial_lpmf_cols, NegativeBinomial::lpmf, [0], [0 1]);
+wrap!(negative_binomial_lcdf, negative_binomial_lcdf_cols, NegativeBinomial::lcdf, [0], [0 1]);
+wrap!(negative_binomial_lccdf, negative_binomial_lccdf_cols, NegativeBinomial::lccdf, [0], [0 1]);
 wrap!(beta_binomial_lpmf, beta_binomial_lpmf_cols, BetaBinomial::lpmf, [0 1], [0 1]);
 wrap!(
     geometric_lpmf,
@@ -122,9 +144,21 @@ fn discrete_reference_cases() -> Vec<ReferenceCase> {
         BERNOULLI_LOGIT_LCCDF => bernoulli_logit_lccdf[1], 1e-15;
         BINOMIAL_LPMF => binomial_lpmf[2], 1e-14;
         BINOMIAL_LOGIT_LPMF => binomial_logit_lpmf[2], 1e-14;
+        BINOMIAL_LCDF => binomial_lcdf[2], 5e-14;
+        BINOMIAL_LCCDF => binomial_lccdf[2], 5e-14;
+        BINOMIAL_LOGIT_LCDF => binomial_logit_lcdf[2], 5e-14;
+        BINOMIAL_LOGIT_LCCDF => binomial_logit_lccdf[2], 5e-14;
         POISSON_LPMF => poisson_lpmf[1], 1e-14;
         POISSON_LOG_LPMF => poisson_log_lpmf[1], 1e-14;
+        POISSON_LCDF => poisson_lcdf[1], 7e-14;
+        POISSON_LCCDF => poisson_lccdf[1], 7e-14;
+        POISSON_LOG_LCDF => poisson_log_lcdf[1], 6e-14;
+        POISSON_LOG_LCCDF => poisson_log_lccdf[1], 6e-14;
         NEGATIVE_BINOMIAL_LPMF => negative_binomial_lpmf[1], 1e-14;
+        // A size of 1e-3 (1.1e-12): the complement of a tail near 1 at a
+        // shape below 1, as for the gamma function.
+        NEGATIVE_BINOMIAL_LCDF => negative_binomial_lcdf[1], 2e-12;
+        NEGATIVE_BINOMIAL_LCCDF => negative_binomial_lccdf[1], 4e-13;
         // At n = a = b = 1e5 the Stirling corrections of the saddle-point form
         // are each about 1e4 and cancel to about 1e-12 absolute (2e-13
         // relative); the direct form loses about 1e-11 there.
@@ -138,6 +172,37 @@ fn discrete_reference_cases() -> Vec<ReferenceCase> {
 #[test]
 fn discrete_values_match_mpmath() {
     check_reference_cases(discrete_reference_cases());
+}
+
+macro_rules! gradient_tables {
+    ($($table:ident => $f:ident[$nc:literal], $tol:expr;)*) => {
+        vec![$((
+            stringify!($f),
+            $table.iter().map(|r| r.as_slice()).collect::<Vec<_>>(),
+            $nc,
+            (|c: &[f64], a: &[f64]| ad::value_and_gradient(|v| $f(c, v), a).1)
+                as fn(&[f64], &[f64]) -> Vec<f64>,
+            $tol,
+        )),*]
+    };
+}
+
+#[test]
+fn discrete_cdf_partials_match_mpmath() {
+    check_gradient_tables(gradient_tables! {
+        POISSON_LCDF_GRAD => poisson_lcdf[1], 1.5e-13;
+        POISSON_LCCDF_GRAD => poisson_lccdf[1], 1.5e-13;
+        POISSON_LOG_LCDF_GRAD => poisson_log_lcdf[1], 1e-13;
+        POISSON_LOG_LCCDF_GRAD => poisson_log_lccdf[1], 1e-13;
+        BINOMIAL_LCDF_GRAD => binomial_lcdf[2], 6e-14;
+        BINOMIAL_LCCDF_GRAD => binomial_lccdf[2], 6e-14;
+        BINOMIAL_LOGIT_LCDF_GRAD => binomial_logit_lcdf[2], 5e-14;
+        BINOMIAL_LOGIT_LCCDF_GRAD => binomial_logit_lccdf[2], 5e-14;
+        // The size partial near the Poisson limit (phi = 1e8) is a small
+        // difference of larger terms; 4.4e-10 of the gradient's scale.
+        NEGATIVE_BINOMIAL_LCDF_GRAD => negative_binomial_lcdf[1], 7e-10;
+        NEGATIVE_BINOMIAL_LCCDF_GRAD => negative_binomial_lccdf[1], 7e-10;
+    });
 }
 
 macro_rules! gradient_cases {
@@ -171,6 +236,16 @@ fn discrete_partials_match_finite_differences() {
         negative_binomial_lpmf: [([0.0], [2.0, 1.0]), ([3.0], [2.0, 0.5]), ([10.0], [3.5, 7.0]), ([200.0], [180.0, 3e3]), ([5.0], [40.0, 0.05])];
         beta_binomial_lpmf: [([3.0, 10.0], [2.0, 3.0]), ([0.0, 10.0], [0.5, 0.5]), ([40.0, 100.0], [30.0, 70.0]), ([1.0, 30.0], [0.01, 2.0])];
         geometric_lpmf: [([0.0], [0.3]), ([5.0], [0.3]), ([200.0], [0.01])];
+        poisson_lcdf: [([0.0], [1.5]), ([3.0], [2.5]), ([1000.0], [950.0]), ([2.0], [30.0])];
+        poisson_lccdf: [([0.0], [1.5]), ([3.0], [2.5]), ([1000.0], [950.0]), ([30.0], [2.0])];
+        poisson_log_lcdf: [([0.0], [0.5]), ([3.0], [0.9]), ([1000.0], [6.9])];
+        poisson_log_lccdf: [([0.0], [0.5]), ([3.0], [0.9]), ([1000.0], [6.9])];
+        binomial_lcdf: [([3.0, 10.0], [0.3]), ([0.0, 10.0], [0.3]), ([9.0, 10.0], [0.3]), ([400.0, 1000.0], [0.41])];
+        binomial_lccdf: [([3.0, 10.0], [0.3]), ([0.0, 10.0], [0.3]), ([9.0, 10.0], [0.3]), ([400.0, 1000.0], [0.41])];
+        binomial_logit_lcdf: [([3.0, 10.0], [-0.8]), ([0.0, 10.0], [2.0]), ([9.0, 10.0], [2.0])];
+        binomial_logit_lccdf: [([3.0, 10.0], [-0.8]), ([0.0, 10.0], [2.0]), ([9.0, 10.0], [2.0])];
+        negative_binomial_lcdf: [([0.0], [2.0, 1.0]), ([3.0], [2.0, 0.5]), ([10.0], [3.5, 7.0]), ([200.0], [180.0, 3e3]), ([5.0], [40.0, 0.05])];
+        negative_binomial_lccdf: [([0.0], [2.0, 1.0]), ([3.0], [2.0, 0.5]), ([10.0], [3.5, 7.0]), ([200.0], [180.0, 3e3]), ([5.0], [40.0, 0.05])];
         geometric_lcdf: [([0.0], [0.3]), ([5.0], [0.3]), ([200.0], [0.01]), ([2.0], [1e-4])];
         geometric_lccdf: [([0.0], [0.3]), ([5.0], [0.3]), ([200.0], [0.01])];
     }
@@ -250,8 +325,154 @@ fn discrete_vectorized_calls_are_sums_with_matching_gradients() {
         geometric_lpmf, geometric_lpmf_cols: [([3.0], [0.3]), ([0.0], [0.6]), ([17.0], [0.05])];
         geometric_lcdf, geometric_lcdf_cols: [([3.0], [0.3]), ([0.0], [0.6]), ([17.0], [0.05])];
         geometric_lccdf, geometric_lccdf_cols: [([3.0], [0.3]), ([0.0], [0.6]), ([17.0], [0.05])];
+        poisson_lcdf, poisson_lcdf_cols: [([3.0], [2.3]), ([0.0], [0.6]), ([17.0], [12.0])];
+        poisson_lccdf, poisson_lccdf_cols: [([3.0], [2.3]), ([0.0], [0.6]), ([17.0], [12.0])];
+        poisson_log_lcdf, poisson_log_lcdf_cols: [([3.0], [0.3]), ([0.0], [-1.6]), ([17.0], [2.2])];
+        poisson_log_lccdf, poisson_log_lccdf_cols: [([3.0], [0.3]), ([0.0], [-1.6]), ([17.0], [2.2])];
+        binomial_lcdf, binomial_lcdf_cols: [([3.0, 10.0], [0.3]), ([0.0, 4.0], [0.6]), ([7.0, 9.0], [0.2])];
+        binomial_lccdf, binomial_lccdf_cols: [([3.0, 10.0], [0.3]), ([0.0, 4.0], [0.6]), ([7.0, 9.0], [0.2])];
+        binomial_logit_lcdf, binomial_logit_lcdf_cols: [([3.0, 10.0], [0.3]), ([0.0, 4.0], [-1.6]), ([7.0, 9.0], [2.2])];
+        binomial_logit_lccdf, binomial_logit_lccdf_cols: [([3.0, 10.0], [0.3]), ([0.0, 4.0], [-1.6]), ([7.0, 9.0], [2.2])];
+        negative_binomial_lcdf, negative_binomial_lcdf_cols: [([3.0], [2.3, 1.5]), ([0.0], [0.6, 4.0]), ([17.0], [12.0, 0.7])];
+        negative_binomial_lccdf, negative_binomial_lccdf_cols: [([3.0], [2.3, 1.5]), ([0.0], [0.6, 4.0]), ([17.0], [12.0, 0.7])];
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Each discrete distribution function is the running sum of its mass
+/// function, from both ends: `P(K <= k)` from the bottom and `P(K > k)` as
+/// one minus it, over the counts that carry the mass.
+#[test]
+fn discrete_cdfs_are_running_sums_of_the_mass() {
+    type Mass = fn(&[f64], &[f64]) -> f64;
+    // Name, lpmf, lcdf, lccdf, the count arguments other than k, and the
+    // real parameters.
+    type Case = (&'static str, Mass, Mass, Mass, Vec<f64>, Vec<f64>);
+    let cases: [Case; 6] = [
+        (
+            "Poisson",
+            poisson_lpmf::<f64>,
+            poisson_lcdf::<f64>,
+            poisson_lccdf::<f64>,
+            vec![],
+            vec![3.7],
+        ),
+        (
+            "PoissonLog",
+            poisson_log_lpmf::<f64>,
+            poisson_log_lcdf::<f64>,
+            poisson_log_lccdf::<f64>,
+            vec![],
+            vec![1.2],
+        ),
+        (
+            "Binomial",
+            binomial_lpmf::<f64>,
+            binomial_lcdf::<f64>,
+            binomial_lccdf::<f64>,
+            vec![30.0],
+            vec![0.37],
+        ),
+        (
+            "BinomialLogit",
+            binomial_logit_lpmf::<f64>,
+            binomial_logit_lcdf::<f64>,
+            binomial_logit_lccdf::<f64>,
+            vec![30.0],
+            vec![-0.4],
+        ),
+        (
+            "NegativeBinomial",
+            negative_binomial_lpmf::<f64>,
+            negative_binomial_lcdf::<f64>,
+            negative_binomial_lccdf::<f64>,
+            vec![],
+            vec![4.5, 2.2],
+        ),
+        (
+            "NegativeBinomial",
+            negative_binomial_lpmf::<f64>,
+            negative_binomial_lcdf::<f64>,
+            negative_binomial_lccdf::<f64>,
+            vec![],
+            vec![0.8, 0.3],
+        ),
+    ];
+    for (name, lpmf, lcdf, lccdf, trials, params) in cases {
+        let mut total = 0.0;
+        for k in 0..30 {
+            let mut counts = vec![k as f64];
+            counts.extend(&trials);
+            total += lpmf(&counts, &params).exp();
+            let cdf = lcdf(&counts, &params).exp();
+            assert!(
+                (cdf - total).abs() <= 1e-14,
+                "{name} P(K <= {k}): {cdf} against the sum {total}"
+            );
+            let ccdf = lccdf(&counts, &params).exp();
+            assert!(
+                (ccdf - (1.0 - total)).abs() <= 1e-14,
+                "{name} P(K > {k}): {ccdf} against {}",
+                1.0 - total
+            );
+            // A count that is not whole counts as its floor.
+            counts[0] += 0.5;
+            assert_eq!(
+                lcdf(&counts, &params),
+                lcdf(
+                    &[k as f64]
+                        .iter()
+                        .chain(&trials)
+                        .copied()
+                        .collect::<Vec<_>>(),
+                    &params
+                )
+            );
+        }
+    }
+}
+
+/// The ends: counts below zero and at or above the number of trials, rates
+/// and probabilities at the edges of their ranges, and invalid arguments.
+#[test]
+fn discrete_cdfs_at_the_ends() {
+    let ninf = f64::NEG_INFINITY;
+    assert_eq!(poisson_lcdf::<f64>(&[-1.0], &[2.0]), ninf);
+    assert_eq!(poisson_lccdf::<f64>(&[-1.0], &[2.0]), 0.0);
+    assert_eq!(poisson_lcdf::<f64>(&[3.0], &[0.0]), 0.0);
+    assert_eq!(poisson_lccdf::<f64>(&[3.0], &[0.0]), ninf);
+    assert!(poisson_lcdf::<f64>(&[f64::NAN], &[2.0]).is_nan());
+    assert!(poisson_lcdf::<f64>(&[1.0], &[-2.0]).is_nan());
+    // P(K <= 0) = exp(-lambda), out to rates where the incomplete gamma
+    // function's shape is small and its argument large.
+    for lambda in [1e-3, 1.5, 40.0, 700.0, 1e6] {
+        let v = poisson_lcdf::<f64>(&[0.0], &[lambda]);
+        assert!((v + lambda).abs() <= 1e-14 * lambda, "{lambda}: {v}");
+    }
+    // d ln P(K <= 0) / d lambda = -1 at lambda = 0, as everywhere.
+    let (_, g) = ad::value_and_gradient(|v| poisson_lcdf(&[0.0], v), &[0.0]);
+    assert_eq!(g, vec![-1.0]);
+    assert_eq!(poisson_log_lcdf::<f64>(&[2.0], &[f64::NEG_INFINITY]), 0.0);
+    assert_eq!(poisson_log_lccdf::<f64>(&[2.0], &[f64::NEG_INFINITY]), ninf);
+    // Where exp(eta) underflows, ln P(K > k) keeps its leading term.
+    let deep = poisson_log_lccdf::<f64>(&[2.0], &[-800.0]);
+    assert!((deep - (-2400.0 - 6.0f64.ln())).abs() < 1e-12, "{deep}");
+    assert_eq!(binomial_lcdf::<f64>(&[10.0, 10.0], &[0.3]), 0.0);
+    assert_eq!(binomial_lccdf::<f64>(&[10.0, 10.0], &[0.3]), ninf);
+    assert_eq!(binomial_lcdf::<f64>(&[-1.0, 10.0], &[0.3]), ninf);
+    assert_eq!(binomial_lcdf::<f64>(&[2.0, 10.0], &[0.0]), 0.0);
+    assert_eq!(binomial_lccdf::<f64>(&[2.0, 10.0], &[0.0]), ninf);
+    assert_eq!(binomial_lcdf::<f64>(&[2.0, 10.0], &[1.0]), ninf);
+    assert_eq!(binomial_lccdf::<f64>(&[2.0, 10.0], &[1.0]), 0.0);
+    assert!(binomial_lcdf::<f64>(&[2.0, 10.5], &[0.3]).is_nan());
+    // The partials at the ends of [0, 1] are the one-sided limits.
+    let (_, g) = ad::value_and_gradient(|v| binomial_lcdf(&[0.0, 10.0], v), &[0.0]);
+    assert_eq!(g, vec![-10.0]);
+    let (_, g) = ad::value_and_gradient(|v| binomial_lccdf(&[9.0, 10.0], v), &[1.0]);
+    assert_eq!(g, vec![10.0]);
+    assert_eq!(negative_binomial_lcdf::<f64>(&[-1.0], &[2.0, 1.0]), ninf);
+    assert_eq!(negative_binomial_lccdf::<f64>(&[-1.0], &[2.0, 1.0]), 0.0);
+    assert!(negative_binomial_lcdf::<f64>(&[1.0], &[2.0, 0.0]).is_nan());
 }
 
 /// Concretely-f64 calls with an `f64` argument need a generic function

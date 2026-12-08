@@ -5,8 +5,9 @@
 //! a whole number has log mass `-inf`; a number of trials that is negative
 //! or not whole is an invalid parameter and gives NaN. Draws are `u64`.
 
+use super::incomplete::{beta_tails, gamma_tails};
 use super::special::{
-    digamma, ln_beta, ln_binomial_raw, ln_binomial_split, ln_poisson_raw, log1m_exp_neg,
+    digamma, ln_beta, ln_binomial_raw, ln_binomial_split, ln_gamma, ln_poisson_raw, log1m_exp_neg,
     log1m_exp_neg_slope, sigmoid, softplus, stirling_remainder,
 };
 use super::{flat, invalid, outside, positive, reduce, require, vectorized, Arg, Counts};
@@ -202,6 +203,68 @@ fn binomial_log_mass(k: f64, n: f64, p: f64, q: f64, log_p: f64, log_q: f64) -> 
     value
 }
 
+/// One tail of the binomial distribution at `k` (its floor), on the log
+/// scale, with its derivative with respect to `p`: `P(K <= k)` if `lower`,
+/// else `P(K > k)`. `q` is `1 - p`, passed separately so a caller with a
+/// more precise value keeps it. Uses `P(K <= k) = I_q(n - k, k + 1)`.
+fn binomial_tail(k: f64, n: f64, p: f64, q: f64, lower: bool) -> (f64, [f64; 1]) {
+    let k = k.floor();
+    if k < 0.0 {
+        return if lower { outside() } else { flat(0.0) };
+    }
+    if k >= n {
+        return if lower { flat(0.0) } else { outside() };
+    }
+    // The ends of [0, 1], where d P(K <= k) / dp = -n P(K' = k) for K' ~
+    // Binomial(n - 1, p): -n at k = 0 when p = 0, and n at k = n - 1 when
+    // p = 1 for the upper tail.
+    if p == 0.0 {
+        return if lower {
+            (0.0, [if k == 0.0 { -n } else { 0.0 }])
+        } else {
+            outside()
+        };
+    }
+    if q == 0.0 {
+        return if lower {
+            outside()
+        } else {
+            (0.0, [if k == n - 1.0 { n } else { 0.0 }])
+        };
+    }
+    let tails = beta_tails(n - k, k + 1.0, q, p, false);
+    // The beta variable is q, and dq / dp = -1.
+    if lower {
+        (tails.log_lower, [-tails.d_lower[0]])
+    } else {
+        (tails.log_upper, [-tails.d_upper[0]])
+    }
+}
+
+/// One tail of the negative binomial distribution at a whole `k >= 0`, on
+/// the log scale, with its partials with respect to `mu` and `phi`: `P(K
+/// <= k) = I_x(phi, k + 1)` with `x = phi / (mu + phi)` if `lower`, else
+/// its complement.
+fn negative_binomial_tail(
+    k: f64,
+    mu: f64,
+    phi: f64,
+    want_phi: bool,
+    lower: bool,
+) -> (f64, [f64; 2]) {
+    let total = mu + phi;
+    let (x, y) = (phi / total, mu / total);
+    let tails = beta_tails(phi, k + 1.0, x, y, want_phi);
+    let (value, [dx, dphi, _]) = if lower {
+        (tails.log_lower, tails.d_lower)
+    } else {
+        (tails.log_upper, tails.d_upper)
+    };
+    // dx / dmu = -x / (mu + phi) and dx / dphi = y / (mu + phi).
+    let d_phi = if want_phi { dphi + dx * y / total } else { 0.0 };
+    (value, [-dx * x / total, d_phi])
+}
+
 /// The binomial distribution: successes in `n` independent trials, each
 /// with probability `p`.
 #[derive(Debug, Clone, Copy)]
@@ -231,6 +294,33 @@ impl Binomial {
                     dp -= (n - k) / q;
                 }
                 (value, [dp])
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K <= k) = ln I_{1-p}(n - k, k + 1)`, the regularized
+        /// incomplete beta function, summed over the broadcast elements. A
+        /// `k` that is not whole counts as its floor.
+        fn lcdf(k: K, n: N; p: P / MP) {
+            reduce("Binomial::lcdf", [p.operand()], [&k, &n], |[k, n], [p], _| {
+                if !is_probability(p) || !is_count(n) || k.is_nan() {
+                    return invalid();
+                }
+                binomial_tail(k, n, p, 1.0 - p, true)
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K > k) = ln I_p(k + 1, n - k)`, summed over the broadcast
+        /// elements.
+        fn lccdf(k: K, n: N; p: P / MP) {
+            reduce("Binomial::lccdf", [p.operand()], [&k, &n], |[k, n], [p], _| {
+                if !is_probability(p) || !is_count(n) || k.is_nan() {
+                    return invalid();
+                }
+                binomial_tail(k, n, p, 1.0 - p, false)
             })
         }
     }
@@ -302,6 +392,37 @@ impl BinomialLogit {
         }
     }
 
+    vectorized! {
+        /// `ln P(K <= k)` with success probability `sigmoid(eta)`, summed
+        /// over the broadcast elements. Both probabilities come from `eta`
+        /// directly.
+        fn lcdf(k: K, n: N; eta: E / ME) {
+            reduce("BinomialLogit::lcdf", [eta.operand()], [&k, &n], |[k, n], [eta], _| {
+                if !eta.is_finite() || !is_count(n) || k.is_nan() {
+                    return invalid();
+                }
+                let (p, q) = (sigmoid(eta), sigmoid(-eta));
+                let (value, [dp]) = binomial_tail(k, n, p, q, true);
+                (value, [dp * p * q])
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K > k)` with success probability `sigmoid(eta)`, summed
+        /// over the broadcast elements.
+        fn lccdf(k: K, n: N; eta: E / ME) {
+            reduce("BinomialLogit::lccdf", [eta.operand()], [&k, &n], |[k, n], [eta], _| {
+                if !eta.is_finite() || !is_count(n) || k.is_nan() {
+                    return invalid();
+                }
+                let (p, q) = (sigmoid(eta), sigmoid(-eta));
+                let (value, [dp]) = binomial_tail(k, n, p, q, false);
+                (value, [dp * p * q])
+            })
+        }
+    }
+
     /// A draw.
     pub fn sample<G: Rng + ?Sized>(n: u64, eta: f64, rng: &mut G) -> Result<u64, String> {
         require(
@@ -337,6 +458,52 @@ impl Poisson {
         }
     }
 
+    vectorized! {
+        /// `ln P(K <= k) = ln Q(k + 1, lambda)`, the regularized upper
+        /// incomplete gamma function, summed over the broadcast elements. A
+        /// `k` that is not whole counts as its floor.
+        fn lcdf(k: K; lambda: L / ML) {
+            reduce("Poisson::lcdf", [lambda.operand()], [&k], |[k], [lambda], _| {
+                if !(lambda >= 0.0 && lambda.is_finite()) || k.is_nan() {
+                    return invalid();
+                }
+                if k < 0.0 {
+                    return outside();
+                }
+                if k == f64::INFINITY {
+                    return flat(0.0);
+                }
+                let m = k.floor() + 1.0;
+                if lambda == 0.0 {
+                    // d P(K <= k) / d lambda = -P(K = k), which is 1 at k = 0.
+                    return (0.0, [if m == 1.0 { -1.0 } else { 0.0 }]);
+                }
+                let tails = gamma_tails(m, lambda, false);
+                (tails.log_upper, [tails.d_upper[0]])
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K > k) = ln P(k + 1, lambda)`, the regularized lower
+        /// incomplete gamma function, summed over the broadcast elements.
+        fn lccdf(k: K; lambda: L / ML) {
+            reduce("Poisson::lccdf", [lambda.operand()], [&k], |[k], [lambda], _| {
+                if !(lambda >= 0.0 && lambda.is_finite()) || k.is_nan() {
+                    return invalid();
+                }
+                if k < 0.0 {
+                    return flat(0.0);
+                }
+                if k == f64::INFINITY || lambda == 0.0 {
+                    return outside();
+                }
+                let tails = gamma_tails(k.floor() + 1.0, lambda, false);
+                (tails.log_lower, [tails.d_lower[0]])
+            })
+        }
+    }
+
     /// A draw (Hörmann's PTRS above rate 10, the crate's Poisson sampler).
     pub fn sample<G: Rng + ?Sized>(lambda: f64, rng: &mut G) -> Result<u64, String> {
         let k =
@@ -367,6 +534,58 @@ impl PoissonLog {
                 }
                 let value = count_sampling::log_mass_from_log_rate(k, eta);
                 (value, [k - eta.exp()])
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K <= k)` with rate `exp(eta)`, summed over the broadcast
+        /// elements.
+        fn lcdf(k: K; eta: E / ME) {
+            reduce("PoissonLog::lcdf", [eta.operand()], [&k], |[k], [eta], _| {
+                if eta.is_nan() || eta == f64::INFINITY || k.is_nan() {
+                    return invalid();
+                }
+                if k < 0.0 {
+                    return outside();
+                }
+                let lambda = eta.exp();
+                if k == f64::INFINITY || lambda == 0.0 {
+                    // d ln P(K <= k) / d eta = -lambda P(K = k) / P(K <= k).
+                    let d = if k.floor() == 0.0 { -lambda } else { 0.0 };
+                    return (0.0, [d]);
+                }
+                let tails = gamma_tails(k.floor() + 1.0, lambda, false);
+                (tails.log_upper, [tails.d_upper[0] * lambda])
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K > k)` with rate `exp(eta)`, summed over the broadcast
+        /// elements. Where `exp(eta)` underflows, the leading term `(k + 1)
+        /// eta - ln((k + 1)!)` of the series is used, so the value stays
+        /// finite.
+        fn lccdf(k: K; eta: E / ME) {
+            reduce("PoissonLog::lccdf", [eta.operand()], [&k], |[k], [eta], _| {
+                if eta.is_nan() || eta == f64::INFINITY || k.is_nan() {
+                    return invalid();
+                }
+                if k < 0.0 {
+                    return flat(0.0);
+                }
+                if k == f64::INFINITY || eta == f64::NEG_INFINITY {
+                    return outside();
+                }
+                let m = k.floor() + 1.0;
+                if eta < -700.0 {
+                    // P(m, lambda) = lambda^m / m! (1 + O(lambda)), and
+                    // lambda < 1e-304 here.
+                    return (m * eta - ln_gamma(m + 1.0), [m]);
+                }
+                let lambda = eta.exp();
+                let tails = gamma_tails(m, lambda, false);
+                (tails.log_lower, [tails.d_lower[0] * lambda])
             })
         }
     }
@@ -409,6 +628,46 @@ impl NegativeBinomial {
                 let value = negative_binomial_log_mass(k, mu, phi);
                 let (d_eta, d_phi) = crate::negative_binomial::gradients(k, eta, phi);
                 (value, [d_eta / mu, d_phi])
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K <= k) = ln I_x(phi, k + 1)` with `x = phi / (mu + phi)`,
+        /// summed over the broadcast elements, with partials with respect
+        /// to both `mu` and `phi`. A `k` that is not whole counts as its
+        /// floor.
+        fn lcdf(k: K; mu: Mu / MMu, phi: Phi / MPhi) {
+            reduce("NegativeBinomial::lcdf", [mu.operand(), phi.operand()], [&k], |[k], [mu, phi], [_, want_phi]| {
+                if !positive(mu) || !positive(phi) || k.is_nan() {
+                    return invalid();
+                }
+                if k < 0.0 {
+                    return outside();
+                }
+                if k == f64::INFINITY {
+                    return flat(0.0);
+                }
+                negative_binomial_tail(k.floor(), mu, phi, want_phi, true)
+            })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(K > k) = ln(1 - I_x(phi, k + 1))`, summed over the
+        /// broadcast elements.
+        fn lccdf(k: K; mu: Mu / MMu, phi: Phi / MPhi) {
+            reduce("NegativeBinomial::lccdf", [mu.operand(), phi.operand()], [&k], |[k], [mu, phi], [_, want_phi]| {
+                if !positive(mu) || !positive(phi) || k.is_nan() {
+                    return invalid();
+                }
+                if k < 0.0 {
+                    return flat(0.0);
+                }
+                if k == f64::INFINITY {
+                    return outside();
+                }
+                negative_binomial_tail(k.floor(), mu, phi, want_phi, false)
             })
         }
     }

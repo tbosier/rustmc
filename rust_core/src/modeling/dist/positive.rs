@@ -1,5 +1,6 @@
 //! Continuous distributions on the positive half-line and on intervals.
 
+use super::incomplete::{beta_tails, gamma_tails};
 use super::special::{
     digamma, ln_beta, ln_binomial_split, ln_poisson_raw, log1m_exp_neg, log1m_exp_neg_slope,
 };
@@ -149,6 +150,53 @@ impl Gamma {
         }
     }
 
+    vectorized! {
+        /// `ln P(X <= x)`, the regularized lower incomplete gamma function
+        /// `P(alpha, beta x)` on the log scale, summed over the broadcast
+        /// elements. Its partial with respect to `alpha` differentiates the
+        /// series or continued fraction (see the module docs on accuracy).
+        fn lcdf(x: X / MX, alpha: A / MA, beta: B / MB) {
+            reduce("Gamma::lcdf", [x.operand(), alpha.operand(), beta.operand()], [],
+                |[], [x, alpha, beta], [_, want_alpha, _]| {
+                    if !positive(alpha) || !positive(beta) {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return outside();
+                    }
+                    if x == f64::INFINITY {
+                        return flat(0.0);
+                    }
+                    let tails = gamma_tails(alpha, beta * x, want_alpha);
+                    let [dz, da] = tails.d_lower;
+                    (tails.log_lower, [dz * beta, da, dz * x])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X > x)`, the regularized upper incomplete gamma function
+        /// `Q(alpha, beta x)` on the log scale, summed over the broadcast
+        /// elements.
+        fn lccdf(x: X / MX, alpha: A / MA, beta: B / MB) {
+            reduce("Gamma::lccdf", [x.operand(), alpha.operand(), beta.operand()], [],
+                |[], [x, alpha, beta], [_, want_alpha, _]| {
+                    if !positive(alpha) || !positive(beta) {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return flat(0.0);
+                    }
+                    if x == f64::INFINITY {
+                        return outside();
+                    }
+                    let tails = gamma_tails(alpha, beta * x, want_alpha);
+                    let [dz, da] = tails.d_upper;
+                    (tails.log_upper, [dz * beta, da, dz * x])
+                })
+        }
+    }
+
     /// A draw.
     pub fn sample<G: Rng + ?Sized>(alpha: f64, beta: f64, rng: &mut G) -> Result<f64, String> {
         require(
@@ -205,6 +253,50 @@ impl InverseGamma {
                         0.0
                     };
                     (value, [(y - alpha - 1.0) / x, dalpha, alpha / beta - 1.0 / x])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X <= x) = ln Q(alpha, beta / x)`, summed over the broadcast
+        /// elements.
+        fn lcdf(x: X / MX, alpha: A / MA, beta: B / MB) {
+            reduce("InverseGamma::lcdf", [x.operand(), alpha.operand(), beta.operand()], [],
+                |[], [x, alpha, beta], [_, want_alpha, _]| {
+                    if !positive(alpha) || !positive(beta) {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return outside();
+                    }
+                    if x == f64::INFINITY {
+                        return flat(0.0);
+                    }
+                    let tails = gamma_tails(alpha, beta / x, want_alpha);
+                    let [dz, da] = tails.d_upper;
+                    (tails.log_upper, [-dz * beta / (x * x), da, dz / x])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X > x) = ln P(alpha, beta / x)`, summed over the broadcast
+        /// elements.
+        fn lccdf(x: X / MX, alpha: A / MA, beta: B / MB) {
+            reduce("InverseGamma::lccdf", [x.operand(), alpha.operand(), beta.operand()], [],
+                |[], [x, alpha, beta], [_, want_alpha, _]| {
+                    if !positive(alpha) || !positive(beta) {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return flat(0.0);
+                    }
+                    if x == f64::INFINITY {
+                        return outside();
+                    }
+                    let tails = gamma_tails(alpha, beta / x, want_alpha);
+                    let [dz, da] = tails.d_lower;
+                    (tails.log_lower, [-dz * beta / (x * x), da, dz / x])
                 })
         }
     }
@@ -440,6 +532,49 @@ impl Beta {
                     let da = if want_a { log_x - digamma(alpha) + total } else { 0.0 };
                     let db = if want_b { log_1mx - digamma(beta) + total } else { 0.0 };
                     (value, [(alpha - 1.0) / x - (beta - 1.0) / (1.0 - x), da, db])
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X <= x)`, the regularized incomplete beta function
+        /// `I_x(alpha, beta)` on the log scale, summed over the broadcast
+        /// elements, with partials with respect to both shapes.
+        fn lcdf(x: X / MX, alpha: A / MA, beta: B / MB) {
+            reduce("Beta::lcdf", [x.operand(), alpha.operand(), beta.operand()], [],
+                |[], [x, alpha, beta], [_, want_a, want_b]| {
+                    if !positive(alpha) || !positive(beta) {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return outside();
+                    }
+                    if x >= 1.0 {
+                        return flat(0.0);
+                    }
+                    let tails = beta_tails(alpha, beta, x, 1.0 - x, want_a || want_b);
+                    (tails.log_lower, tails.d_lower)
+                })
+        }
+    }
+
+    vectorized! {
+        /// `ln P(X > x) = ln(1 - I_x(alpha, beta))`, summed over the
+        /// broadcast elements.
+        fn lccdf(x: X / MX, alpha: A / MA, beta: B / MB) {
+            reduce("Beta::lccdf", [x.operand(), alpha.operand(), beta.operand()], [],
+                |[], [x, alpha, beta], [_, want_a, want_b]| {
+                    if !positive(alpha) || !positive(beta) {
+                        return invalid();
+                    }
+                    if x <= 0.0 {
+                        return flat(0.0);
+                    }
+                    if x >= 1.0 {
+                        return outside();
+                    }
+                    let tails = beta_tails(alpha, beta, x, 1.0 - x, want_a || want_b);
+                    (tails.log_upper, tails.d_upper)
                 })
         }
     }

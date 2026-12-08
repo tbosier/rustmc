@@ -32,6 +32,8 @@ wrap!(normal_lpdf, normal_lpdf_cols, Normal::lpdf, 0 1 2);
 wrap!(normal_lcdf, normal_lcdf_cols, Normal::lcdf, 0 1 2);
 wrap!(normal_lccdf, normal_lccdf_cols, Normal::lccdf, 0 1 2);
 wrap!(student_t_lpdf, student_t_lpdf_cols, StudentT::lpdf, 0 1 2 3);
+wrap!(student_t_lcdf, student_t_lcdf_cols, StudentT::lcdf, 0 1 2 3);
+wrap!(student_t_lccdf, student_t_lccdf_cols, StudentT::lccdf, 0 1 2 3);
 wrap!(cauchy_lpdf, cauchy_lpdf_cols, Cauchy::lpdf, 0 1 2);
 wrap!(cauchy_lcdf, cauchy_lcdf_cols, Cauchy::lcdf, 0 1 2);
 wrap!(cauchy_lccdf, cauchy_lccdf_cols, Cauchy::lccdf, 0 1 2);
@@ -52,11 +54,17 @@ wrap!(half_cauchy_lpdf, half_cauchy_lpdf_cols, HalfCauchy::lpdf, 0 1);
 wrap!(half_cauchy_lcdf, half_cauchy_lcdf_cols, HalfCauchy::lcdf, 0 1);
 wrap!(half_cauchy_lccdf, half_cauchy_lccdf_cols, HalfCauchy::lccdf, 0 1);
 wrap!(half_student_t_lpdf, half_student_t_lpdf_cols, HalfStudentT::lpdf, 0 1 2);
+wrap!(half_student_t_lcdf, half_student_t_lcdf_cols, HalfStudentT::lcdf, 0 1 2);
+wrap!(half_student_t_lccdf, half_student_t_lccdf_cols, HalfStudentT::lccdf, 0 1 2);
 wrap!(exponential_lpdf, exponential_lpdf_cols, Exponential::lpdf, 0 1);
 wrap!(exponential_lcdf, exponential_lcdf_cols, Exponential::lcdf, 0 1);
 wrap!(exponential_lccdf, exponential_lccdf_cols, Exponential::lccdf, 0 1);
 wrap!(gamma_lpdf, gamma_lpdf_cols, Gamma::lpdf, 0 1 2);
+wrap!(gamma_lcdf, gamma_lcdf_cols, Gamma::lcdf, 0 1 2);
+wrap!(gamma_lccdf, gamma_lccdf_cols, Gamma::lccdf, 0 1 2);
 wrap!(inverse_gamma_lpdf, inverse_gamma_lpdf_cols, InverseGamma::lpdf, 0 1 2);
+wrap!(inverse_gamma_lcdf, inverse_gamma_lcdf_cols, InverseGamma::lcdf, 0 1 2);
+wrap!(inverse_gamma_lccdf, inverse_gamma_lccdf_cols, InverseGamma::lccdf, 0 1 2);
 wrap!(weibull_lpdf, weibull_lpdf_cols, Weibull::lpdf, 0 1 2);
 wrap!(weibull_lcdf, weibull_lcdf_cols, Weibull::lcdf, 0 1 2);
 wrap!(weibull_lccdf, weibull_lccdf_cols, Weibull::lccdf, 0 1 2);
@@ -64,6 +72,8 @@ wrap!(lognormal_lpdf, lognormal_lpdf_cols, LogNormal::lpdf, 0 1 2);
 wrap!(lognormal_lcdf, lognormal_lcdf_cols, LogNormal::lcdf, 0 1 2);
 wrap!(lognormal_lccdf, lognormal_lccdf_cols, LogNormal::lccdf, 0 1 2);
 wrap!(beta_lpdf, beta_lpdf_cols, Beta::lpdf, 0 1 2);
+wrap!(beta_lcdf, beta_lcdf_cols, Beta::lcdf, 0 1 2);
+wrap!(beta_lccdf, beta_lccdf_cols, Beta::lccdf, 0 1 2);
 wrap!(uniform_lpdf, uniform_lpdf_cols, Uniform::lpdf, 0 1 2);
 wrap!(uniform_lcdf, uniform_lcdf_cols, Uniform::lcdf, 0 1 2);
 wrap!(uniform_lccdf, uniform_lccdf_cols, Uniform::lccdf, 0 1 2);
@@ -122,6 +132,12 @@ fn continuous_reference_cases() -> Vec<ReferenceCase> {
         NORMAL_LCDF => normal_lcdf, 1e-14;
         NORMAL_LCCDF => normal_lccdf, 1e-14;
         STUDENT_T_LPDF => student_t_lpdf, 1e-14;
+        // The incomplete beta function at nu/2 = 5e5 against 1/2 (nu = 1e6,
+        // t = 2): its continued fraction cancels by about the shape at each
+        // step (6.3e-11). See "Incomplete gamma and beta functions" in the
+        // module docs.
+        STUDENT_T_LCDF => student_t_lcdf, 1e-10;
+        STUDENT_T_LCCDF => student_t_lccdf, 3e-11;
         CAUCHY_LPDF => cauchy_lpdf, 1e-15;
         CAUCHY_LCDF => cauchy_lcdf, 1e-15;
         CAUCHY_LCCDF => cauchy_lccdf, 1e-15;
@@ -144,11 +160,19 @@ fn continuous_reference_cases() -> Vec<ReferenceCase> {
         HALF_CAUCHY_LCDF => half_cauchy_lcdf, 1e-15;
         HALF_CAUCHY_LCCDF => half_cauchy_lccdf, 1e-15;
         HALF_STUDENT_T_LPDF => half_student_t_lpdf, 1e-14;
+        HALF_STUDENT_T_LCDF => half_student_t_lcdf, 2e-14;
+        HALF_STUDENT_T_LCCDF => half_student_t_lccdf, 2e-14;
         EXPONENTIAL_LPDF => exponential_lpdf, 1e-15;
         EXPONENTIAL_LCDF => exponential_lcdf, 1e-15;
         EXPONENTIAL_LCCDF => exponential_lccdf, 1e-15;
         GAMMA_LPDF => gamma_lpdf, 1e-14;
+        // A shape of 1e-3: P(a, x) near 1 at x = 0.5 is the complement of
+        // Q, and keeps eps / Q of relative precision (1.3e-11).
+        GAMMA_LCDF => gamma_lcdf, 2e-11;
+        GAMMA_LCCDF => gamma_lccdf, 3e-12;
         INVERSE_GAMMA_LPDF => inverse_gamma_lpdf, 1e-14;
+        INVERSE_GAMMA_LCDF => inverse_gamma_lcdf, 2e-13;
+        INVERSE_GAMMA_LCCDF => inverse_gamma_lccdf, 2e-13;
         WEIBULL_LPDF => weibull_lpdf, 1e-14;
         // At alpha = 50 the rounding of ln(x / sigma) (1 ulp) is multiplied
         // by alpha w in ln(1 - e^-w): about 6e-14 at the tested point.
@@ -161,6 +185,9 @@ fn continuous_reference_cases() -> Vec<ReferenceCase> {
         LOGNORMAL_LCDF => lognormal_lcdf, 1e-13;
         LOGNORMAL_LCCDF => lognormal_lccdf, 1e-13;
         BETA_LPDF => beta_lpdf, 1e-14;
+        // Shapes of 1e6 (3.5e-13): rounding over the continued fraction.
+        BETA_LCDF => beta_lcdf, 5e-13;
+        BETA_LCCDF => beta_lccdf, 5e-13;
         UNIFORM_LPDF => uniform_lpdf, 1e-15;
         UNIFORM_LCDF => uniform_lcdf, 1e-15;
         UNIFORM_LCCDF => uniform_lccdf, 1e-15;
@@ -212,6 +239,119 @@ fn continuous_values_match_mpmath() {
     check_reference_cases(continuous_reference_cases());
 }
 
+/// A table of mpmath partials (`mp.diff` at 60 digits): each row is the
+/// counts, the real arguments, then the partial with respect to each real
+/// argument. With the function taking (counts, reals) and returning the
+/// taped gradient, and the largest relative error allowed.
+type GradientCase = (
+    &'static str,
+    Vec<&'static [f64]>,
+    usize,
+    fn(&[f64], &[f64]) -> Vec<f64>,
+    f64,
+);
+
+/// Compares every taped partial with mpmath's, as elasticities: the
+/// partial with respect to `x_i` times `s_i = max(|x_i|, 1)`, which is the
+/// change in the log probability per relative change in `x_i` (or per unit
+/// change, for arguments below 1 in size). The error at a point is the
+/// largest error in any elasticity, relative to the largest elasticity
+/// there. That is the gradient's error as a sampler sees it, and it is
+/// scale-free, so a log probability of -1e-40 is held to the same relative
+/// standard as one of -5.
+///
+/// A partial whose elasticity is tiny next to the others is held only to
+/// that standard, not to its own relative error. That matters near the
+/// limits where a distribution stops depending on a parameter: the
+/// negative binomial's `phi` partial at `phi = 1e6` is 4e-15, the
+/// difference of two terms of order `1 / phi`, and its error of 5e-16 is
+/// 11% of it but 2e-11 of the gradient. The componentwise worst is printed
+/// too, so those points stay visible.
+fn check_gradient_tables(cases: Vec<GradientCase>) {
+    let mut failures = Vec::new();
+    println!(
+        "{:<22} {:>6} {:>12} {:>10} {:>14}",
+        "partials of", "points", "worst error", "tolerance", "componentwise"
+    );
+    for (name, rows, counts, gradient, tol) in cases {
+        let mut worst = (0.0f64, &[][..]);
+        let mut componentwise = (0.0f64, &[][..], 0);
+        for row in &rows {
+            let reals = (row.len() - counts) / 2;
+            let (c, rest) = row.split_at(counts);
+            let (args, reference) = rest.split_at(reals);
+            let g = gradient(c, args);
+            let scale: Vec<f64> = args.iter().map(|x| x.abs().max(1.0)).collect();
+            let largest = reference
+                .iter()
+                .zip(&scale)
+                .fold(0.0f64, |m, (r, s)| m.max((r * s).abs()));
+            for (i, (&got, &want)) in g.iter().zip(reference).enumerate() {
+                let difference = (got - want).abs();
+                let e = if largest == 0.0 {
+                    difference
+                } else {
+                    difference * scale[i] / largest
+                };
+                if want != 0.0 && difference / want.abs() > componentwise.0 {
+                    componentwise = (difference / want.abs(), row, i);
+                }
+                if e.is_nan() || e > worst.0 {
+                    worst = (e, row);
+                }
+                if e.is_nan() || e > tol {
+                    failures.push(format!(
+                        "{name}{c:?}{args:?}: partial {i} is {got:e}, mpmath {want:e}, error {e:e} (tolerance {tol:e})"
+                    ));
+                }
+            }
+        }
+        println!(
+            "{name:<22} {:>6} {:>12.2e} {tol:>10.0e} {:>14.2e}   worst at {:?}; componentwise, partial {} at {:?}",
+            rows.len(),
+            worst.0,
+            componentwise.0,
+            worst.1,
+            componentwise.2,
+            componentwise.1
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+macro_rules! gradient_tables {
+    ($($table:ident => $f:ident, $tol:expr;)*) => {
+        vec![$((
+            stringify!($f),
+            $table.iter().map(|r| r.as_slice()).collect::<Vec<_>>(),
+            0,
+            (|_: &[f64], a: &[f64]| ad::value_and_gradient(|v| $f(v), a).1)
+                as fn(&[f64], &[f64]) -> Vec<f64>,
+            $tol,
+        )),*]
+    };
+}
+
+#[test]
+fn continuous_cdf_partials_match_mpmath() {
+    check_gradient_tables(gradient_tables! {
+        // Each partial's error times its argument (at least 1), relative to
+        // the largest such product at the point. The worst cases are the
+        // ends of the shape range, as for the values: a = 1e-3 for the gamma
+        // lccdf, nu = 1e6 for the Student's t, nu = 1e5 for the half t.
+        GAMMA_LCDF_GRAD => gamma_lcdf, 1e-12;
+        GAMMA_LCCDF_GRAD => gamma_lccdf, 2e-11;
+        INVERSE_GAMMA_LCDF_GRAD => inverse_gamma_lcdf, 5e-13;
+        INVERSE_GAMMA_LCCDF_GRAD => inverse_gamma_lccdf, 5e-13;
+        BETA_LCDF_GRAD => beta_lcdf, 2e-12;
+        BETA_LCCDF_GRAD => beta_lccdf, 2e-12;
+        STUDENT_T_LCDF_GRAD => student_t_lcdf, 1e-10;
+        STUDENT_T_LCCDF_GRAD => student_t_lccdf, 1e-10;
+        HALF_STUDENT_T_LCDF_GRAD => half_student_t_lcdf, 3e-11;
+        HALF_STUDENT_T_LCCDF_GRAD => half_student_t_lccdf, 3e-11;
+    });
+}
+
 /// Points inside each support (away from kinks and boundaries, where a
 /// finite difference has nothing to estimate), including tails.
 macro_rules! gradient_cases {
@@ -236,6 +376,8 @@ fn continuous_partials_match_finite_differences() {
         normal_lcdf: [[0.3, -0.2, 1.5], [-30.0, 1.0, 1.5], [8.0, 0.0, 1.0], [-2.0, 0.5, 0.7]];
         normal_lccdf: [[0.3, -0.2, 1.5], [30.0, 1.0, 1.5], [-8.0, 0.0, 1.0], [2.0, 0.5, 0.7]];
         student_t_lpdf: [[0.3, 3.0, -0.2, 1.5], [12.0, 0.7, 1.0, 0.5], [-3.0, 40.0, 2.0, 4.0], [1.0, 1e4, 0.0, 1.0]];
+        student_t_lcdf: [[0.3, 3.0, -0.2, 1.5], [12.0, 0.7, 1.0, 0.5], [-3.0, 40.0, 2.0, 4.0], [-40.0, 4.0, 0.0, 1.0]];
+        student_t_lccdf: [[0.3, 3.0, -0.2, 1.5], [12.0, 0.7, 1.0, 0.5], [-3.0, 40.0, 2.0, 4.0], [40.0, 4.0, 0.0, 1.0]];
         cauchy_lpdf: [[0.3, -0.2, 1.5], [12.0, 1.0, 0.5], [-300.0, 2.0, 4.0]];
         cauchy_lcdf: [[0.3, -0.2, 1.5], [-300.0, 1.0, 0.5], [40.0, 2.0, 4.0]];
         cauchy_lccdf: [[0.3, -0.2, 1.5], [300.0, 1.0, 0.5], [-40.0, 2.0, 4.0]];
@@ -256,11 +398,17 @@ fn continuous_partials_match_finite_differences() {
         half_cauchy_lcdf: [[0.3, 1.5], [120.0, 0.5], [1e-3, 1.0]];
         half_cauchy_lccdf: [[0.3, 1.5], [120.0, 0.5], [1e-3, 1.0]];
         half_student_t_lpdf: [[0.3, 3.0, 1.5], [12.0, 0.7, 0.5], [2.0, 300.0, 1.0]];
+        half_student_t_lcdf: [[0.3, 3.0, 1.5], [12.0, 0.7, 0.5], [2.0, 300.0, 1.0], [1e-3, 3.0, 1.0]];
+        half_student_t_lccdf: [[0.3, 3.0, 1.5], [12.0, 0.7, 0.5], [2.0, 300.0, 1.0], [1e-3, 3.0, 1.0]];
         exponential_lpdf: [[0.3, 1.5], [12.0, 0.5]];
         exponential_lcdf: [[0.3, 1.5], [12.0, 0.5], [1e-4, 2.0]];
         exponential_lccdf: [[0.3, 1.5], [12.0, 0.5]];
         gamma_lpdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [80.0, 90.0, 1.1], [0.01, 0.3, 4.0]];
+        gamma_lcdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [80.0, 90.0, 1.1], [0.01, 0.3, 4.0], [30.0, 3.0, 1.0]];
+        gamma_lccdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [80.0, 90.0, 1.1], [0.01, 0.3, 4.0], [30.0, 3.0, 1.0]];
         inverse_gamma_lpdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [0.8, 90.0, 70.0]];
+        inverse_gamma_lcdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [0.8, 90.0, 70.0]];
+        inverse_gamma_lccdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [0.8, 90.0, 70.0]];
         weibull_lpdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [1.2, 9.0, 1.1]];
         weibull_lcdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [0.2, 9.0, 1.1]];
         weibull_lccdf: [[0.3, 1.5, 2.0], [12.0, 0.5, 0.2], [1.2, 9.0, 1.1]];
@@ -268,6 +416,8 @@ fn continuous_partials_match_finite_differences() {
         lognormal_lcdf: [[0.3, -0.2, 1.5], [1e-5, 1.0, 0.5], [500.0, 0.0, 1.0]];
         lognormal_lccdf: [[0.3, -0.2, 1.5], [1e-5, 1.0, 0.5], [500.0, 0.0, 1.0]];
         beta_lpdf: [[0.3, 1.5, 2.0], [0.01, 0.5, 0.2], [0.6, 90.0, 70.0], [0.999, 3.0, 2.5]];
+        beta_lcdf: [[0.3, 1.5, 2.0], [0.01, 0.5, 0.2], [0.6, 90.0, 70.0], [0.95, 3.0, 2.5]];
+        beta_lccdf: [[0.3, 1.5, 2.0], [0.01, 0.5, 0.2], [0.6, 90.0, 70.0], [0.95, 3.0, 2.5]];
         uniform_lpdf: [[0.3, -0.2, 1.5]];
         uniform_lcdf: [[0.3, -0.2, 1.5], [1.49, -0.2, 1.5]];
         uniform_lccdf: [[0.3, -0.2, 1.5], [-0.19, -0.2, 1.5]];
@@ -349,6 +499,8 @@ fn continuous_vectorized_calls_are_sums_with_matching_gradients() {
         normal_lcdf, normal_lcdf_cols: [[0.3, -0.2, 1.5], [2.0, 1.0, 0.5], [-3.0, 2.0, 4.0]];
         normal_lccdf, normal_lccdf_cols: [[0.3, -0.2, 1.5], [2.0, 1.0, 0.5], [-3.0, 2.0, 4.0]];
         student_t_lpdf, student_t_lpdf_cols: [[0.3, 3.0, -0.2, 1.5], [2.0, 0.7, 1.0, 0.5], [-3.0, 40.0, 2.0, 4.0]];
+        student_t_lcdf, student_t_lcdf_cols: [[0.3, 3.0, -0.2, 1.5], [2.0, 0.7, 1.0, 0.5], [-3.0, 40.0, 2.0, 4.0]];
+        student_t_lccdf, student_t_lccdf_cols: [[0.3, 3.0, -0.2, 1.5], [2.0, 0.7, 1.0, 0.5], [-3.0, 40.0, 2.0, 4.0]];
         cauchy_lpdf, cauchy_lpdf_cols: [[0.3, -0.2, 1.5], [2.0, 1.0, 0.5], [-3.0, 2.0, 4.0]];
         cauchy_lcdf, cauchy_lcdf_cols: [[0.3, -0.2, 1.5], [2.0, 1.0, 0.5], [-3.0, 2.0, 4.0]];
         cauchy_lccdf, cauchy_lccdf_cols: [[0.3, -0.2, 1.5], [2.0, 1.0, 0.5], [-3.0, 2.0, 4.0]];
@@ -369,11 +521,17 @@ fn continuous_vectorized_calls_are_sums_with_matching_gradients() {
         half_cauchy_lcdf, half_cauchy_lcdf_cols: [[0.3, 1.5], [2.0, 0.5], [3.0, 4.0]];
         half_cauchy_lccdf, half_cauchy_lccdf_cols: [[0.3, 1.5], [2.0, 0.5], [3.0, 4.0]];
         half_student_t_lpdf, half_student_t_lpdf_cols: [[0.3, 3.0, 1.5], [2.0, 0.7, 0.5], [3.0, 40.0, 4.0]];
+        half_student_t_lcdf, half_student_t_lcdf_cols: [[0.3, 3.0, 1.5], [2.0, 0.7, 0.5], [3.0, 40.0, 4.0]];
+        half_student_t_lccdf, half_student_t_lccdf_cols: [[0.3, 3.0, 1.5], [2.0, 0.7, 0.5], [3.0, 40.0, 4.0]];
         exponential_lpdf, exponential_lpdf_cols: [[0.3, 1.5], [2.0, 0.5], [3.0, 4.0]];
         exponential_lcdf, exponential_lcdf_cols: [[0.3, 1.5], [2.0, 0.5], [3.0, 4.0]];
         exponential_lccdf, exponential_lccdf_cols: [[0.3, 1.5], [2.0, 0.5], [3.0, 4.0]];
         gamma_lpdf, gamma_lpdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [3.0, 9.0, 1.1]];
+        gamma_lcdf, gamma_lcdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [3.0, 9.0, 1.1]];
+        gamma_lccdf, gamma_lccdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [3.0, 9.0, 1.1]];
         inverse_gamma_lpdf, inverse_gamma_lpdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [3.0, 9.0, 1.1]];
+        inverse_gamma_lcdf, inverse_gamma_lcdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [3.0, 9.0, 1.1]];
+        inverse_gamma_lccdf, inverse_gamma_lccdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [3.0, 9.0, 1.1]];
         weibull_lpdf, weibull_lpdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [1.2, 9.0, 1.1]];
         weibull_lcdf, weibull_lcdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [1.2, 9.0, 1.1]];
         weibull_lccdf, weibull_lccdf_cols: [[0.3, 1.5, 2.0], [2.0, 0.5, 0.2], [1.2, 9.0, 1.1]];
@@ -381,6 +539,8 @@ fn continuous_vectorized_calls_are_sums_with_matching_gradients() {
         lognormal_lcdf, lognormal_lcdf_cols: [[0.3, -0.2, 1.5], [2.0, 1.0, 0.5], [3.0, 2.0, 4.0]];
         lognormal_lccdf, lognormal_lccdf_cols: [[0.3, -0.2, 1.5], [2.0, 1.0, 0.5], [3.0, 2.0, 4.0]];
         beta_lpdf, beta_lpdf_cols: [[0.3, 1.5, 2.0], [0.2, 0.5, 0.7], [0.7, 9.0, 3.1]];
+        beta_lcdf, beta_lcdf_cols: [[0.3, 1.5, 2.0], [0.2, 0.5, 0.7], [0.7, 9.0, 3.1]];
+        beta_lccdf, beta_lccdf_cols: [[0.3, 1.5, 2.0], [0.2, 0.5, 0.7], [0.7, 9.0, 3.1]];
         uniform_lpdf, uniform_lpdf_cols: [[0.3, -0.2, 1.5], [0.4, -1.0, 2.5], [0.5, 0.1, 4.0]];
         uniform_lcdf, uniform_lcdf_cols: [[0.3, -0.2, 1.5], [0.4, -1.0, 2.5], [0.5, 0.1, 4.0]];
         uniform_lccdf, uniform_lccdf_cols: [[0.3, -0.2, 1.5], [0.4, -1.0, 2.5], [0.5, 0.1, 4.0]];
@@ -535,6 +695,128 @@ fn saddle_point_forms_keep_lopsided_and_subnormal_arguments() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Identities with exact answers, out to shapes where mpmath is slow:
+/// `I_{1/2}(a, a) = 1/2` at every shape, and a gamma with shape 1 is the
+/// exponential. Near the mean the continued fractions take about
+/// `sqrt(shape)` steps and their rounding accumulates, so the bound grows
+/// with the shape; these are the bounds the module documents.
+#[test]
+fn incomplete_functions_meet_exact_identities() {
+    let half = 0.5f64.ln();
+    let mut worst = Vec::new();
+    for e in 0..=10 {
+        let a = 10f64.powi(e);
+        let lower = beta_lcdf::<f64>(&[0.5, a, a]);
+        let upper = beta_lccdf::<f64>(&[0.5, a, a]);
+        let err = ((lower - half).abs()).max((upper - half).abs()) / half.abs();
+        worst.push((a, err));
+        let bound = if a <= 1e6 {
+            1e-13
+        } else if a <= 1e7 {
+            2e-12
+        } else {
+            3e-11
+        };
+        assert!(
+            err <= bound,
+            "I_0.5({a}, {a}): error {err:e} over {bound:e}"
+        );
+    }
+    println!("I_0.5(a, a) relative errors: {worst:?}");
+    for x in [1e-8, 0.3, 1.0, 2.5, 30.0, 700.0] {
+        for (gamma, exponential) in [
+            (
+                gamma_lcdf::<f64>(&[x, 1.0, 2.0]),
+                exponential_lcdf::<f64>(&[x, 2.0]),
+            ),
+            (
+                gamma_lccdf::<f64>(&[x, 1.0, 2.0]),
+                exponential_lccdf::<f64>(&[x, 2.0]),
+            ),
+        ] {
+            assert!(
+                (gamma - exponential).abs() <= 1e-14 * exponential.abs(),
+                "Gamma(1, 2) at {x}: {gamma} against the exponential's {exponential}"
+            );
+        }
+    }
+    // Student's t with one degree of freedom is the Cauchy.
+    for x in [-1e6, -30.0, -1.0, 0.2, 4.0, 1e8] {
+        for (t, cauchy) in [
+            (
+                student_t_lcdf::<f64>(&[x, 1.0, 0.5, 2.0]),
+                cauchy_lcdf::<f64>(&[x, 0.5, 2.0]),
+            ),
+            (
+                student_t_lccdf::<f64>(&[x, 1.0, 0.5, 2.0]),
+                cauchy_lccdf::<f64>(&[x, 0.5, 2.0]),
+            ),
+        ] {
+            assert!(
+                (t - cauchy).abs() <= 1e-14 * cauchy.abs(),
+                "StudentT(1) at {x}: {t} against the Cauchy's {cauchy}"
+            );
+        }
+    }
+}
+
+/// The ends of the supports for the distribution functions built on the
+/// incomplete gamma and beta functions, and invalid parameters.
+#[test]
+fn incomplete_cdfs_at_the_ends() {
+    let ninf = f64::NEG_INFINITY;
+    for (lcdf, lccdf) in [
+        (
+            gamma_lcdf::<f64> as fn(&[f64]) -> f64,
+            gamma_lccdf::<f64> as fn(&[f64]) -> f64,
+        ),
+        (inverse_gamma_lcdf::<f64>, inverse_gamma_lccdf::<f64>),
+    ] {
+        assert_eq!(lcdf(&[0.0, 2.0, 1.0]), ninf);
+        assert_eq!(lccdf(&[0.0, 2.0, 1.0]), 0.0);
+        assert_eq!(lcdf(&[-1.0, 2.0, 1.0]), ninf);
+        assert_eq!(lcdf(&[f64::INFINITY, 2.0, 1.0]), 0.0);
+        assert_eq!(lccdf(&[f64::INFINITY, 2.0, 1.0]), ninf);
+        assert!(lcdf(&[1.0, 0.0, 1.0]).is_nan());
+        assert!(lccdf(&[1.0, 2.0, -1.0]).is_nan());
+    }
+    assert_eq!(beta_lcdf::<f64>(&[0.0, 2.0, 3.0]), ninf);
+    assert_eq!(beta_lcdf::<f64>(&[1.0, 2.0, 3.0]), 0.0);
+    assert_eq!(beta_lccdf::<f64>(&[1.0, 2.0, 3.0]), ninf);
+    assert_eq!(beta_lccdf::<f64>(&[-0.5, 2.0, 3.0]), 0.0);
+    assert!(beta_lcdf::<f64>(&[0.5, 2.0, f64::INFINITY]).is_nan());
+    assert_eq!(
+        student_t_lcdf::<f64>(&[f64::NEG_INFINITY, 3.0, 0.0, 1.0]),
+        ninf
+    );
+    assert_eq!(
+        student_t_lccdf::<f64>(&[f64::INFINITY, 3.0, 0.0, 1.0]),
+        ninf
+    );
+    assert_eq!(student_t_lcdf::<f64>(&[f64::INFINITY, 3.0, 0.0, 1.0]), 0.0);
+    assert_eq!(
+        student_t_lcdf::<f64>(&[2.0, 3.0, 2.0, 1.0]),
+        -std::f64::consts::LN_2
+    );
+    assert!(student_t_lcdf::<f64>(&[2.0, -3.0, 2.0, 1.0]).is_nan());
+    assert_eq!(half_student_t_lcdf::<f64>(&[0.0, 3.0, 1.0]), ninf);
+    assert_eq!(half_student_t_lccdf::<f64>(&[0.0, 3.0, 1.0]), 0.0);
+    assert_eq!(
+        half_student_t_lccdf::<f64>(&[f64::INFINITY, 3.0, 1.0]),
+        ninf
+    );
+    // The two tails are complements.
+    for row in [[0.4, 3.0, 1.0], [7.0, 0.5, 2.0], [0.05, 40.0, 1.0]] {
+        let (a, b) = (
+            half_student_t_lcdf::<f64>(&row),
+            half_student_t_lccdf::<f64>(&row),
+        );
+        assert!((a.exp() + b.exp() - 1.0).abs() < 1e-15, "{row:?}");
+        let (a, b) = (gamma_lcdf::<f64>(&row), gamma_lccdf::<f64>(&row));
+        assert!((a.exp() + b.exp() - 1.0).abs() < 1e-15, "{row:?}");
+    }
 }
 
 #[test]
