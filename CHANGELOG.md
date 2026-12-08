@@ -35,15 +35,28 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
-- `numerics::ln_gamma` returned infinity for positive arguments below about 6e-307
-  and NaN at infinity; it now returns about `-ln x` and infinity. Every result that
-  was finite before is unchanged to the bit.
+- `ln_gamma` (public as `rustmc_core::autodiff::ln_gamma`) returned infinity for
+  positive arguments below about 6e-307 and between about 2.556e305 and 2.560e305,
+  where the value is in range but an intermediate overflowed, and NaN at infinity.
+  It now returns the finite value in both ranges and infinity at infinity. Results
+  that were finite before are unchanged to the bit, but results computed from the
+  old infinities change: a Gamma log density with shape below about 6e-307, or the
+  dynamic GLM's negative-binomial log mass with dispersion below about 6e-307, is now
+  finite where it was `-inf`, and so is anything computed from it, such as the
+  exponential of that density or a total that includes it.
 - `numerics::digamma` lost the distance to the pole for negative arguments next to an
   integer (38% low next to -1); its reflection now uses `tan(π(x - round(x)))`, which
-  is exact. Other negative arguments move by up to about 6e-13. Positive arguments are
-  unchanged. The graph evaluator calls digamma only with a Gamma shape it has checked
-  is positive, or with Student-t degrees of freedom whose logarithm the same gradient
-  also takes, so its finite results do not change.
+  is exact. Other negative arguments move too, by an amount that grows with `|x|`: up
+  to about 6e-13 of `max(1, |value|)` on (-50, 0) at least 0.01 from a pole, and
+  3.6e-10 at -1000000.1. Positive arguments take the same code path as before. The
+  graph evaluator never passes digamma a negative argument: it calls it with a Gamma
+  shape it has checked is positive and with Student-t degrees of freedom it has
+  checked are positive (returning `-inf` otherwise).
+- The derivative of `a^b` with respect to `a`, used by the graph's `Pow`, formed
+  `a^(b - 1)`. Above 2^53, `b - 1` is not representable and can round to an integer
+  of the wrong parity, which flipped the sign of the derivative for a negative base
+  (`+b` instead of `-b` at `a = -1`, `b = 2^53 + 2`). Exponents above 2^53 in
+  magnitude now use `b (a^b / a)`. Smaller exponents are unchanged to the bit.
 
 ## [0.16.0] - 2026-11-06
 
