@@ -1,0 +1,37 @@
+# 2026-12-08, commit f55f97f on feat/low-rank-metric, extension built by scripts/dev_pytest.sh; arm64 Mac, 18 logical CPUs.
+# Run on the committed code of f55f97f, with only documentation edits uncommitted.
+# Diagonal Gaussians whose exact low-rank correction is the identity: 3 dimensions x 3 scales x
+# 3 starts x 3 warmup lengths x 3 seeds, one chain each, under low_rank. A fit fails if it installs
+# a dense metric; the script prints each one. The script, run as PYTHONPATH=$PWD/.pybuild python identity_sweep.py:
+#   """Diagonal Gaussians at extreme scales and starts: the exact correction is I."""
+#   import numpy as np
+#   import rustmc as r
+#   
+#   bad, total, worst = 0, 0, 0.0
+#   rng = np.random.default_rng(0)
+#   for d in (4, 10, 30):
+#       for scale in (1e-9, 1.1, 1e6):
+#           sds = scale * np.exp(rng.uniform(-2, 2, size=d))
+#           b = r.ModelBuilder()
+#           for i, sd in enumerate(sds):
+#               b.normal_prior(f"x{i}", 0.0, float(sd))
+#           model = b.compile()
+#           for start in (None, 1e3, 1e8):
+#               for warmup in (24, 50, 100):
+#                   for seed in range(3):
+#                       init = None if start is None else [list(start * sds)]
+#                       out = model._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=seed,
+#                                                      metric="low_rank", init=init)
+#                       (block,) = out["chains"][0]["inverse_metric"]
+#                       total += 1
+#                       if block["dense"]:
+#                           v = np.asarray(block["values"]).reshape(d, d)
+#                           s = np.sqrt(np.diag(v))
+#                           w = np.linalg.eigvalsh(v / np.outer(s, s))
+#                           dev = max(abs(np.log(w.min())), abs(np.log(w.max())))
+#                           worst = max(worst, dev)
+#                           bad += 1
+#                           print("dense", d, scale, start, warmup, seed, w.min(), w.max())
+#   print(f"{bad} of {total} fits installed a correction; worst |log eigenvalue| {worst:.3g}")
+
+0 of 243 fits installed a correction; worst |log eigenvalue| 0

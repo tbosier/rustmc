@@ -3,7 +3,8 @@
 # Each line is one fit: model, sampler, metric, warmup, step size and the first 16 hex digits of a
 # SHA-256 over every array of get_samples_2d() and every entry of transition_diagnostics().
 # The two runs printed the same 72 lines (cmp found no difference). Graph models only; custom
-# targets are not reachable from Python. The script, run as PYTHONPATH=<build> python fingerprint.py:
+# targets are not reachable from Python. Rerun at f55f97f (extension from scripts/dev_pytest.sh):
+# the same 72 lines again. The script, run as PYTHONPATH=<build> python fingerprint.py:
 #   """Hash seeded draws and transition statistics under the existing metrics.
 #   
 #   Run once per build (PYTHONPATH chooses it) and diff the outputs. Each line

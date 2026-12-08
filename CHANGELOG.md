@@ -19,7 +19,7 @@ versioning while the public API is stabilized.
   eigenvalue cutoff and ridge (nutpie's defaults: none, 2 and 1e-5); Python uses the
   defaults. The default metric is still `"auto"`, and seeded draws under `"auto"`,
   `"diag"` and `"dense"` do not change: 72 seeded graph-model fits (NUTS and HMC, four
-  warmup and step-size settings) gave byte-identical draws and transition statistics
+  warmup and step-size settings) gave byte-identical draws and transition summaries
   against 6aa0da3 (`benchmarks/results/2026-12-08-fingerprint.log`), as did an earlier
   comparison on this change's first commit that also covered custom targets. Saved fits
   under the new metrics load, and their stored energies pass the loader's check against
@@ -31,24 +31,27 @@ versioning while the public API is stabilized.
   not always mean less time: on 100 independent normals in a graph model, where there is
   nothing to correct, a `low_rank` fit took 2.0 to 2.8 times the default's wall time, or
   1.4 to 1.9 times per unit of smallest ESS, on every seed. On 100-dimensional
-  correlated Gaussians it drew 16.3 to 23.5 times the effective draws per leapfrog step
+  correlated Gaussians it drew 17.6 to 24.2 times the effective draws per leapfrog step
   of `"diag"`, seed by seed, on a spread spectrum and roughly a thousand times on a
   spiked one, where `"diag"` failed the gate. On the head-to-head study's
   varying-intercept model with 100 groups, its fits and `"dense"`'s passed the
   benchmark's gate (6 of 6 each) and `"diag"`'s and `"auto"`'s did not (0 of 6). A
-  `low_rank` fit took 2.5 to 3.4 times as long as the `"diag"` fit on the same data and
-  about a third as long as the `"dense"` one. It also diverged more: in all 16 fits of
-  two non-centered hierarchical recovery models, 1 to 62 divergences each, where
+  `low_rank` fit took 3.0 to 3.9 times as long as the `"diag"` fit on the same data and
+  0.35 to 0.40 times as long as the `"dense"` one. It also diverged more: in all 16 fits of
+  two non-centered hierarchical recovery models, 1 to 45 divergences each, where
   `"diag"` diverged in one of the same fits, and in 2 of 6 of the benchmark's
   eight-schools fits, where `"diag"` had none. `fisher_diag` cost about what `"diag"`
   did on the correlated exactness targets. 114 of its 400 fits of the 0.95 correlated
   Gaussian (28.5%) fell below the exactness gate's ESS floor, and 1 of its 12
   varying-intercept fits passed. Under static HMC the 0.8 correlated case failed at its
   gate seed under both metrics; over 20 seeds it passed in 7 under `low_rank`, 4 under
-  `fisher_diag` and 2 under `"diag"`. Neither metric lets a step size serve scales far
-  apart: next to a parameter of standard deviation 1e-20, a unit-scale one stopped
-  mixing across chains under `low_rank` with no divergence (1e-16 for `fisher_diag`,
-  1e-8 for `"diag"`, one seed).
+  `fisher_diag` and 2 under `"diag"`. Neither metric adapts to every gap in
+  scale, since each has a smallest variance it can hold: next to a parameter of
+  standard deviation 1e-20, a unit-scale one stopped mixing across chains under
+  `low_rank` with no divergence (1e-16 for `fisher_diag`, 1e-8 for `"diag"`, one seed).
+  The `low_rank` ridge has a floor of 1e-10 of each diagonal entry, which nutpie's
+  settings do not set, so that rounding in a window far from the mode cannot install a
+  correction.
 - `RUSTMC_EXACTNESS_METRIC` and `RUSTMC_RECOVERY_METRIC` rerun the exactness and
   recovery suites under another metric (tests that set their own metric keep it), and
   `benchmarks/metric_comparison.py` compares the metrics on the head-to-head

@@ -414,7 +414,12 @@ at the end of this section. Every new number here comes from a record in
 `benchmarks/results/` named `2026-12-08-*`, run on an arm64 Mac with 18 logical CPUs on
 the code of commit 309a88b of this change (the `auto` and `diag` recovery runs at
 56908fa, whose code for those metrics is the same); the few comparisons with earlier
-records name them.
+records name them. Commit f55f97f then put a floor under the low-rank ridge. Every
+study was rerun under `low_rank` on its code with the floor instrumented, and the
+results that moved, the ill-conditioned Gaussians, the recovery suite and its settings
+study, the benchmark and the scale-gap study, come from runs at f55f97f; the gate, cost,
+false-alarm, power and metric-choice results came out identical, so their records
+from 309a88b stand.
 
 At the gate seeds, `low_rank` passes all six cases. The regular `fisher_diag` test
 leaves out the 0.95 correlated target, where its smallest bulk ESS sits at the floor of
@@ -456,8 +461,10 @@ These default medians differ from the 2026-10-19 record in the cost section abov
 against 17.6, 18.2 against 17.3, and so on). That record predates later changes on main.
 Under the existing metrics this change draws byte-identically to its base, 6aa0da3: 72
 seeded graph-model fits under `auto`, `diag` and `dense`, NUTS and HMC, at four warmup
-and step-size settings, gave the same hash of every draw and transition statistic at
-6aa0da3 and at 309a88b (`2026-12-08-fingerprint.log`, which holds the script). The
+and step-size settings, gave the same hash of every draw and of every entry of the
+fit's transition summary (totals, mean acceptance, largest energy error; the
+per-transition records are not hashed) at 6aa0da3, at 309a88b and at f55f97f
+(`2026-12-08-fingerprint.log`, which holds the script). The
 `auto` cost report and the benchmark below also reproduce every `auto`, `diag` and
 `dense` statistic of their runs on earlier commits of this change. So the difference
 most likely predates this change; the cause is not shown here. The default's
@@ -495,6 +502,16 @@ passed the gate in 2 of 20 fits under `diag`, 4 under `fisher_diag` and 7 under
 `2026-12-08-static-hmc.log`). That is the open HMC finding above, under every metric
 tried, and one seed's pass or fail says little about a metric.
 
+On a Gaussian with independent coordinates the Fisher diagonal is already exact, so
+`low_rank` should add no correction, whatever the window. Earlier versions did: a
+textbook geometric mean gave eigenvalues of 0.19 and 63 for standard normals started 5
+and 100 out, and without the ridge floor added in f55f97f, rounding gave 15.2 for four
+coordinates started at 1e8 and 0.079 for ten of standard deviation 1.1e-9. The Python
+tests check those four fits. `2026-12-08-low-rank-identity-sweep.log` runs 243 more,
+in 4, 10 and 30 dimensions, with unequal standard deviations within a factor of e^2 of
+1e-9, 1.1 or 1e6, from default starts and from 1e3 and 1e8 standard deviations out,
+after 24, 50 and 100 warmup iterations; none installed a correction.
+
 Two 100-dimensional Gaussians compare the metrics where a diagonal one cannot whiten
 the target (`metric_cost_on_ill_conditioned_gaussians`, five seeds each,
 `2026-12-08-metric-ill-conditioned.log`). One is spiked: four eigenvalues of 1e4 along
@@ -522,13 +539,13 @@ The `fisher_diag` fit that failed on the log spectrum missed on a variance error
 4.22 MCSE with smallest bulk ESS above 2700, the kind of failure the false-alarm rates
 above allow. On the spiked target the three diagonal metrics reach a smallest bulk ESS
 of only 6 to 57 per fit, so the size of `low_rank`'s advantage there, 960 to 3500 times
-seed by seed, is not precise. On the log spectrum, seed by seed, `low_rank` drew 16.3
-to 23.5 times the effective draws per leapfrog step of `diag`, and `fisher_diag` 1.3 to
+seed by seed, is not precise. On the log spectrum, seed by seed, `low_rank` drew 17.6
+to 24.2 times the effective draws per leapfrog step of `diag`, and `fisher_diag` 1.3 to
 1.8 times.
 
 The recovery suite is where `low_rank` falls short (`2026-12-08-recovery-metrics.log`).
 With the seeds moved by 0 to 7 (`RUSTMC_RECOVERY_SEED_OFFSET`), it left divergences in
-all 8 runs of the non-centered partial-pooling panel (15 to 62 each), in all 8 of the
+all 8 runs of the non-centered partial-pooling panel (15 to 45 each), in all 8 of the
 non-centered hierarchical Poisson (1 to 6) and in 3 of 8 of non-centered eight schools
 (1 to 3), against two runs under `diag` and `auto` (3 on the panel, 1 on eight schools)
 and five runs with 1 or 2 under `fisher_diag`. Over all twelve cases and eight offsets,
@@ -536,13 +553,15 @@ and five runs with 1 or 2 under `fisher_diag`. Over all twelve cases and eight o
 `fisher_diag`. One of `low_rank`'s failures is the centered eight-schools control
 meeting the health standard on R-hat and ESS despite its divergences, which happened
 once under each other metric too. These counts are worse than at 12e2100 (14 of 96, with
-the Poisson model diverging in 4 of 8 runs). Rerunning the three non-centered models
-with the textbook geometric mean forced back (see `spd_geometric_mean`) left the Poisson
-model at 8 of 8 and the panel at 13 to 455 divergences, so the accurate mean is not the
-cause; the other numerical changes alter every trajectory, and eight runs a model cannot
-say more. Raising the eigenvalue cutoff from nutpie's 2 to 100
+the Poisson model diverging in 4 of 8 runs). Rerunning the three non-centered models with the textbook
+geometric mean forced back (`spd_geometric_mean`, `2026-12-08-recovery-low-rank-textbook-mean.log`)
+left divergences in all 8 panel runs (10 to 455), 7 of 8 Poisson runs (1 to 3) and 1 of
+8 eight-schools runs. So the accurate mean is not needed for the divergences to occur;
+eight runs a model cannot say whether it changes how many there are. Raising the eigenvalue cutoff from nutpie's 2 to 100
 (`LowRankSettings::eigenvalue_cutoff`, Rust only) left none of the 16 fits of the two
-non-centered models with divergences and 1 over the R-hat limit of 1.01, a cutoff of 10
+non-centered models with divergences but 1 failing the suite's health check (a panel
+fit with R-hat 1.012, smallest bulk ESS 396 and tail ESS 216, against limits of 1.01 and
+400), a cutoff of 10
 left 12 of 16 with divergences, and a rank cap of 1 left 15 of 16
 (`2026-12-08-recovery-low-rank-settings.log`). The records do not show which directions
 the divergences come from, since a different cutoff also changes every later draw. We
@@ -559,51 +578,60 @@ and a smallest bulk ESS of at least 400.
 
 | Model | Metric | Min bulk ESS | Steps per min ESS | Fit s | Divergences, all fits | Fits passing |
 |---|---|---|---|---|---|---|
-| Varying intercept, 500 rows, 20 groups | `auto` | 1270 [1028, 1472] | 166 | 0.169 | 0 | 6 of 6 |
-| | `diag` | 478 [419, 892] | 299 | 0.072 | 0 | 6 of 6 |
-| | `dense` | 1333 [1253, 1417] | 167 | 0.157 | 0 | 6 of 6 |
-| | `fisher_diag` | 379 [228, 780] | 190 | 0.035 | 0 | 1 of 6 |
-| | `low_rank` | 1196 [1100, 1440] | 52.3 | 0.070 | 0 | 6 of 6 |
-| Varying intercept, 5000 rows, 100 groups | `auto` | 199 [58, 260] | 918 | 0.256 | 0 | 0 of 6 |
-| | `diag` | 186 [58, 260] | 979 | 0.226 | 0 | 0 of 6 |
-| | `dense` | 1506 [1254, 1615] | 234 | 2.09 | 0 | 6 of 6 |
-| | `fisher_diag` | 206 [181, 234] | 412 | 0.097 | 0 | 0 of 6 |
-| | `low_rank` | 1137 [883, 1336] | 64.6 | 0.707 | 0 | 6 of 6 |
-| Eight schools | `auto` | 2253 [1950, 2642] | 34.9 | 0.026 | 3 | 3 of 6 |
+| Varying intercept, 500 rows, 20 groups | `auto` | 1270 [1028, 1472] | 166 | 0.112 | 0 | 6 of 6 |
+| | `diag` | 478 [419, 892] | 299 | 0.048 | 0 | 6 of 6 |
+| | `dense` | 1333 [1253, 1417] | 167 | 0.116 | 0 | 6 of 6 |
+| | `fisher_diag` | 379 [228, 780] | 190 | 0.027 | 0 | 1 of 6 |
+| | `low_rank` | 1240 [1100, 1440] | 50.7 | 0.056 | 0 | 6 of 6 |
+| Varying intercept, 5000 rows, 100 groups | `auto` | 199 [58, 260] | 918 | 0.201 | 0 | 0 of 6 |
+| | `diag` | 186 [58, 260] | 979 | 0.180 | 0 | 0 of 6 |
+| | `dense` | 1506 [1254, 1615] | 234 | 1.76 | 0 | 6 of 6 |
+| | `fisher_diag` | 206 [181, 234] | 412 | 0.093 | 0 | 0 of 6 |
+| | `low_rank` | 1128 [883, 1343] | 63.8 | 0.659 | 0 | 6 of 6 |
+| Eight schools | `auto` | 2253 [1950, 2642] | 34.9 | 0.024 | 3 | 3 of 6 |
 | | `diag` | 2208 [1709, 2685] | 34.0 | 0.022 | 0 | 6 of 6 |
-| | `dense` | 2494 [2370, 2557] | 32.5 | 0.026 | 2 | 4 of 6 |
-| | `fisher_diag` | 2155 [1806, 2509] | 25.8 | 0.020 | 4 | 3 of 6 |
-| | `low_rank` | 2123 [1610, 2493] | 29.1 | 0.035 | 2 | 4 of 6 |
+| | `dense` | 2494 [2370, 2557] | 32.5 | 0.025 | 2 | 4 of 6 |
+| | `fisher_diag` | 2155 [1806, 2509] | 25.8 | 0.016 | 4 | 3 of 6 |
+| | `low_rank` | 2123 [1610, 2493] | 29.1 | 0.025 | 2 | 4 of 6 |
 
 On the 100-group model the fits that pass are those under `low_rank` and `dense`. Fit
-by fit, a `low_rank` fit took 2.5 to 3.4 times as long as the `diag` fit on the same
-data and 0.31 to 0.38 times as long as the `dense` one. Its wall time per unit of
-smallest ESS, 0.53 to 0.75 ms, was below `diag`'s in every pair (by at least 22%) and
-below every `dense` fit's 1.2 to 1.7 ms. On eight schools `low_rank` had one divergence
+by fit, a `low_rank` fit took 3.0 to 3.9 times as long as the `diag` fit on the same
+data and 0.35 to 0.40 times as long as the `dense` one. Its wall time per unit of
+smallest ESS, 0.50 to 0.74 ms, was below `diag`'s in every pair (by 2% to 84%) and
+below every `dense` fit's 1.0 to 1.5 ms. On eight schools `low_rank` had one divergence
 in each of 2 of 6 fits and `fisher_diag` 1 or 2 in 3 of 6, against none for `diag`, one
-each in 3 fits for `auto` and one each in 2 for `dense`; a `low_rank` fit there took 1.4
-to 1.7 times as long as the `diag` one. `fisher_diag` passed 1 of its 12
+each in 3 fits for `auto` and one each in 2 for `dense`; a `low_rank` fit there took
+1.09 to 1.19 times as long as the `diag` one, against 1.42 to 1.73 in the 309a88b run
+with the same draws, so timing ratios this close to 1 do not hold from run to run. `fisher_diag` passed 1 of its 12
 varying-intercept fits, missing the others on R-hat or the ESS floor. Six datasets and
 seeds per cell move the medians, and no ordering is claimed between metrics whose
 ranges overlap. Earlier runs of the same script on this change had `low_rank` diverging
-in 3 and then 5 of the 6 eight-schools fits. The times in this run are higher across
-the board than in the earlier ones, so compare them within this table only.
+in 3 and then 5 of the 6 eight-schools fits. This run started once the machine's load
+average had fallen below 3; times differ between runs by more than some of the
+differences here, so compare them within this table only.
 
-Neither metric removes the limit a step size puts on very different scales. With two
-normals, one of standard deviation 1 and one far smaller, the four chains of the
-unit-scale parameter stop mixing with each other, with no divergence to warn of it
-(`2026-12-08-scale-gap.log`: four chains starting it at -1, -0.5, 0.5 and 1, 500 warmup,
-seed 7). Under `diag` and `auto` it mixed poorly at a small standard deviation of 1e-4
-(bulk ESS 281, R-hat 1.03) and not at all at 1e-8 (bulk ESS 4, R-hat 4.35), where the
-adapted step size was about 2e-6 and each chain's draws stayed within 0.001 of its
-start. `fisher_diag` mixed it at 1e-12 (bulk ESS 478) and not at 1e-16, and `low_rank`
-mixed it at 1e-16 (bulk ESS 482, R-hat 1.01) and not at 1e-20, with a bulk ESS of 4 or 5
-and R-hat above 2.7 when it failed. At that point the step size had fallen in proportion
-to the small standard deviation under every metric (1.4e-5 under `low_rank` at 1e-20).
-Under `low_rank` at 1e-20 each chain still moved, over ranges up to about 0.6 wide, but
-the four did not mix (R-hat 2.74). That is one seed and one warmup length, so the exact
-thresholds are not general; check R-hat and the ESS of every parameter, not only the
-divergence count, when scales differ this much.
+Neither metric adapts to every difference in scale. With two normals, one of standard
+deviation 1 and one far smaller, the four chains of the unit-scale parameter stop
+mixing with each other, with no divergence to warn of it (`2026-12-08-scale-gap.log`:
+four chains starting it at -1, -0.5, 0.5 and 1, 500 warmup, seed 7). Under `diag` and
+`auto` it mixed poorly at a small standard deviation of 1e-4 (bulk ESS 281, R-hat
+1.03) and not at all at 1e-8 (bulk ESS 4, R-hat 4.35), where the adapted step size was
+about 2e-6 and each chain's draws stayed within 0.001 of its start. `fisher_diag` mixed
+it at 1e-12 (bulk ESS 478) and not at 1e-16, where the chains moved up to 0.035 from
+their starts, and `low_rank` mixed it at 1e-16 (bulk ESS 495, R-hat 1.01) and not at
+1e-20, with a bulk ESS of 4 and R-hat 3.22 when it failed. Under `low_rank` at
+1e-20 each chain still moved, over ranges up to about 0.43 wide, but the four did not
+mix. The cause is the smallest variance each adapted metric can hold, not the step
+size as such. `diag`'s regularization keeps its variances above about 2e-5, the
+Fisher variance is clamped at 1e-20, and `low_rank`'s correction can take that down by
+at most another 1e-10; below that floor the step size must shrink to the small
+parameter's scale, and the recorded step sizes match (about 1e-6 under `fisher_diag`
+at 1e-16, 1.4e-10 at 1e-20, 1.4e-5 under `low_rank` at 1e-20). With the exact inverse
+metric, diag(1e-40, 1), frozen and a step size of 1, the same fixture at 1e-20 mixed
+(bulk ESS 3886, R-hat 1.002, no divergence; `2026-12-08-scale-gap.log`). That is one
+seed and one warmup length, so the exact thresholds are not general; check R-hat and
+the ESS of every parameter, not only the divergence count, when scales differ this
+much.
 
 ```text
 RUSTMC_EXACTNESS_METRIC=low_rank cargo test --release -p rustmc_core --test exactness \
@@ -643,7 +671,9 @@ PYTHONPATH=.pybuild python -m benchmarks.metric_comparison --seeds 6 \
     --output benchmarks/results/2026-12-08-metric-comparison.json
 ```
 
-The scale study's and the fingerprint's scripts are in the headers of their records.
+The scale study's, the identity sweep's and the fingerprint's scripts are in the
+headers of their records, and the textbook-mean ablation's source change is in the
+header of `2026-12-08-recovery-low-rank-textbook-mean.log`.
 
 ## Exact posteriors for three Gibbs samplers
 
