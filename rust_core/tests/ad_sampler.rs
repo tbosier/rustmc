@@ -4,8 +4,9 @@
 //! The model is the gate's conjugate regression (10 coefficients with
 //! `Normal(0, 2)` priors, 100 rows, known noise scale 1), whose posterior is
 //! Gaussian with moments computed in closed form by `exactness_support`. It
-//! is written twice: as a user would write it first, one node per
-//! observation, and with the likelihood fused into one `from_parts` node.
+//! is written twice: as a user would write it first, each arithmetic
+//! operation its own node (a handful per row), and with the likelihood fused
+//! into one `from_parts` node.
 //! Each is fitted at the shipped defaults and checked as `exactness.rs`
 //! checks its fits: no divergences, bulk ESS at least 400, every mean and
 //! variance within 4 MCSE of the exact one, and the whitened squared norm
@@ -150,8 +151,11 @@ fn nuts_on_a_fused_ad_log_density_matches_the_exact_conjugate_posterior() {
 }
 
 /// The gate over more seeds than the two above, both styles, printing every
-/// fit's summary and the number that failed. A correct sampler fails a
-/// 10-dimensional fit's moment checks with probability about 0.13%.
+/// fit's summary and the number that failed. If every standardized error
+/// were an independent standard normal, a correct sampler would fail a
+/// 10-dimensional fit's moment checks with probability about 0.13%
+/// (`nominal_false_alarm_rate(10)`), so more than 2 failures in 20 fails the
+/// study.
 ///
 /// ```text
 /// cargo test --release -p rustmc_core --test ad_sampler -- --ignored --nocapture
@@ -173,5 +177,6 @@ fn the_ad_gate_over_twenty_seeds_per_style() {
             failed += usize::from(!outcome.passed());
         }
         println!("{failed} of 20 fits failed");
+        assert!(failed <= 2, "{failed} of 20 fits failed the gate");
     }
 }

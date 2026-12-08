@@ -196,19 +196,22 @@ where
         evaluator.compute(graph, &point);
         let mut grad = vec![0.0; dimension];
         let value = f(&mut tape, &point, &mut grad);
+        // Relative to the larger of 1 and the evaluator's magnitude: a
+        // gradient component near 0 is the difference of large terms, and
+        // only absolute agreement is meaningful there.
         let error = |a: f64, b: f64| (a - b).abs() / b.abs().max(1.0);
         worst_value = worst_value.max(error(value, evaluator.total_logp));
         for (a, b) in grad.iter().zip(&evaluator.grad) {
             worst_grad = worst_grad.max(error(*a, *b));
         }
         assert!(
-            error(value, evaluator.total_logp) < 1e-12,
+            error(value, evaluator.total_logp) < 2e-14,
             "{name} at {point:?}: value {value} against {}",
             evaluator.total_logp
         );
         for (i, (a, b)) in grad.iter().zip(&evaluator.grad).enumerate() {
             assert!(
-                error(*a, *b) < 1e-12,
+                error(*a, *b) < 2e-14,
                 "{name} at {point:?}: gradient[{i}] {a} against {b}"
             );
         }

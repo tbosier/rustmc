@@ -147,28 +147,37 @@ fn on_tape(op: Unary, x: f64) -> (f64, f64) {
     (value, grad[0])
 }
 
+/// The spacing of subnormal floats, 2^-1074.
+const SUBNORMAL_ULP: f64 = 5e-324;
+
 /// Whether `actual` is within `rel` of `expected`, relative. Equal values
-/// (infinities included) pass; so do two NaNs. Where `expected` is
-/// subnormal, relative precision is not available to anyone and the bound
-/// is 1e-320 absolute instead.
+/// (infinities included) pass; so do two NaNs; an infinity against anything
+/// else fails. Where `expected` is subnormal, relative precision is not
+/// available to anyone, so the bound is two subnormal ulps, and a nonzero
+/// expected value must not come back as zero or with the other sign.
 fn close(actual: f64, expected: f64, rel: f64) -> bool {
     if actual == expected || (actual.is_nan() && expected.is_nan()) {
         return true;
     }
+    if !actual.is_finite() || !expected.is_finite() {
+        return false;
+    }
     let error = (actual - expected).abs();
     if expected.abs() < f64::MIN_POSITIVE {
-        return error <= 1e-320;
+        let same_sign = expected == 0.0 || actual * expected.signum() > 0.0;
+        return same_sign && error <= 2.0 * SUBNORMAL_ULP;
     }
     error <= rel * expected.abs()
 }
 
+/// The relative error, except where `expected` is subnormal: there it is
+/// the error in subnormal ulps times 1e-16, so a one-ulp miss reads as
+/// 1e-16 rather than as a relative error near 1.
 fn relative_error(actual: f64, expected: f64) -> f64 {
     if actual == expected {
         0.0
     } else if expected.abs() < f64::MIN_POSITIVE {
-        // Report subnormal mismatches as absolute errors, scaled into the
-        // same "fraction of the bound" a relative error would be.
-        (actual - expected).abs() / 1e-320 * 1e-300
+        (actual - expected).abs() / SUBNORMAL_ULP * 1e-16
     } else {
         (actual - expected).abs() / expected.abs()
     }
@@ -769,8 +778,8 @@ fn a_reused_tape_gives_identical_gradients_and_stops_allocating() {
     let mut tape = Tape::new();
     let mut first = vec![0.0; x.len()];
     let first_value = tape.gradient(&x, &mut first, |v| f(v));
-    let capacities = tape.capacities();
-    assert!(capacities.iter().all(|&c| c > 0), "{capacities:?}");
+    let buffers = tape.buffers();
+    assert!(buffers.iter().all(|&(_, c)| c > 0), "{buffers:?}");
     for _ in 0..5 {
         let mut again = vec![0.0; x.len()];
         let value = tape.gradient(&x, &mut again, |v| f(v));
@@ -779,11 +788,11 @@ fn a_reused_tape_gives_identical_gradients_and_stops_allocating() {
             .iter()
             .zip(&again)
             .all(|(a, b)| a.to_bits() == b.to_bits()));
-        assert_eq!(tape.capacities(), capacities, "the tape reallocated");
+        assert_eq!(tape.buffers(), buffers, "the tape reallocated");
     }
     tape.clear();
     assert!(tape.is_empty());
-    assert_eq!(tape.capacities(), capacities, "clear released memory");
+    assert_eq!(tape.buffers(), buffers, "clear released memory");
 }
 
 #[test]
@@ -926,4 +935,193 @@ fn special_function_identities_hold() {
             assert_eq!(numerics::std_normal_log_cdf_derivative(x), f64::INFINITY);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Regressions found in review
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_panic_while_recording_a_node_leaves_no_stray_edges() {
+    // The model catches a panic from inside from_parts_iter's iterator after
+    // one edge was pushed; that edge must not attach to the next node.
+    let (value, grad) = value_and_gradient(
+        |v| {
+            let first = v[0];
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Var::from_parts_iter(
+                    0.0,
+                    [(first, 7.0), (first, 1.0)]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, part)| {
+                            if i == 1 {
+                                panic!("a partial failed");
+                            }
+                            part
+                        }),
+                )
+            }));
+            assert!(caught.is_err());
+            v[1] * 2.0
+        },
+        &[1.0, 3.0],
+    );
+    assert_eq!(value, 6.0);
+    assert_eq!(grad, vec![0.0, 2.0]);
+}
+
+#[test]
+fn a_tape_can_move_to_another_thread() {
+    fn assert_send<T: Send>() {}
+    assert_send::<Tape>();
+    let mut tape = Tape::new();
+    let mut grad = [0.0];
+    tape.gradient(&[2.0], &mut grad, |v| v[0] * v[0]);
+    let grad = std::thread::spawn(move || {
+        let mut grad = [0.0];
+        tape.gradient(&[3.0], &mut grad, |v| v[0] * v[0]);
+        grad
+    })
+    .join()
+    .unwrap();
+    assert_eq!(grad, [6.0]);
+}
+
+#[test]
+fn check_gradient_is_not_fooled_by_coarse_steps_that_agree_exactly() {
+    // x exp(-(x / 0.001)^2) at 0 has derivative 1, but the first steps of
+    // 0.1 and 0.05 both land where the function is exactly 0.
+    fn bump<R: Real>(v: &[R], slope: f64) -> R {
+        let x = v[0].value();
+        let s = x / 0.001;
+        R::from_parts(x * (-s * s).exp(), &v[..1], &[slope])
+    }
+    check_gradient(|v| bump(v, 1.0), &[0.0], 1e-7).unwrap();
+    assert!(check_gradient(|v| bump(v, 0.0), &[0.0], 1e-7).is_err());
+    // A function that really is flat in a coordinate still checks.
+    check_gradient(|v| v[0] * 0.0 + v[1], &[1.0, 2.0], 0.0).unwrap();
+}
+
+#[test]
+fn log_sum_exp_keeps_tiny_terms_and_has_limiting_weights_at_infinity() {
+    assert_eq!(f64::log_sum_exp(&[0.0, -40.0]), 4.248354255291589e-18);
+    assert_eq!(f64::log_sum_exp(&[-40.0, 0.0]), 4.248354255291589e-18);
+    let (value, grad) = value_and_gradient(|v| Var::log_sum_exp(v), &[0.0, -40.0]);
+    assert_eq!(value, 4.248354255291589e-18);
+    assert!(close(
+        grad[1],
+        (-40.0f64).exp() / (1.0 + (-40.0f64).exp()),
+        4e-16
+    ));
+    let (value, grad) = value_and_gradient(|v| Var::log_sum_exp(v), &[f64::INFINITY, 0.0]);
+    assert_eq!((value, grad), (f64::INFINITY, vec![1.0, 0.0]));
+    let (_, grad) = value_and_gradient(
+        |v| Var::log_sum_exp(v),
+        &[f64::INFINITY, 0.0, f64::INFINITY],
+    );
+    assert_eq!(grad, vec![0.5, 0.0, 0.5]);
+    for x in [f64::INFINITY, f64::NEG_INFINITY] {
+        let (value, grad) = value_and_gradient(|v| Var::log_sum_exp(v), &[x]);
+        assert_eq!(value, x);
+        assert_eq!(grad, vec![if x > 0.0 { 1.0 } else { 0.0 }]);
+    }
+    let (value, grad) = value_and_gradient(|v| Var::log_sum_exp(v), &[1.0, f64::NAN]);
+    assert!(value.is_nan() && grad.iter().all(|g| g.is_nan()));
+}
+
+#[test]
+fn the_gamma_family_is_accurate_next_to_its_poles_and_at_the_ends_of_its_domain() {
+    // References from mpmath at 50 digits.
+    for (x, trigamma, digamma) in [
+        (
+            -0.9999999999999999,
+            8.112963841460668e31,
+            -9007199254740992.0,
+        ),
+        (-1000000.1, 103.35583815680549, 23.4843391508346),
+        (-2.5000000000000004, 9.539246644989124, 1.1031566406452389),
+    ] {
+        check("trigamma", x, numerics::trigamma(x), trigamma, 1e-13);
+        // digamma's own series error (about 2.4e-10 absolute) still applies.
+        check("digamma", x, numerics::digamma(x), digamma, 3e-10);
+    }
+    let (value, grad) = value_and_gradient(|v| v[0].ln_gamma(), &[1e-307]);
+    check("ln_gamma", 1e-307, value, 706.893623549172, 1e-15);
+    check("digamma", 1e-307, grad[0], -1.0000000000000001e307, 1e-15);
+    assert_eq!(Real::ln_gamma(f64::INFINITY), f64::INFINITY);
+}
+
+#[test]
+fn pow_derivatives_survive_where_an_intermediate_power_does_not() {
+    // d/da a^b = b a^(b-1), and a^(b-1) overflows here although the
+    // derivative does not.
+    let (_, grad) = value_and_gradient(|v| v[0].powf(Var::from_f64(1e-10)), &[1e-310]);
+    check("d/da a^b", 1e-310, grad[0], 9.999999286198678e299, 1e-12);
+    let (_, grad) = value_and_gradient(|v| v[0].powf(v[1]), &[1e-310, 1e-10]);
+    check("d/da a^b", 1e-310, grad[0], 9.999999286198678e299, 1e-12);
+    // i32::MIN - 1 would overflow.
+    let (value, grad) = value_and_gradient(|v| v[0].powi(i32::MIN), &[2.0]);
+    assert_eq!((value, grad[0]), (0.0, 0.0));
+}
+
+#[test]
+fn the_error_and_normal_functions_saturate_at_finite_extremes() {
+    for x in [1e308, f64::MAX] {
+        for (name, op, expected) in [
+            ("erf", Unary::Erf, 1.0),
+            ("erfc", Unary::Erfc, 0.0),
+            ("normal cdf", Unary::NormalCdf, 1.0),
+            ("normal log cdf", Unary::NormalLogCdf, 0.0),
+        ] {
+            assert_eq!(on_tape(op, x), (expected, 0.0), "{name} at {x}");
+            assert_eq!(
+                on_tape(op, -x).1,
+                if name == "normal log cdf" { x } else { 0.0 }
+            );
+        }
+    }
+    // The inverse Mills ratio tends to -x; it must not overflow before then.
+    assert_eq!(numerics::std_normal_log_cdf_derivative(-f64::MAX), f64::MAX);
+    assert_eq!(numerics::std_normal_log_cdf_derivative(-1e300), 1e300);
+    // erf' at 27.299 is 5e-324, the smallest subnormal.
+    check(
+        "erf'",
+        27.299,
+        numerics::erf_derivative(27.299),
+        5e-324,
+        0.0,
+    );
+    // Points away from the reference tables, at the documented 1e-15.
+    check(
+        "erfc",
+        2.18,
+        numerics::erfc(2.18),
+        0.002049350947341164,
+        1e-15,
+    );
+    check(
+        "cdf",
+        -3.082,
+        numerics::std_normal_cdf(-3.082),
+        0.0010280741872488346,
+        1e-15,
+    );
+    check(
+        "log cdf",
+        3.082,
+        numerics::std_normal_log_cdf(3.082),
+        -0.001028603017998643,
+        1e-15,
+    );
+}
+
+#[test]
+fn the_test_tolerance_helper_does_not_accept_lost_tails_or_infinities() {
+    assert!(!close(0.0, f64::INFINITY, 1e-15));
+    assert!(!close(1e300, f64::INFINITY, 1e-15));
+    assert!(!close(0.0, 5e-324, 1e-15));
+    assert!(!close(-5e-324, 5e-324, 1e-15));
+    assert!(close(1e-323, 5e-324, 1e-15));
+    assert!(!close(2e-323, 5e-324, 1e-15));
 }

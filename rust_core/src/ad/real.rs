@@ -35,8 +35,9 @@ use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssi
 /// is differentiated, as it would in hand-written code.
 ///
 /// Every method is differentiable where the function is. At a kink (`abs` at
-/// 0, `max` and `min` at a tie) the derivative is one of the one-sided ones:
-/// 0 for `abs`, and the first argument's for `max` and `min`.
+/// 0, `max` and `min` at a tie) the derivative is a choice: 0 for `abs` (a
+/// subgradient, between the one-sided slopes -1 and 1), and for `Var` the
+/// first argument's for `max` and `min`.
 pub trait Real:
     Copy
     + Clone
@@ -96,9 +97,17 @@ pub trait Real:
     /// path. For `Var` it is consumed while the tape is borrowed, so the
     /// iterator must not itself record anything on the tape: computing a
     /// partial from `x.value()` is fine, calling `x.exp()` inside it panics.
+    ///
+    /// The provided implementation collects the pairs and calls
+    /// [`from_parts`](Self::from_parts), so another `Real` type needs only
+    /// that; `f64` and `Var` override it to avoid the buffers.
     fn from_parts_iter<I>(value: f64, parts: I) -> Self
     where
-        I: IntoIterator<Item = (Self, f64)>;
+        I: IntoIterator<Item = (Self, f64)>,
+    {
+        let (inputs, partials): (Vec<Self>, Vec<f64>) = parts.into_iter().unzip();
+        Self::from_parts(value, &inputs, &partials)
+    }
 
     /// `e^x`.
     fn exp(self) -> Self;
@@ -144,8 +153,8 @@ pub trait Real:
     ///
     /// The value is the crate's existing series, off by up to about 2.4e-10
     /// absolute below x = 8. That error changes with the number of
-    /// recurrence steps, so the value jumps by about 1.5e-10 at each positive
-    /// integer. The derivative, trigamma, is within 3e-15 relative of mpmath
+    /// recurrence steps, so the value jumps by about 1.5e-10 at each integer
+    /// from 1 to 8. The derivative, trigamma, is within 3e-15 relative of mpmath
     /// at the points the tests check.
     fn digamma(self) -> Self;
     /// The error function.
@@ -158,14 +167,18 @@ pub trait Real:
     /// `ln Φ(x)`, finite far into the lower tail (about -804.6 at x = -40)
     /// with derivative tending to `-x` there.
     fn std_normal_log_cdf(self) -> Self;
-    /// `ln(sum(exp(x)))`, shifted by the maximum so it does not overflow.
-    /// `-inf` for an empty slice.
+    /// `ln(sum(exp(x)))`, shifted by the maximum so it does not overflow,
+    /// and accurate when the other terms are tiny next to the largest
+    /// (`[0, -40]` gives 4.2e-18, not 0). Its gradient is the softmax
+    /// weights. `-inf` for an empty slice or all `-inf`, with zero gradient;
+    /// `+inf` if any entry is, with the weight shared among the infinite
+    /// entries.
     fn log_sum_exp(xs: &[Self]) -> Self;
-    /// The larger value. A NaN argument loses, as with [`f64::max`]; at a tie
-    /// the result is `self`.
+    /// The larger value. A NaN argument loses, as with [`f64::max`]. For
+    /// `Var`, a tie returns `self`, so the derivative is `self`'s.
     fn max(self, other: Self) -> Self;
-    /// The smaller value. A NaN argument loses, as with [`f64::min`]; at a tie
-    /// the result is `self`.
+    /// The smaller value. A NaN argument loses, as with [`f64::min`]. For
+    /// `Var`, a tie returns `self`, so the derivative is `self`'s.
     fn min(self, other: Self) -> Self;
 }
 

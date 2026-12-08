@@ -20,14 +20,18 @@ versioning while the public API is stabilized.
   it yet. In code generic over `R: Real`, write `z * -0.5` rather than `-0.5 * z`,
   because Rust cannot carry `f64 * R` from the trait to its users. On a 300-row
   logistic regression and a Gaussian regression with an inferred scale, values and
-  gradients agree with the graph evaluator's to within 1e-14 relative
-  (`rust_core/tests/ad_reference.rs`), and NUTS on an `ad` density of the exactness
-  gate's conjugate regression passes the gate (`rust_core/tests/ad_sampler.rs`).
+  gradients agree with the graph evaluator's to within 2e-14, relative to the larger
+  of 1 and the evaluator's magnitude (`rust_core/tests/ad_reference.rs`), and NUTS on
+  an `ad` density of the exactness gate's conjugate regression passes the gate
+  (`rust_core/tests/ad_sampler.rs`).
 - Internal special functions the `ad` module uses: erf, erfc and the scaled erfcx
   (Cody's rational approximations), the standard normal distribution function, its
-  logarithm and that logarithm's derivative, trigamma, and a shifted log-sum-exp. They
-  match mpmath to within 5e-16 relative for erf, erfc and the normal functions,
-  including `ln Φ(-40)` and its slope, and 3e-15 for trigamma.
+  logarithm and that logarithm's derivative, trigamma, and a shifted log-sum-exp. At
+  the tested points they match mpmath to within 1e-15 relative for erf, erfc and the
+  normal functions, including `ln Φ(-40)` and its slope, and 3e-15 for trigamma. The
+  normal distribution function is not monotone to the last bit: adjacent arguments can
+  come out one ulp out of order, most often around x = 0.663, where it changes
+  approximation.
 
 ### Fixed
 

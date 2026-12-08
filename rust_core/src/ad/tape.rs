@@ -3,15 +3,17 @@
 //! Every recorded node is its value's partial derivatives with respect to
 //! its parents, computed when the node is recorded (the "precomputed
 //! gradient" node of Stan Math). A node is a span of a flat arena of parent
-//! indices and partials, so the tape is three growable arrays and nothing
-//! else: recording a node pushes onto them, and the reverse sweep walks them
-//! once, backwards, accumulating `adjoint[parent] += adjoint[node] * partial`.
-//! Clearing the tape keeps their capacity, so a tape reused across gradient
-//! calls stops allocating once it has seen the largest one.
+//! indices and partials: three growable arrays (span ends, parents,
+//! partials), plus one of adjoints for the sweep. Recording a node pushes onto
+//! them, and the reverse sweep walks them once, backwards, accumulating
+//! `adjoint[parent] += adjoint[node] * partial`. Clearing the tape keeps their
+//! capacity, so once a reused tape has seen its largest evaluation, a
+//! gradient call allocates only the slice of input `Var`s it hands to the
+//! model.
 
 use super::real::Real;
 use crate::numerics;
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::fmt;
 use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
@@ -50,6 +52,36 @@ impl Arena {
 
 const TOO_LARGE: &str = "an ad tape holds at most 2^32 - 1 nodes and as many edges";
 
+/// A node under construction with any number of parents. If recording stops
+/// before [`finish`](Self::finish) (a panic in the caller's iterator, or a
+/// `Var` from another tape), dropping it removes the edges already pushed,
+/// so they cannot be attributed to the next node recorded.
+struct OpenNode<'a> {
+    arena: RefMut<'a, Arena>,
+    start: usize,
+}
+
+impl<'a> OpenNode<'a> {
+    fn new(arena: RefMut<'a, Arena>) -> Self {
+        let start = arena.parents.len();
+        Self { arena, start }
+    }
+
+    fn finish(mut self) -> u32 {
+        let index = self.arena.finish_node();
+        self.start = self.arena.parents.len();
+        index
+    }
+}
+
+impl Drop for OpenNode<'_> {
+    fn drop(&mut self) {
+        let start = self.start;
+        self.arena.parents.truncate(start);
+        self.arena.partials.truncate(start);
+    }
+}
+
 /// The tape is only ever borrowed for the length of one record, except while
 /// `from_parts_iter` consumes its iterator; this is the one way to collide.
 const RECORDING_IN_ITER: &str =
@@ -59,8 +91,10 @@ const RECORDING_IN_ITER: &str =
 /// [`gradient`](Tape::gradient) computes the gradient.
 ///
 /// Keep one per chain (or per thread) and reuse it; each call clears it and
-/// keeps its allocations. A tape is `Send` but not `Sync`, and the [`Var`]s
-/// recorded on it borrow it, so they cannot outlive the call that made them.
+/// keeps its allocations. A tape is `Send` but not `Sync`, so it can be moved
+/// to the thread that runs a chain but not shared between threads. The
+/// [`Var`]s recorded on it borrow it, so they cannot outlive the call that
+/// made them.
 ///
 /// ```
 /// use rustmc_core::ad::{Real, Tape};
@@ -81,9 +115,6 @@ const RECORDING_IN_ITER: &str =
 pub struct Tape {
     arena: RefCell<Arena>,
     adjoints: Vec<f64>,
-    /// Kept empty between calls; only its allocation is reused for the
-    /// input variables. See [`Tape::gradient`].
-    inputs: Vec<Var<'static>>,
 }
 
 impl fmt::Debug for Tape {
@@ -112,7 +143,6 @@ impl Tape {
                 partials: Vec::with_capacity(edges),
             }),
             adjoints: Vec::with_capacity(nodes),
-            inputs: Vec::new(),
         }
     }
 
@@ -131,17 +161,17 @@ impl Tape {
         self.len() == 0
     }
 
-    /// The capacities of the node, edge, adjoint and input buffers, for the
-    /// tests that check a reused tape stops allocating.
+    /// The address and capacity of the node, edge and adjoint buffers, for
+    /// the tests that check a reused tape stops allocating: an unchanged
+    /// address and capacity means the buffer was not replaced.
     #[cfg(test)]
-    pub(super) fn capacities(&self) -> [usize; 5] {
+    pub(super) fn buffers(&self) -> [(usize, usize); 4] {
         let arena = self.arena.borrow();
         [
-            arena.ends.capacity(),
-            arena.parents.capacity(),
-            arena.partials.capacity(),
-            self.adjoints.capacity(),
-            self.inputs.capacity(),
+            (arena.ends.as_ptr() as usize, arena.ends.capacity()),
+            (arena.parents.as_ptr() as usize, arena.parents.capacity()),
+            (arena.partials.as_ptr() as usize, arena.partials.capacity()),
+            (self.adjoints.as_ptr() as usize, self.adjoints.capacity()),
         ]
     }
 
@@ -198,16 +228,19 @@ impl Tape {
                 arena.finish_node();
             }
         }
-        // Reuse the input buffer's allocation. `Vec<Var<'static>>` coerces
-        // to `Vec<Var<'t>>` for the shorter borrow of `self`, since `Var`
-        // is covariant in its lifetime.
-        let mut inputs: Vec<Var<'_>> = std::mem::take(&mut self.inputs);
+        // One allocation per call. Keeping this buffer in the tape would
+        // need a `Var<'static>` element type, whose `&'static Tape` would make
+        // the tape itself `!Send`.
         let tape: &Tape = self;
-        inputs.extend(x.iter().enumerate().map(|(i, &value)| Var {
-            index: i as u32,
-            value,
-            tape: Some(tape),
-        }));
+        let inputs: Vec<Var<'_>> = x
+            .iter()
+            .enumerate()
+            .map(|(i, &value)| Var {
+                index: i as u32,
+                value,
+                tape: Some(tape),
+            })
+            .collect();
         let output = f(&inputs);
         let result = match output.tape {
             None => (output.value, None),
@@ -219,15 +252,6 @@ impl Tape {
                 (output.value, Some(output.index))
             }
         };
-        inputs.clear();
-        // Converting the empty vector back to the `'static` element type
-        // reuses its allocation: `map` over a `vec::IntoIter` collects in
-        // place when the element layouts match, which they do. The vector is
-        // empty, so the closure never runs.
-        self.inputs = inputs
-            .into_iter()
-            .map(|_| -> Var<'static> { unreachable!("the vector is empty") })
-            .collect();
         result
     }
 
@@ -386,17 +410,17 @@ impl<'t> Real for Var<'t> {
             return Var::constant(value);
         };
         let tape = inputs[first].tape.expect("found above");
-        let mut arena = tape.arena.try_borrow_mut().expect(RECORDING_IN_ITER);
+        let mut node = OpenNode::new(tape.arena.try_borrow_mut().expect(RECORDING_IN_ITER));
         let remaining = inputs.len() - first;
-        arena.parents.reserve(remaining);
-        arena.partials.reserve(remaining);
+        node.arena.parents.reserve(remaining);
+        node.arena.partials.reserve(remaining);
         for (x, &partial) in inputs[first..].iter().zip(&partials[first..]) {
             if let Some(owner) = x.tape {
                 assert_same_tape(tape, owner);
-                arena.push_edge(x.index, partial);
+                node.arena.push_edge(x.index, partial);
             }
         }
-        let index = arena.finish_node();
+        let index = node.finish();
         Var {
             index,
             value,
@@ -421,18 +445,18 @@ impl<'t> Real for Var<'t> {
                 }
             }
         };
-        let mut arena = tape.arena.try_borrow_mut().expect(RECORDING_IN_ITER);
+        let mut node = OpenNode::new(tape.arena.try_borrow_mut().expect(RECORDING_IN_ITER));
         let remaining = parts.size_hint().0;
-        arena.parents.reserve(remaining + 1);
-        arena.partials.reserve(remaining + 1);
-        arena.push_edge(first.0, first.1);
+        node.arena.parents.reserve(remaining + 1);
+        node.arena.partials.reserve(remaining + 1);
+        node.arena.push_edge(first.0, first.1);
         for (x, partial) in parts {
             if let Some(owner) = x.tape {
                 assert_same_tape(tape, owner);
-                arena.push_edge(x.index, partial);
+                node.arena.push_edge(x.index, partial);
             }
         }
-        let index = arena.finish_node();
+        let index = node.finish();
         Var {
             index,
             value,
@@ -485,17 +509,16 @@ impl<'t> Real for Var<'t> {
     fn powf(self, exponent: Self) -> Self {
         let (a, b) = (self.value, exponent.value);
         let v = a.powf(b);
-        // Only the derivatives that are recorded are formed: the one with
-        // respect to the exponent needs ln(a), which is NaN for a negative
-        // base, and a constant exponent must not pay for (or leak) it.
+        // `pow_adjoints` with a unit adjoint is the local derivative pair,
+        // rescued where `b a^(b-1)` or `a^b ln a` leaves the exponent range
+        // although the derivative itself does not (`a = 1e-310, b = 1e-10`).
+        // Its exponent partial is NaN for a negative base, so a constant
+        // exponent records only the base partial and cannot leak it.
         match (self.tape, exponent.tape) {
             (None, None) => Var::constant(v),
-            (Some(_), None) => {
-                let da = if b == 0.0 { 0.0 } else { b * a.powf(b - 1.0) };
-                self.unary(v, da)
-            }
+            (Some(_), None) => self.unary(v, numerics::pow_adjoints(1.0, a, b, v).0),
             _ => {
-                let (da, db) = numerics::pow_derivatives(a, b, v, a.ln());
+                let (da, db) = numerics::pow_adjoints(1.0, a, b, v);
                 self.binary(exponent, v, da, db)
             }
         }
@@ -504,10 +527,11 @@ impl<'t> Real for Var<'t> {
     #[inline]
     fn powi(self, n: i32) -> Self {
         let x = self.value;
-        let d = if n == 0 {
-            0.0
-        } else {
-            f64::from(n) * x.powi(n - 1)
+        let d = match n {
+            0 => 0.0,
+            // n - 1 would overflow; the exponent is exact as an f64.
+            i32::MIN => f64::from(n) * x.powf(f64::from(n) - 1.0),
+            _ => f64::from(n) * x.powi(n - 1),
         };
         self.unary(x.powi(n), d)
     }
@@ -589,14 +613,24 @@ impl<'t> Real for Var<'t> {
 
     fn log_sum_exp(xs: &[Self]) -> Self {
         let (value, max, sum) = numerics::log_sum_exp_parts(xs.iter().map(|x| x.value));
-        if !value.is_finite() {
-            // Empty, all -inf, a +inf or a NaN: the softmax weights would be
-            // 0/0 or inf/inf, so say so rather than invent them.
-            return Self::from_parts_iter(value, xs.iter().map(|&x| (x, f64::NAN)));
-        }
-        // The softmax weights. `exp(x - max) / sum` rather than
-        // `exp(x - value)`, whose argument carries the rounding of `value`.
-        Self::from_parts_iter(value, xs.iter().map(|&x| (x, (x.value - max).exp() / sum)))
+        let weight = |x: f64| -> f64 {
+            if max == f64::INFINITY {
+                // The limit of the softmax: shared among the infinite entries.
+                if x == f64::INFINITY {
+                    1.0 / sum
+                } else {
+                    0.0
+                }
+            } else if max == f64::NEG_INFINITY {
+                // Every term is zero, and so is each weight's limit.
+                0.0
+            } else {
+                // `exp(x - max) / sum` rather than `exp(x - value)`, whose
+                // argument carries the rounding of `value`. NaN stays NaN.
+                (x - max).exp() / sum
+            }
+        };
+        Self::from_parts_iter(value, xs.iter().map(|&x| (x, weight(x.value))))
     }
 
     #[inline]
