@@ -161,10 +161,14 @@ def test_metric_option_is_validated_and_forwarded():
 def test_gradient_based_metrics_are_forwarded_by_every_entry_point():
     # Each new name must give a trajectory unlike every existing metric's, so
     # neither can be routed to one of them; an option dropped on the way
-    # falls back to "auto", which the inequalities catch. On the
+    # falls back to "auto", which the inequalities catch. They compare fit by
+    # fit, so a batch with one fit dropped back fails too. On the
     # equicorrelated target a diagonal metric cannot remove the shared
     # direction and the low-rank correction can, so "low_rank" must also cost
     # well under "diag".
+    def differ_in_every_fit(a, b):
+        return len(a) == len(b) and all(x != y for x, y in zip(a, b))
+
     options = dict(chains=1, draws=200, warmup=300, seed=2, show_progress=False)
     builder, data = correlated_vector_model(8)
     for name, run in sampling_paths(builder, data, options).items():
@@ -172,9 +176,9 @@ def test_gradient_based_metrics_are_forwarded_by_every_entry_point():
         low_rank, fisher = run("low_rank"), run("fisher_diag")
         assert max(low_rank) * 2.5 < min(existing["diag"]), (name, existing, low_rank)
         for metric, steps in existing.items():
-            assert low_rank != steps, (name, metric)
-            assert fisher != steps, (name, metric)
-        assert low_rank != fisher, name
+            assert differ_in_every_fit(low_rank, steps), (name, metric, low_rank, steps)
+            assert differ_in_every_fit(fisher, steps), (name, metric, fisher, steps)
+        assert differ_in_every_fit(low_rank, fisher), (name, low_rank, fisher)
 
 
 def conjugate_regression(n=8, rows=300):
@@ -257,6 +261,21 @@ def test_gradient_based_metrics_are_exact_far_from_the_origin(metric):
                                          metric=metric, init=[[1e15]])
     (block,) = out["chains"][0]["inverse_metric"]
     np.testing.assert_allclose(block["values"], [4.0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("dim, start, warmup, seed", [(50, 5.0, 50, 11), (20, 100.0, 25, 7)])
+def test_low_rank_adds_no_correction_for_independent_standard_normals(dim, start, warmup, seed):
+    # Gradients are minus the draws, so the exact correction is the identity
+    # for any window. A chain started far out puts nearly all of a window's
+    # spread in one direction, and the geometric mean taken through
+    # b^1/2 a b^1/2 gave eigenvalues of 0.19 (first case) and 63 (second).
+    b = r.ModelBuilder()
+    b.vector_normal_prior("x", dim, 0.0, 1.0)
+    out = b.compile()._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=seed,
+                                         metric="low_rank", init=[[start] * dim])
+    (block,) = out["chains"][0]["inverse_metric"]
+    assert not block["dense"]
+    np.testing.assert_allclose(block["values"], np.ones(dim), rtol=1e-9)
 
 
 @pytest.mark.parametrize("start", [2.0, 0.0, 0.25])

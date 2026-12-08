@@ -214,11 +214,35 @@ pub(crate) struct LowRankMetric {
 
 impl LowRankMetric {
     /// The metric with diagonal `variances` and the correction along the rows
-    /// of `vectors` (`values.len()` rows of `variances.len()` entries, assumed
-    /// orthonormal) with eigenvalues `values`.
-    pub(crate) fn new(variances: &[f64], vectors: Vec<f64>, values: Vec<f64>) -> Self {
-        debug_assert_eq!(vectors.len(), values.len() * variances.len());
+    /// of `vectors` (`values.len()` rows of `variances.len()` entries,
+    /// orthonormal up to rounding) with eigenvalues `values`.
+    ///
+    /// The rows are orthonormalized again here with pairwise sums (two
+    /// passes of Gram-Schmidt). The energy and velocity split the momentum
+    /// along them, which needs `U^T U = I` to near the machine epsilon: a
+    /// direction normalized with a plain sum in 2.3 million dimensions was
+    /// off by about 1e-10 in squared length, which put a 4% gap between
+    /// `p^T v / 2` and the energy at an eigenvalue of 1e-10.
+    pub(crate) fn new(variances: &[f64], mut vectors: Vec<f64>, values: Vec<f64>) -> Self {
+        let d = variances.len();
+        debug_assert_eq!(vectors.len(), values.len() * d);
         debug_assert!(values.iter().all(|v| v.is_finite() && *v > 0.0));
+        for _ in 0..2 {
+            for j in 0..values.len() {
+                let (done, rest) = vectors.split_at_mut(j * d);
+                let vector = &mut rest[..d];
+                for k in 0..j {
+                    let other = &done[k * d..(k + 1) * d];
+                    let projection = pairwise_dot(other, vector);
+                    for (x, &o) in vector.iter_mut().zip(other) {
+                        *x -= projection * o;
+                    }
+                }
+                let norm = pairwise_dot(vector, vector).sqrt();
+                debug_assert!(norm.is_finite() && norm > 0.0);
+                vector.iter_mut().for_each(|x| *x /= norm);
+            }
+        }
         Self {
             scale: variances.iter().map(|v| v.sqrt()).collect(),
             vectors,
@@ -267,23 +291,28 @@ impl LowRankMetric {
         }
     }
 
-    /// `Sigma p = S (p' + U (Lambda - I) U^T p')` with `p' = S p`.
+    /// `Sigma p = S (r + sum_j lambda_j c_j u_j)`, with `p' = S p` split
+    /// as in `kinetic_energy`. The equal `p' + sum_j (lambda_j - 1) c_j u_j`
+    /// subtracts nearly equal terms when `lambda_j` is near zero, and the
+    /// rounding of `c_j` then swamps `lambda_j`.
     fn velocity_into(&self, momentum: &[f64], out: &mut [f64], scratch: &mut [f64]) {
         let d = self.dim();
-        let scaled = &mut scratch[..d];
-        for ((value, &p), &s) in scaled.iter_mut().zip(momentum).zip(&self.scale) {
+        let residual = &mut scratch[..d];
+        for ((value, &p), &s) in residual.iter_mut().zip(momentum).zip(&self.scale) {
             *value = p * s;
         }
-        out.copy_from_slice(scaled);
+        out.fill(0.0);
         for (j, &lambda) in self.values.iter().enumerate() {
             let u = self.vector(j);
-            let coefficient = (lambda - 1.0) * dot(u, scaled);
-            for (v, &u_i) in out.iter_mut().zip(u) {
-                *v += coefficient * u_i;
+            let coordinate = pairwise_dot(u, residual);
+            let along = lambda * coordinate;
+            for ((v, r), &u_i) in out.iter_mut().zip(residual.iter_mut()).zip(u) {
+                *r -= coordinate * u_i;
+                *v += along * u_i;
             }
         }
-        for (v, &s) in out.iter_mut().zip(&self.scale) {
-            *v *= s;
+        for ((v, &r), &s) in out.iter_mut().zip(residual.iter()).zip(&self.scale) {
+            *v = (*v + r) * s;
         }
     }
 
@@ -293,6 +322,8 @@ impl LowRankMetric {
     /// positive number, so the result cannot be negative in floating point;
     /// `|p'|^2 + sum_j (lambda_j - 1) c_j^2`, equal in exact arithmetic,
     /// cancelled to below zero for `lambda_j` near zero in high dimensions.
+    /// The coordinates use a pairwise sum, as in `velocity_into`, so the
+    /// two agree.
     fn kinetic_energy(&self, momentum: &[f64], scratch: &mut [f64]) -> f64 {
         let d = self.dim();
         let residual = &mut scratch[..d];
@@ -302,7 +333,7 @@ impl LowRankMetric {
         let mut along = 0.0f64;
         for (j, &lambda) in self.values.iter().enumerate() {
             let u = self.vector(j);
-            let coordinate = dot(u, residual);
+            let coordinate = pairwise_dot(u, residual);
             for (r, &u_i) in residual.iter_mut().zip(u) {
                 *r -= coordinate * u_i;
             }
@@ -1395,6 +1426,34 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+/// `a^T b` by pairwise summation over halves, with blocks of 64 terms
+/// summed in four lanes. Its rounding error grows with `log2(d / 64)` plus
+/// 16 terms instead of with `d`, as a plain sum's does, at about the same
+/// speed. Only the low-rank metric uses it, so the other metrics' draws do
+/// not change.
+fn pairwise_dot(a: &[f64], b: &[f64]) -> f64 {
+    debug_assert_eq!(a.len(), b.len());
+    if a.len() > 64 {
+        let half = a.len() / 2;
+        return pairwise_dot(&a[..half], &b[..half]) + pairwise_dot(&a[half..], &b[half..]);
+    }
+    let mut lanes = [0.0f64; 4];
+    let mut a_chunks = a.chunks_exact(4);
+    let mut b_chunks = b.chunks_exact(4);
+    for (x, y) in (&mut a_chunks).zip(&mut b_chunks) {
+        for k in 0..4 {
+            lanes[k] += x[k] * y[k];
+        }
+    }
+    let tail: f64 = a_chunks
+        .remainder()
+        .iter()
+        .zip(b_chunks.remainder())
+        .map(|(x, y)| x * y)
+        .sum();
+    (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]) + tail
+}
+
 fn normalize(v: &mut [f64]) {
     let norm = dot(v, v).sqrt();
     if norm > 0.0 && norm.is_finite() {
@@ -1619,17 +1678,22 @@ mod tests {
         let exact = 0.5 * lambda * d as f64;
         assert!(energy >= 0.0, "kinetic energy {energy}");
         assert!((energy / exact - 1.0).abs() < 1e-3, "{energy} vs {exact}");
-        // The velocity is not this accurate here: the exact value is lambda
-        // in every coordinate, but the rounding of a 2.3-million-term dot
-        // product and of the direction's norm (near d times the machine
-        // epsilon, 2.5e-10) is larger than lambda, and on this fixture it
-        // came out up to 55% off. That costs acceptance, not exactness: the
-        // leapfrog with any odd velocity map is still a volume-preserving
-        // involution, and the acceptance step needs only the energy, which
-        // matches the momentum distribution.
+        // The velocity is lambda in every coordinate. Computed as
+        // p' + (lambda - 1) c u with a plain sum for c, the rounding of c
+        // (up to d times the machine epsilon, 5e-10) was larger than
+        // lambda, and p^T v / 2 came out at 45% of the energy.
         let mut velocity = vec![0.0; d];
         metric.velocity_into(&p, &mut velocity, &mut scratch);
-        assert!(velocity.iter().all(|v| v.is_finite()));
+        let worst = velocity
+            .iter()
+            .map(|v| (v / lambda - 1.0).abs())
+            .fold(0.0f64, f64::max);
+        assert!(worst < 1e-3, "velocity off by {worst} relative to lambda");
+        let half_work = 0.5 * dot(&p, &velocity);
+        assert!(
+            (half_work / energy - 1.0).abs() < 1e-3,
+            "{half_work} vs {energy}"
+        );
     }
 
     #[test]

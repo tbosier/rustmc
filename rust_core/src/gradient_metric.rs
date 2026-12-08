@@ -24,12 +24,15 @@
 //! draws, the span of the two otherwise), with `P_x = Q^T X` and
 //! `P_g = Q^T G`, it forms `C_x = I + P_x P_x^T / gamma` and
 //! `C_g = I + P_g P_g^T / gamma` and takes the geometric mean of `C_x` and
-//! `C_g^-1`, `C_g^-1/2 (C_g^1/2 C_x C_g^1/2)^1/2 C_g^-1/2`, the matrix `S` with
-//! `S C_g S = C_x`. Its eigenvectors whose eigenvalue lies outside
+//! `C_g^-1`, the matrix `S` with `S C_g S = C_x`. nuts-rs computes it as
+//! `C_g^-1/2 (C_g^1/2 C_x C_g^1/2)^1/2 C_g^-1/2`; this module does too,
+//! unless the inner matrix is too badly conditioned for that form, and then
+//! takes a polar factor instead (see `spd_geometric_mean`). Its
+//! eigenvectors whose eigenvalue lies outside
 //! `[1 / c, c]` give the correction: the inverse metric is
 //! `D (I + U (Lambda - I) U^T) D` with `D = diag(sigma)`. When the correction
 //! cannot be computed (a product overflows, or an eigendecomposition fails
-//! its convergence or residual check), the update installs the diagonal
+//! its convergence, residual or basis check), the update installs the diagonal
 //! alone, where nuts-rs keeps the old metric and retries on the next draw.
 //!
 //! # Schedule
@@ -88,12 +91,12 @@ const LOW_RANK_UPDATE_INTERVAL: usize = 20;
 const MIN_DRAWS: usize = 3;
 /// Bounds on an estimated variance.
 const VARIANCE_BOUNDS: (f64, f64) = (1e-20, 1e20);
-/// Bounds on a kept eigenvalue of the low-rank correction. The kinetic
-/// energy along a direction is `|p'|^2 + (lambda - 1) (u^T p')^2`, which
-/// cancels to `lambda (u^T p')^2`; with `lambda` near 1e-20 the cancellation
-/// loses all of it, and the stored energies come out below zero. 1e-10
-/// kept the energies of the tested fits valid, but the cancellation still
-/// loses relative precision along such a direction, more so as `d` grows.
+/// Bounds on a kept eigenvalue of the low-rank correction. The lower one
+/// was set when the kinetic energy was computed as `|p'|^2 + (lambda - 1)
+/// (u^T p')^2`, which cancelled to below zero near 1e-20. The energy and
+/// velocity now split the momentum along each direction with pairwise
+/// sums (see `LowRankMetric` in `mass_matrix`) and are accurate at 1e-10 in
+/// 2.3 million dimensions; the bounds stay as the range the tests cover.
 const EIGENVALUE_BOUNDS: (f64, f64) = (1e-10, 1e10);
 /// Directions of the draws' and gradients' span whose squared singular
 /// value is below this fraction of the largest are dropped from the basis
@@ -106,6 +109,12 @@ const BASIS_TOLERANCE: f64 = 1e-12;
 /// eigenvalue and the order: a backward-stable decomposition leaves a few
 /// multiples of the machine epsilon (2.2e-16).
 const EIGEN_RESIDUAL: f64 = 1e-10;
+/// The largest computed condition number of `b^1/2 a b^1/2` for which
+/// `spd_geometric_mean` keeps the textbook form. Over 110 updates in two
+/// fits of 100 independent normals, the textbook form's eigenvalues were
+/// within 3e-7 of the polar form's on a log scale at a condition number of
+/// 1e10, 0.04 at 1e14 and 0.27 at 1e16; the cutoff of 2 is 0.69 there.
+const INNER_CONDITION: f64 = 1e10;
 /// No numeric parallelism: the result must not depend on the thread count.
 const SERIAL: Parallelism<'static> = Parallelism::None;
 
@@ -476,6 +485,27 @@ fn low_rank_correction<'a>(
             z.write(i, n + t, moments.centered_grad(grad, i) * s);
         }
     }
+    // Scale Z by a power of two that brings its largest entry below 2, and
+    // gamma by its square, so no product of Z with itself overflows: the
+    // Gram matrix of entries near 4e153 did. A power of two scales
+    // exactly, so at ordinary magnitudes nothing changes.
+    let mut gamma = settings.gamma;
+    let largest_entry = (0..2 * n)
+        .flat_map(|t| (0..dim).map(move |i| (i, t)))
+        .fold(0.0f64, |acc, (i, t)| acc.max(z.read(i, t).abs()));
+    if !largest_entry.is_finite() {
+        return None;
+    }
+    let exponent = ((largest_entry.to_bits() >> 52) & 0x7ff) as i64 - 1023;
+    if exponent > 0 {
+        let factor = f64::from_bits(((1023 - exponent) as u64) << 52);
+        for t in 0..2 * n {
+            for i in 0..dim {
+                z.write(i, t, z.read(i, t) * factor);
+            }
+        }
+        gamma = gamma * factor * factor;
+    }
     // An orthonormal basis Q of a subspace holding the span of Z, and the
     // coordinates P = Q^T Z of Z in it. With no more coordinates than
     // columns, Q is the identity: a direction outside the span then has
@@ -511,11 +541,11 @@ fn low_rank_correction<'a>(
     // at most 2 whatever the ridge and the data's scale.
     let largest = (0..m)
         .map(|i| cx.read(i, i).max(cg.read(i, i)))
-        .fold(settings.gamma, f64::max);
+        .fold(gamma, f64::max);
     if !(largest.is_finite() && largest > 0.0) {
         return None;
     }
-    let ridge = settings.gamma / largest;
+    let ridge = gamma / largest;
     for j in 0..m {
         for i in 0..m {
             let added = if i == j { ridge } else { 0.0 };
@@ -668,7 +698,9 @@ fn symmetric_eigen(matrix: MatRef<'_, f64>) -> Option<(Vec<f64>, Mat<f64>)> {
 /// fixed number of sweeps without saying whether it converged; it zeroes
 /// each off-diagonal entry as it splits there, so one left nonzero means it
 /// stopped early. The residual `|A V - V diag(s)|`, relative to the largest
-/// eigenvalue, catches any other failure, including in the back-transform.
+/// eigenvalue, checks that each pair is an eigenpair, and `|V^T V - I|`
+/// that together they are a basis: exact eigenpairs can repeat a vector
+/// and still have no residual.
 fn accept_eigenpairs(
     matrix: MatRef<'_, f64>,
     diagonal: Vec<f64>,
@@ -690,6 +722,16 @@ fn accept_eigenpairs(
             }
         }
     }
+    let gram = product(vectors.transpose(), vectors.as_ref());
+    for j in 0..n {
+        for i in 0..n {
+            let target = if i == j { 1.0 } else { 0.0 };
+            let error = (gram.read(i, j) - target).abs();
+            if error.is_nan() || error > EIGEN_RESIDUAL * n as f64 {
+                return None;
+            }
+        }
+    }
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| diagonal[a].total_cmp(&diagonal[b]));
     let values = order.iter().map(|&j| diagonal[j]).collect();
@@ -697,35 +739,128 @@ fn accept_eigenpairs(
     Some((values, u))
 }
 
-/// `V f(S) V^T` for the eigendecomposition `V S V^T` of a symmetric matrix.
-fn matrix_function(values: &[f64], vectors: &Mat<f64>, f: impl Fn(f64) -> f64) -> Mat<f64> {
-    let n = values.len();
-    let scaled = Mat::<f64>::from_fn(n, n, |i, j| vectors.read(i, j) * f(values[j]));
-    product(scaled.as_ref(), vectors.transpose())
-}
-
-/// The geometric mean of `a` and `b^-1`, `S = b^-1/2 (b^1/2 a b^1/2)^1/2
-/// b^-1/2`, which solves `S b S = a`; both must be symmetric positive
-/// definite.
+/// The geometric mean of `a` and `b^-1`, the symmetric positive definite
+/// `S` that solves `S b S = a`; both must be symmetric positive definite.
+///
+/// The textbook form `b^-1/2 (b^1/2 a b^1/2)^1/2 b^-1/2`, which nuts-rs
+/// uses, takes a square root of an inner matrix whose condition number can
+/// reach the product of `a`'s and `b`'s. With `a = b` at 1e9 that is 1e18:
+/// the inner matrix's small eigenvalues are lost to rounding, though the
+/// answer is exactly `I`, and a chain started far out in 50 standard
+/// normals got eigenvalues down to 0.19. Rounding moves each computed
+/// eigenvalue of the inner matrix by about the machine epsilon times the
+/// largest, so their computed spread shows when this happened. The textbook
+/// form is kept when the spread is at most `INNER_CONDITION`, which is the
+/// usual case and the cheaper one; otherwise `accurate_geometric_mean`
+/// recomputes `S` without squaring anything.
 fn spd_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
     let (values, vectors) = symmetric_eigen(b)?;
     if values.iter().any(|&v| v <= 0.0) {
         return None;
     }
     let root = matrix_function(&values, &vectors, f64::sqrt);
-    let inverse_root = matrix_function(&values, &vectors, |v| 1.0 / v.sqrt());
-    let inner = product(product(root.as_ref(), a).as_ref(), root.as_ref());
-    let inner = symmetrize(inner);
+    let inner = symmetrize(product(product(root.as_ref(), a).as_ref(), root.as_ref()));
     let (inner_values, inner_vectors) = symmetric_eigen(inner.as_ref())?;
-    if inner_values.iter().any(|&v| v < 0.0) {
-        return None;
+    let smallest = inner_values.first().copied().unwrap_or(1.0);
+    let largest = inner_values.last().copied().unwrap_or(1.0);
+    if !(smallest > 0.0 && largest <= INNER_CONDITION * smallest) {
+        return accurate_geometric_mean(a, b);
     }
+    let inverse_root = matrix_function(&values, &vectors, |v| 1.0 / v.sqrt());
     let inner_root = matrix_function(&inner_values, &inner_vectors, f64::sqrt);
     let mean = product(
         product(inverse_root.as_ref(), inner_root.as_ref()).as_ref(),
         inverse_root.as_ref(),
     );
     Some(symmetrize(mean))
+}
+
+/// `S` with `S b S = a`, computed without squaring a condition number.
+/// With `a = M M^T` and `b = L L^T` (Cholesky), `T = L^T S L` satisfies
+/// `T^2 = W^T W` for `W = M^T L`, so `T` is the symmetric polar factor of
+/// `W`. It comes from the eigenpairs of `[[0, W], [W^T, 0]]`, whose
+/// eigenvalues are plus and minus the singular values of `W`: twice the
+/// lower right block of that matrix's positive part is `T`. Then
+/// `S = L^-T T L^-1` is accurate to about the machine epsilon times `b`'s
+/// condition number. The eigenproblem is twice the size, which made this
+/// about 3.5 times as slow as the textbook form at 100 and 200 rows.
+fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
+    let m = a.nrows();
+    let lower_a = cholesky(a)?;
+    let lower_b = cholesky(b)?;
+    let w = product(lower_a.transpose(), lower_b.as_ref());
+    let augmented = Mat::<f64>::from_fn(2 * m, 2 * m, |i, j| match (i < m, j < m) {
+        (true, false) => w.read(i, j - m),
+        (false, true) => w.read(j, i - m),
+        _ => 0.0,
+    });
+    let (values, vectors) = symmetric_eigen(augmented.as_ref())?;
+    let positive: Vec<usize> = (0..2 * m).filter(|&k| values[k] > 0.0).collect();
+    let weighted = Mat::<f64>::from_fn(m, positive.len(), |i, k| {
+        vectors.read(m + i, positive[k]) * (2.0 * values[positive[k]]).sqrt()
+    });
+    let t = product(weighted.as_ref(), weighted.transpose());
+    // S = L^-T T L^-1: solve L^T X = T, then L^T S^T = X^T.
+    let x = solve_lower_transposed(lower_b.as_ref(), t.as_ref());
+    let mean = solve_lower_transposed(lower_b.as_ref(), x.transpose());
+    let mean = symmetrize(mean);
+    for j in 0..m {
+        for i in 0..m {
+            if !mean.read(i, j).is_finite() {
+                return None;
+            }
+        }
+    }
+    Some(mean)
+}
+
+/// The lower Cholesky factor of a symmetric matrix, from its lower
+/// triangle; `None` unless the matrix is positive definite.
+fn cholesky(matrix: MatRef<'_, f64>) -> Option<Mat<f64>> {
+    let n = matrix.nrows();
+    let mut lower = Mat::<f64>::zeros(n, n);
+    for j in 0..n {
+        let mut pivot = matrix.read(j, j);
+        for k in 0..j {
+            pivot -= lower.read(j, k) * lower.read(j, k);
+        }
+        if !(pivot.is_finite() && pivot > 0.0) {
+            return None;
+        }
+        let pivot = pivot.sqrt();
+        lower.write(j, j, pivot);
+        for i in j + 1..n {
+            let mut entry = matrix.read(i, j);
+            for k in 0..j {
+                entry -= lower.read(i, k) * lower.read(j, k);
+            }
+            lower.write(i, j, entry / pivot);
+        }
+    }
+    Some(lower)
+}
+
+/// `X` with `L^T X = rhs`, for lower triangular `L`, by back substitution.
+fn solve_lower_transposed(lower: MatRef<'_, f64>, rhs: MatRef<'_, f64>) -> Mat<f64> {
+    let n = lower.nrows();
+    let mut x = rhs.to_owned();
+    for c in 0..x.ncols() {
+        for i in (0..n).rev() {
+            let mut value = x.read(i, c);
+            for k in i + 1..n {
+                value -= lower.read(k, i) * x.read(k, c);
+            }
+            x.write(i, c, value / lower.read(i, i));
+        }
+    }
+    x
+}
+
+/// `V f(S) V^T` for the eigendecomposition `V S V^T` of a symmetric matrix.
+fn matrix_function(values: &[f64], vectors: &Mat<f64>, f: impl Fn(f64) -> f64) -> Mat<f64> {
+    let n = values.len();
+    let scaled = Mat::<f64>::from_fn(n, n, |i, j| vectors.read(i, j) * f(values[j]));
+    product(scaled.as_ref(), vectors.transpose())
 }
 
 fn symmetrize(matrix: Mat<f64>) -> Mat<f64> {
@@ -1048,14 +1183,22 @@ mod tests {
         // accepted them.
         let matrix = Mat::<f64>::from_fn(2, 2, |i, j| if i == j { 2.0 } else { 1.0 });
         let identity = Mat::<f64>::identity(2, 2);
-        let stopped = accept_eigenpairs(matrix.as_ref(), vec![2.0, 2.0], &[1.0], identity.clone());
-        assert!(stopped.is_none());
-        // The same pairs with the off-diagonal cleared still fail the
-        // residual.
-        assert!(accept_eigenpairs(matrix.as_ref(), vec![2.0, 2.0], &[0.0], identity).is_none());
-        // The true pairs pass.
         let h = std::f64::consts::FRAC_1_SQRT_2;
         let vectors = Mat::<f64>::from_fn(2, 2, |i, j| if i == 1 && j == 0 { -h } else { h });
+        // The true pairs with an off-diagonal entry left over: only the
+        // convergence check rejects these.
+        assert!(
+            accept_eigenpairs(matrix.as_ref(), vec![1.0, 3.0], &[1e-3], vectors.clone()).is_none()
+        );
+        // Pairs that are not eigenpairs, with the off-diagonal cleared:
+        // the residual rejects these.
+        assert!(accept_eigenpairs(matrix.as_ref(), vec![2.0, 2.0], &[0.0], identity).is_none());
+        // Exact eigenpairs that are not a basis: e_2 twice for diag(1, 2).
+        // Every residual is zero, and V diag(s) V^T would be diag(0, 4).
+        let diagonal = Mat::<f64>::from_fn(2, 2, |i, j| if i == j { (i + 1) as f64 } else { 0.0 });
+        let repeated = Mat::<f64>::from_fn(2, 2, |i, _| if i == 1 { 1.0 } else { 0.0 });
+        assert!(accept_eigenpairs(diagonal.as_ref(), vec![2.0, 2.0], &[0.0], repeated).is_none());
+        // The true pairs pass.
         let (values, _) =
             accept_eigenpairs(matrix.as_ref(), vec![1.0, 3.0], &[0.0], vectors).unwrap();
         assert_eq!(values, vec![1.0, 3.0]);
@@ -1114,6 +1257,71 @@ mod tests {
     }
 
     #[test]
+    fn the_mean_of_a_badly_conditioned_matrix_and_its_inverse_is_the_identity() {
+        // S b S = a with a = b has the solution I whatever b's condition.
+        // Forming b^1/2 a b^1/2 squares the condition number, and at 1e9
+        // the small eigenvalues are lost: a chain started at 5 in each of
+        // 50 standard normals got eigenvalues down to 0.19 this way.
+        let mut rng = ChaCha8Rng::seed_from_u64(9);
+        for (m, ridge) in [(2usize, 1e-9), (10, 1e-9), (40, 1e-10), (40, 1e-6)] {
+            let directions = 3.min(m);
+            let p = Mat::<f64>::from_fn(m, directions, |_, _| {
+                let z: f64 = StandardNormal.sample(&mut rng);
+                z
+            });
+            let mut a = product(p.as_ref(), p.transpose());
+            let largest = (0..m).map(|i| a.read(i, i)).fold(0.0f64, f64::max);
+            for j in 0..m {
+                for i in 0..m {
+                    let added = if i == j { ridge } else { 0.0 };
+                    a.write(i, j, a.read(i, j) / largest + added);
+                }
+            }
+            let mean = spd_geometric_mean(a.as_ref(), a.as_ref()).expect("a mean");
+            let error = (0..m)
+                .flat_map(|j| (0..m).map(move |i| (i, j)))
+                .map(|(i, j)| (mean.read(i, j) - if i == j { 1.0 } else { 0.0 }).abs())
+                .fold(0.0f64, f64::max);
+            assert!(error < 1e-4, "m {m} ridge {ridge}: largest error {error}");
+        }
+    }
+
+    #[test]
+    fn the_mean_solves_its_equation_for_unequal_matrices() {
+        let mut rng = ChaCha8Rng::seed_from_u64(10);
+        let m = 12;
+        let random_spd = |rng: &mut ChaCha8Rng, ridge: f64| {
+            let p = Mat::<f64>::from_fn(m, 4, |_, _| {
+                let z: f64 = StandardNormal.sample(rng);
+                z
+            });
+            let mut a = product(p.as_ref(), p.transpose());
+            for i in 0..m {
+                a.write(i, i, a.read(i, i) + ridge);
+            }
+            a
+        };
+        let a = random_spd(&mut rng, 1e-3);
+        let b = random_spd(&mut rng, 1e-2);
+        // `spd_geometric_mean`, and the polar route called directly.
+        for s in [
+            spd_geometric_mean(a.as_ref(), b.as_ref()).expect("a mean"),
+            accurate_geometric_mean(a.as_ref(), b.as_ref()).expect("a mean"),
+        ] {
+            let sbs = product(product(s.as_ref(), b.as_ref()).as_ref(), s.as_ref());
+            let scale = (0..m).map(|i| a.read(i, i)).fold(0.0f64, f64::max);
+            for j in 0..m {
+                for i in 0..m {
+                    assert!((sbs.read(i, j) - a.read(i, j)).abs() < 1e-8 * scale);
+                    assert_eq!(s.read(i, j), s.read(j, i));
+                }
+            }
+            let (values, _) = symmetric_eigen(s.as_ref()).expect("eigenvalues");
+            assert!(values[0] > 0.0);
+        }
+    }
+
+    #[test]
     fn a_huge_ridge_does_not_overflow() {
         // Sums of squares near 8e306 and a valid ridge of 1.75e308 overflowed
         // when added before scaling, and the whole update was dropped. The
@@ -1131,6 +1339,19 @@ mod tests {
         let metric = estimate_low_rank(points.iter(), 3, &[1.0], &settings);
         assert_eq!(metric.rank(), 0);
         assert!((metric.scale[0].powi(2) / 4.0 - 1.0).abs() < 1e-12);
+        // Giving up on the correction also leaves rank 0 and the variance,
+        // so check that the correction itself was computed and is empty, by
+        // both routes. The Gram route gave up here until Z was rescaled:
+        // Z^T Z of entries near 2e153 overflowed in the eigensolver.
+        let mut moments = DrawGradMoments::new(1);
+        for (draw, grad) in &points {
+            moments.update(draw, grad);
+        }
+        for gram in [false, true] {
+            let correction =
+                low_rank_correction(points.iter(), 3, &[4.0], &moments, &settings, gram);
+            assert_eq!(correction, Some((Vec::new(), Vec::new())), "gram {gram}");
+        }
     }
 
     #[test]

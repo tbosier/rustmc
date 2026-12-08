@@ -134,7 +134,8 @@ fn nuts_with_the_fisher_diagonal_metric_passes_the_gate() {
 /// with correlation 0.95, no diagonal metric removes the correlation, and
 /// at the shipped 1000 draws the Fisher diagonal's smallest bulk ESS sits
 /// at the gate's floor of 400. Over 200 seeds it fell under the floor in
-/// 59 fits on the custom path and 57 on the graph path. At the gate seeds
+/// 59 fits on the custom path and 55 on the graph path, where 2 more failed
+/// a variance check. At the gate seeds
 /// it reached 402 and 447 and passes, so this test passing says nothing
 /// about the rate. `LowRank` passes this case with a smallest bulk ESS
 /// above 8000 at the gate seeds.
