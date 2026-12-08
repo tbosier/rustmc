@@ -18,37 +18,37 @@ versioning while the public API is stabilized.
   `k` directions, on top of the gradient. `LowRankSettings` sets the rank cap,
   eigenvalue cutoff and ridge (nutpie's defaults: none, 2 and 1e-5); Python uses the
   defaults. The default metric is still `"auto"`, and seeded draws under `"auto"`,
-  `"diag"` and `"dense"` do not change. A fingerprint comparison of 48 ordinary fits
-  at seed 7 (NUTS and HMC, graph models and custom targets, four warmup and step-size
-  settings) and two experimental fits at the default seed gave byte-identical draws
-  and per-transition statistics against 6aa0da3; it did not hash graph fits' separate
-  unconstrained draws, and on custom targets `"auto"` and `"dense"` both adapt a
-  diagonal metric. Saved fits under the new metrics load, and their stored energies
-  pass the loader's check against the potential energy.
+  `"diag"` and `"dense"` do not change: 72 seeded graph-model fits (NUTS and HMC, four
+  warmup and step-size settings) gave byte-identical draws and transition statistics
+  against 6aa0da3 (`benchmarks/results/2026-12-08-fingerprint.log`), as did an earlier
+  comparison on this change's first commit that also covered custom targets. Saved fits
+  under the new metrics load, and their stored energies pass the loader's check against
+  the potential energy.
 - What they did in our runs, with the details in `docs/statistical-validation.md` and
   the records in `benchmarks/results/2026-12-08-*`. `low_rank` passed every exactness
-  gate case, with medians of 7.6 to 9.5 leapfrog steps per unit of the smallest bulk ESS
-  over ten seeds, against 12.5 to 549 for the default on the same build. Fewer steps
-  did not always mean less time: on 100 independent normals in a graph model, where
-  there is nothing to correct, a `low_rank` fit took 1.07 to 1.40 times the default's
-  wall time per unit of smallest ESS on every seed. On 100-dimensional correlated
-  Gaussians it drew 16.5 to 24.2 times the effective draws per leapfrog step of
-  `"diag"`, seed by seed, on a spread spectrum and roughly a thousand times on a spiked
-  one, where `"diag"` failed the gate. On the head-to-head study's varying-intercept
-  model with 100 groups, its fits and `"dense"`'s passed the benchmark's gate (6 of 6
-  each) and `"diag"`'s and `"auto"`'s did not (0 of 6). A `low_rank` fit took 2.7 to 3.3
-  times as long as the `"diag"` fit on the same data and about a third as long as the
-  `"dense"` one. It also diverged more: in 12 of 16 fits of two non-centered
-  hierarchical recovery models, 1 to 40 divergences each, where `"diag"` diverged in
-  one of the same fits, and in 5 of 6 of the benchmark's eight-schools fits, where
-  `"diag"` had none. `fisher_diag` cost about what `"diag"` did on the correlated
-  exactness targets. 29% of its fits of the 0.95 correlated Gaussian fell below the
-  exactness gate's ESS floor, and 1 of its 12 varying-intercept fits passed. Under
-  static HMC the 0.8 correlated case failed at its gate seed under both metrics; over
-  20 seeds it passed in 8 under `low_rank`, 4 under `fisher_diag` and 2 under `"diag"`.
-  Neither metric lets a step size serve scales far apart: next to a parameter of
-  standard deviation 1e-20, a unit-scale one stopped moving under `low_rank` with no
-  divergence (1e-16 for `fisher_diag`, 1e-8 for `"diag"`, one seed).
+  gate case, with medians of 7.5 to 9.5 leapfrog steps per unit of the smallest bulk ESS
+  over ten seeds, against 12.5 to 549 for the default on the same build. Fewer steps did
+  not always mean less time: on 100 independent normals in a graph model, where there is
+  nothing to correct, a `low_rank` fit took 2.0 to 2.8 times the default's wall time, or
+  1.4 to 1.9 times per unit of smallest ESS, on every seed. On 100-dimensional
+  correlated Gaussians it drew 16.3 to 23.5 times the effective draws per leapfrog step
+  of `"diag"`, seed by seed, on a spread spectrum and roughly a thousand times on a
+  spiked one, where `"diag"` failed the gate. On the head-to-head study's
+  varying-intercept model with 100 groups, its fits and `"dense"`'s passed the
+  benchmark's gate (6 of 6 each) and `"diag"`'s and `"auto"`'s did not (0 of 6). A
+  `low_rank` fit took 2.5 to 3.4 times as long as the `"diag"` fit on the same data and
+  about a third as long as the `"dense"` one. It also diverged more: in all 16 fits of
+  two non-centered hierarchical recovery models, 1 to 62 divergences each, where
+  `"diag"` diverged in one of the same fits, and in 2 of 6 of the benchmark's
+  eight-schools fits, where `"diag"` had none. `fisher_diag` cost about what `"diag"`
+  did on the correlated exactness targets. 114 of its 400 fits of the 0.95 correlated
+  Gaussian (28.5%) fell below the exactness gate's ESS floor, and 1 of its 12
+  varying-intercept fits passed. Under static HMC the 0.8 correlated case failed at its
+  gate seed under both metrics; over 20 seeds it passed in 7 under `low_rank`, 4 under
+  `fisher_diag` and 2 under `"diag"`. Neither metric lets a step size serve scales far
+  apart: next to a parameter of standard deviation 1e-20, a unit-scale one stopped
+  mixing across chains under `low_rank` with no divergence (1e-16 for `fisher_diag`,
+  1e-8 for `"diag"`, one seed).
 - `RUSTMC_EXACTNESS_METRIC` and `RUSTMC_RECOVERY_METRIC` rerun the exactness and
   recovery suites under another metric (tests that set their own metric keep it), and
   `benchmarks/metric_comparison.py` compares the metrics on the head-to-head

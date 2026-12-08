@@ -13,7 +13,7 @@ cross-engine comparison was run and none is claimed here.
 | `RAYON_NUM_THREADS` | unset |
 | `OMP_NUM_THREADS` | unset |
 | OS | macOS 27.2.1 (arm64) |
-| rustmc version | 0.16.0 at commit 12e2100 on `feat/low-rank-metric`, clean tree (the record says `dirty: false`); extension SHA-256 `4d3fe4f73fbb199ebec37fa59d6fecd41224d85ae379192a2caf65c0c207485a`, built by `scripts/dev_pytest.sh` |
+| rustmc version | 0.16.0 at commit 309a88b on `feat/low-rank-metric`, run on its working tree before it was committed, with only comment and doc edits pending (the record names it as 49a5cc6, `dirty: true`); extension SHA-256 `805ce77b0c701e374253bf58eed3d33e9f2ac7f1e40a7ee31b8b882387c029d2`, built by `scripts/dev_pytest.sh` |
 | PyMC version | not installed |
 | nutpie version | not installed |
 | NumPyro version | not installed |
@@ -57,65 +57,67 @@ leapfrog steps of warmup and draw transitions; the step-size searches are not co
 
 | Model | Metric | Min bulk ESS | Max R-hat | Steps per min ESS | Fit s | Divergences, all fits | Pass |
 |---|---|---|---|---|---|---|---|
-| VI 500x20 | auto | 1270 [1028, 1472] | 1.003 | 166 [126, 174] | 0.112 [0.053, 0.132] | 0 | 6/6 |
-| VI 500x20 | diag | 478 [419, 892] | 1.005 | 299 [140, 326] | 0.048 [0.044, 0.052] | 0 | 6/6 |
-| VI 500x20 | dense | 1333 [1253, 1417] | 1.004 | 167 [115, 190] | 0.116 [0.079, 0.128] | 0 | 6/6 |
-| VI 500x20 | fisher_diag | 379 [228, 780] | 1.010 [1.006, 1.029] | 190 [83.7, 326] | 0.027 [0.025, 0.029] | 0 | 1/6 |
-| VI 500x20 | low_rank | 1304 [1101, 1427] | 1.003 | 47.4 [43.2, 55.4] | 0.050 [0.049, 0.051] | 0 | 6/6 |
-| VI 5000x100 | auto | 199 [58, 260] | 1.021 [1.014, 1.057] | 918 [768, 3415] | 0.201 [0.193, 0.234] | 0 | 0/6 |
-| VI 5000x100 | diag | 186 [58, 260] | 1.021 [1.020, 1.057] | 979 [768, 3415] | 0.181 [0.172, 0.214] | 0 | 0/6 |
-| VI 5000x100 | dense | 1506 [1254, 1615] | 1.003 | 234 [205, 287] | 1.84 [1.65, 2.10] | 0 | 6/6 |
-| VI 5000x100 | fisher_diag | 206 [181, 234] | 1.013 [1.009, 1.032] | 412 [382, 486] | 0.107 [0.088, 0.117] | 0 | 0/6 |
-| VI 5000x100 | low_rank | 1168 [775, 1262] | 1.004 | 63.5 [59.8, 94.8] | 0.565 [0.534, 0.581] | 0 | 6/6 |
-| Eight schools | auto | 2253 [1950, 2642] | 1.003 | 34.9 [31.8, 39.0] | 0.024 [0.022, 0.026] | 3 | 3/6 |
-| Eight schools | diag | 2208 [1709, 2685] | 1.002 | 34.0 [28.7, 44.8] | 0.022 [0.021, 0.022] | 0 | 6/6 |
-| Eight schools | dense | 2494 [2370, 2557] | 1.003 | 32.5 [28.8, 35.8] | 0.025 [0.023, 0.029] | 2 | 4/6 |
-| Eight schools | fisher_diag | 2155 [1806, 2509] | 1.003 | 25.8 [22.2, 30.9] | 0.0163 [0.0161, 0.0164] | 4 | 3/6 |
-| Eight schools | low_rank | 2205 [1992, 2282] | 1.003 | 27.5 [26.8, 30.5] | 0.0222 [0.0222, 0.0224] | 6 | 1/6 |
+| VI 500x20 | auto | 1270 [1028, 1472] | 1.003 | 166 [126, 174] | 0.169 [0.079, 0.199] | 0 | 6/6 |
+| VI 500x20 | diag | 478 [419, 892] | 1.005 | 299 [140, 326] | 0.0724 [0.0665, 0.078] | 0 | 6/6 |
+| VI 500x20 | dense | 1333 [1253, 1417] | 1.004 | 167 [115, 190] | 0.157 [0.0996, 0.192] | 0 | 6/6 |
+| VI 500x20 | fisher_diag | 379 [228, 780] | 1.010 [1.006, 1.029] | 190 [83.7, 326] | 0.0351 [0.0332, 0.037] | 0 | 1/6 |
+| VI 500x20 | low_rank | 1196 [1100, 1440] | 1.004 | 52.3 [42.6, 55.5] | 0.0702 [0.0684, 0.0759] | 0 | 6/6 |
+| VI 5000x100 | auto | 199 [58, 260] | 1.021 [1.014, 1.057] | 918 [768, 3415] | 0.256 [0.243, 0.295] | 0 | 0/6 |
+| VI 5000x100 | diag | 186 [58, 260] | 1.021 [1.020, 1.057] | 979 [768, 3415] | 0.226 [0.215, 0.269] | 0 | 0/6 |
+| VI 5000x100 | dense | 1506 [1254, 1615] | 1.003 | 234 [205, 287] | 2.09 [1.92, 2.18] | 0 | 6/6 |
+| VI 5000x100 | fisher_diag | 206 [181, 234] | 1.013 [1.009, 1.032] | 412 [382, 486] | 0.0969 [0.0829, 0.109] | 0 | 0/6 |
+| VI 5000x100 | low_rank | 1137 [883, 1336] | 1.005 | 64.6 [56.1, 81.7] | 0.707 [0.659, 0.743] | 0 | 6/6 |
+| Eight schools | auto | 2253 [1950, 2642] | 1.003 | 34.9 [31.8, 39] | 0.0255 [0.0226, 0.0268] | 3 | 3/6 |
+| Eight schools | diag | 2208 [1709, 2685] | 1.002 | 34 [28.7, 44.8] | 0.0224 [0.0215, 0.023] | 0 | 6/6 |
+| Eight schools | dense | 2494 [2370, 2557] | 1.003 | 32.5 [28.8, 35.8] | 0.026 [0.0235, 0.0296] | 2 | 4/6 |
+| Eight schools | fisher_diag | 2155 [1806, 2509] | 1.003 | 25.8 [22.2, 30.9] | 0.0203 [0.0171, 0.0236] | 4 | 3/6 |
+| Eight schools | low_rank | 2123 [1610, 2493] | 1.003 | 29.1 [24.1, 38.1] | 0.0352 [0.0317, 0.0374] | 2 | 4/6 |
 
-Every `auto`, `diag` and `dense` fit has the same statistics, field for field, as in
-the 2026-12-07 run of this script on the branch's first commit (removed from the tree
-with this rerun); only the times differ.
+Every `auto`, `diag`, `dense` and `fisher_diag` fit has the same statistics, field for
+field, as in the previous run of this script at 12e2100; only the times differ. This
+run's times are higher across the board than that run's (the `auto` fits of VI 500x20
+took 0.169 s against 0.112), so compare times within this record, not across records.
 
 Paired by dataset and seed, from the JSON record:
 
-- `low_rank` fit time over `diag`'s: 0.98 to 1.11 on VI 500x20, 2.65 to 3.32 on VI
-  5000x100 and 1.01 to 1.08 on eight schools. Over `dense`'s: 0.40 to 0.62, 0.27 to
-  0.34 and 0.76 to 0.96.
-- `diag`'s steps per min ESS over `low_rank`'s: 2.7 to 7.5 on VI 500x20, 8.1 to 57.1
-  on VI 5000x100 and 1.03 to 1.67 on eight schools.
-- `low_rank`'s wall time per unit of smallest ESS over `diag`'s: 0.30 to 0.86 on VI
-  500x20, 0.14 to 0.96 on VI 5000x100 and 0.78 to 1.26 on eight schools.
+- `low_rank` fit time over `diag`'s: 0.94 to 1.04 on VI 500x20, 2.52 to 3.38 on VI
+  5000x100 and 1.42 to 1.73 on eight schools. Over `dense`'s: 0.39 to 0.70, 0.31 to
+  0.38 and 1.17 to 1.53.
+- `diag`'s steps per min ESS over `low_rank`'s: 2.5 to 7.6 on VI 500x20, 9.4 to 60.9
+  on VI 5000x100 and 0.81 to 1.58 on eight schools.
+- `low_rank`'s wall time per unit of smallest ESS over `diag`'s: 0.28 to 0.85 on VI
+  500x20, 0.13 to 0.78 on VI 5000x100 and 1.21 to 2.52 on eight schools.
 
 Wall milliseconds per unit of smallest bulk ESS, range over the six fits, failing fits
-included: VI 500x20 `low_rank` 0.034 to 0.046, `diag` 0.050 to 0.116, `auto` 0.051 to
-0.092, `dense` 0.060 to 0.099, `fisher_diag` 0.032 to 0.122; VI 5000x100 `low_rank`
-0.44 to 0.73, `diag` 0.76 to 3.4, `auto` 0.85 to 3.7, `dense` 1.0 to 1.5,
-`fisher_diag` 0.42 to 0.60. Peak RSS and error against the simulated truth were not
+included: VI 500x20 `low_rank` 0.047 to 0.067, `diag` 0.075 to 0.173, `auto` 0.077 to
+0.138, `dense` 0.075 to 0.148, `fisher_diag` 0.043 to 0.162; VI 5000x100 `low_rank`
+0.53 to 0.75, `diag` 0.96 to 4.1, `auto` 1.1 to 4.7, `dense` 1.2 to 1.7,
+`fisher_diag` 0.40 to 0.58. Peak RSS and error against the simulated truth were not
 recorded.
 
 ## Result
 
 - On VI 5000x100, the fits that pass the gate at 1000 draws are `low_rank`'s and
   `dense`'s (6 of 6 each, against 0 of 6 for `auto`, `diag` and `fisher_diag`).
-  `low_rank` needed 8 to 57 times fewer steps per unit of smallest ESS than `diag` on
-  the same data and took 2.7 to 3.3 times as long per fit. Its wall time per unit of
-  smallest ESS was below `diag`'s in every pair, by as little as 4% in one, and below
-  every `dense` fit's.
+  `low_rank` needed 9 to 61 times fewer steps per unit of smallest ESS than `diag` on
+  the same data and took 2.5 to 3.4 times as long per fit. Its wall time per unit of
+  smallest ESS was below `diag`'s in every pair, by at least 22%, and below every
+  `dense` fit's.
 - On VI 500x20, every metric but `fisher_diag` passed all six fits. `low_rank` needed
-  2.7 to 7.5 times fewer steps per unit of smallest ESS than `diag`, at about the same
+  2.5 to 7.6 times fewer steps per unit of smallest ESS than `diag`, at about the same
   fit time.
-- On eight schools, `low_rank` had divergences in 5 of 6 fits (1 or 2 each) and
-  `fisher_diag` in 3 of 6 (1 or 2 each). `diag` had none, `auto` one each in 3 of 6
-  and `dense` one each in 2 of 6.
+- On eight schools, `low_rank` had one divergence in each of 2 of 6 fits and
+  `fisher_diag` 1 or 2 in 3 of 6. `diag` had none, `auto` one each in 3 of 6 and
+  `dense` one each in 2 of 6. A `low_rank` fit took 1.4 to 1.7 times as long as the
+  `diag` fit on this 10-parameter model.
 - `fisher_diag` passed 1 of its 12 varying-intercept fits, missing the others on R-hat
   or the ESS floor.
 - Six fits per cell; for the varying intercept both the dataset and the seed change
   from fit to fit, for eight schools only the seed. The medians move with them, and
-  no ordering between metrics with overlapping ranges is claimed. The 2026-12-07 run,
-  on the branch's first commit before the fixes in 12e2100, had `low_rank` diverging
-  in 3 of 6 eight-schools fits rather than 5; counts this small move that much when
-  the arithmetic changes.
+  no ordering between metrics with overlapping ranges is claimed. Earlier runs of this
+  script had `low_rank` diverging in 3 of 6 eight-schools fits (the branch's first
+  commit) and 5 of 6 (12e2100); counts this small move that much when the arithmetic
+  changes.
 
 ## Reproduction
 

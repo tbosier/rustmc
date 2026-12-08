@@ -1,13 +1,14 @@
-# 2026-12-08, commit 12e2100 on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# 2026-12-08, commit 309a88b on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# Run on the working tree that became this commit (only comments and docs changed after); JSON records name it as 49a5cc6, dirty.
 # Command: RUSTMC_EXACTNESS_METRIC=low_rank RUSTMC_EXACTNESS_JSON=$PWD/benchmarks/results/2026-12-08-exactness-cost-low-rank.json cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture exactness_cost_report
 running 1 test
-independent normals (100 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 9.5, range 8.8 to 11.1 over 10 seeds
-independent normals (100 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 9.0, range 8.4 to 10.0 over 10 seeds
-correlated Gaussian, rho 0.8 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 7.9, range 7.6 to 9.0 over 10 seeds
-correlated Gaussian, rho 0.95 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 8.2, range 7.4 to 10.2 over 10 seeds
-correlated Gaussian, rho 0.95 (50 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 8.1, range 7.1 to 9.2 over 10 seeds
-conjugate regression (10 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 7.6, range 7.1 to 8.1 over 10 seeds
+independent normals (100 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 9.5, range 8.9 to 11.1 over 10 seeds
+independent normals (100 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 9.0, range 8.3 to 10.0 over 10 seeds
+correlated Gaussian, rho 0.8 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 8.1, range 7.5 to 8.7 over 10 seeds
+correlated Gaussian, rho 0.95 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 8.4, range 7.6 to 9.8 over 10 seeds
+correlated Gaussian, rho 0.95 (50 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 7.9, range 7.1 to 9.8 over 10 seeds
+conjugate regression (10 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 7.5, range 7.2 to 8.9 over 10 seeds
 test exactness_cost_report ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 14.40s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 17.40s
 

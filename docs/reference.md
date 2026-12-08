@@ -601,7 +601,8 @@ Notes:
   Carpenter, [arXiv:2603.18845](https://arxiv.org/abs/2603.18845)). `"fisher_diag"` is
   diagonal, with variance `sqrt(var(x) / var(grad))` per coordinate, clamped to between
   1e-20 and 1e20, which for an uncorrelated Gaussian is exact, up to rounding, after a
-  few draws that move, within the clamp. `"low_rank"` adds a correction along the
+  few draws that move, within the clamp. A window whose draws or gradients spread by
+  about 1e154 or more overflows the sums of squares, and the previous variance is kept. `"low_rank"` adds a correction along the
   directions, across all parameters, where the draws and gradients show the diagonal
   metric is most wrong. Applying the metric costs O(d (k + 1)) per leapfrog step for `k`
   such directions, on top of the gradient; without a rank cap `k` can reach
@@ -616,23 +617,24 @@ Notes:
   gradients in memory and decomposes matrices of size `min(d, 2n)`. Python uses nutpie's
   settings (cutoff 2, ridge 1e-5, no rank cap); Rust exposes them as `LowRankSettings`.
   What we measured is in `docs/statistical-validation.md`. On 100-dimensional correlated
-  Gaussians, `"low_rank"` drew 16.5 to 24.2 times the effective draws per leapfrog step
+  Gaussians, `"low_rank"` drew 16.3 to 23.5 times the effective draws per leapfrog step
   of `"diag"` and `"auto"`, seed by seed, on a spread spectrum, and far more on a spiked
   one, where those two failed. On a varying-intercept model with 100 groups its fits
   passed the benchmark's gate, as `"dense"`'s did and `"diag"`'s and `"auto"`'s did not,
   at less wall time per unit of smallest ESS than `"diag"`, `"auto"` or `"dense"`. Where
   there is nothing to correct it can cost more time: on 100 independent normals in a
-  graph model it took half the leapfrog steps of `"auto"` per unit of smallest ESS and
-  1.07 to 1.40 times the wall time. It also diverged more: on two non-centered
-  hierarchical models, 12 of 16 fits had divergences against 1 for `"diag"`, and 5 of 6
-  of the benchmark's eight-schools fits had one or two (`"diag"` none). Check the
+  graph model it took half the leapfrog steps of `"auto"` per unit of smallest ESS, and
+  2.0 to 2.8 times the wall time per fit (1.4 to 1.9 times per unit of smallest ESS).
+  It also diverged more: on two non-centered hierarchical models all 16 fits had
+  divergences against 1 for `"diag"`, and 2 of 6 of the benchmark's eight-schools fits
+  had one (`"diag"` none). Check the
   divergence count of a `"low_rank"` fit before using it. `"fisher_diag"` cost about
   what `"diag"` did on the correlated exactness targets and drew 1.3 to 1.8 times its
   effective draws per leapfrog step on the spread spectrum. On the 0.95 correlated
-  Gaussian it fell under the exactness gate's ESS floor in 29% of fits. Neither removes
+  Gaussian it fell under the exactness gate's ESS floor in 114 of 400 fits (28.5%). Neither removes
   the limit one step size puts on very different scales: a unit-scale parameter next to
-  one of standard deviation 1e-20 stopped moving under `"low_rank"` with no divergence
-  (1e-16 under `"fisher_diag"`, 1e-8 under `"diag"`, in one seeded study), so check
+  one of standard deviation 1e-20 stopped mixing across chains under `"low_rank"` with
+  no divergence (1e-16 under `"fisher_diag"`, 1e-8 under `"diag"`, in one seeded study), so check
   R-hat and ESS for every parameter when scales differ by many orders of magnitude.
 - Under `"auto"`, `"diag"` and `"dense"`, warmup uses a windowed schedule, Stan's
   from 500 iterations: an initial buffer of

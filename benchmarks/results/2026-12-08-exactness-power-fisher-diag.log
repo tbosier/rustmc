@@ -1,4 +1,5 @@
-# 2026-12-08, commit 12e2100 on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# 2026-12-08, commit 309a88b on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# Run on the working tree that became this commit (only comments and docs changed after); JSON records name it as 49a5cc6, dirty.
 # Command: RUSTMC_EXACTNESS_METRIC=fisher_diag cargo test --release -p rustmc_core --features fault-injection --test exactness_power -- --include-ignored --nocapture --test-threads 1
 running 4 tests
 test detection_rate_over_seeds ... FavourNewSubtree, independent normals (100 dimensions), custom target path: caught 50/50; per-coordinate checks alone 42/50; squared-norm error size median 21.93, smallest 14.44 MCSE
@@ -13,7 +14,7 @@ OverstepWithoutMetropolis, correlated Gaussian, rho 0.8 (50 dimensions), custom 
 OverstepWithoutMetropolis, correlated Gaussian, rho 0.95 (50 dimensions), custom target path: caught 50/50; per-coordinate checks alone 0/50; squared-norm error size median 23.62, smallest 21.47 MCSE
 OverstepWithoutMetropolis, correlated Gaussian, rho 0.95 (50 dimensions), graph path: caught 50/50; per-coordinate checks alone 0/50; squared-norm error size median 23.81, smallest 20.46 MCSE
 OverstepWithoutMetropolis, conjugate regression (10 dimensions), graph path: caught 50/50; per-coordinate checks alone 50/50; squared-norm error size median 24.16, smallest 21.12 MCSE
-12.8 s
+31.8 s
 ok
 test the_gate_fails_when_multinomial_merges_favour_the_new_subtree ... FavourNewSubtree: independent normals (100 dimensions), custom target path, seed 2101: worst mean error 3.20 MCSE, worst variance error 3.99 MCSE, squared norm error 20.15 MCSE, min bulk ESS 14408, 0 divergences, max R-hat 1.0069; leapfrog steps per min bulk ESS 3.5 (draws only 1.9); FAIL (mean squared norm of the whitened draws 110.6255919096472 is 20.15 MCSE (MCSE 0.5272517566954769) from the exact 100)
 FavourNewSubtree: independent normals (100 dimensions), custom target path, seed 2102: worst mean error 2.40 MCSE, worst variance error 4.53 MCSE, squared norm error 22.95 MCSE, min bulk ESS 14408, 0 divergences, max R-hat 1.0081; leapfrog steps per min bulk ESS 3.5 (draws only 1.9); FAIL (coordinate 20 variance 0.7826114705091125 is 4.53 MCSE (MCSE 0.030402642691496527) from the exact 0.6448576675849402; mean squared norm of the whitened draws 111.19246944872141 is 22.95 MCSE (MCSE 0.48770522914211367) from the exact 100)
@@ -63,5 +64,5 @@ correlated Gaussian, rho 0.95 (50 dimensions), graph path: worst mean error 2.98
 conjugate regression (10 dimensions), graph path: worst mean error 2.12 MCSE, worst variance error 1.42 MCSE, squared norm error 0.13 MCSE, min bulk ESS 5113, 0 divergences, max R-hat 1.0016; leapfrog steps per min bulk ESS 7.8 (draws only 5.1); PASS
 ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.07s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.04s
 

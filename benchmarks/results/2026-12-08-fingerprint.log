@@ -1,0 +1,148 @@
+# 2026-12-08; arm64 Mac, 18 logical CPUs. Seeded draws under the existing metrics at 6aa0da3 (main, the base of this
+# branch) and at 309a88b, each extension built with maturin from a clean extract of its commit.
+# Each line is one fit: model, sampler, metric, warmup, step size and the first 16 hex digits of a
+# SHA-256 over every array of get_samples_2d() and every entry of transition_diagnostics().
+# The two runs printed the same 72 lines (cmp found no difference). Graph models only; custom
+# targets are not reachable from Python. The script, run as PYTHONPATH=<build> python fingerprint.py:
+#   """Hash seeded draws and transition statistics under the existing metrics.
+#   
+#   Run once per build (PYTHONPATH chooses it) and diff the outputs. Each line
+#   is one fit: its settings and a SHA-256 of every array it returns.
+#   """
+#   import hashlib
+#   import json
+#   
+#   import numpy as np
+#   import rustmc as r
+#   
+#   
+#   def correlated(n=8, rho=0.95):
+#       rng = np.random.default_rng(0)
+#       cov = rho * np.ones((n, n)) + (1 - rho) * np.eye(n)
+#       X = rng.multivariate_normal(np.zeros(n), cov, size=300)
+#       y = X @ rng.normal(size=n) + rng.normal(size=300)
+#       b = r.ModelBuilder()
+#       beta = b.vector_normal_prior("b", n, 0.0, 1.0)
+#       b.normal_likelihood("y", beta @ "X", 1.0, "y")
+#       return b, {"X": X, "y": y}
+#   
+#   
+#   def scalars():
+#       b = r.ModelBuilder()
+#       mu = b.normal_prior("mu", 0.0, 3.0)
+#       b.normal_prior("tau", 1.0, 2.0)
+#       b.normal_likelihood("obs", mu, 1.0, "y")
+#       return b, {"y": np.array([0.3, -0.2, 0.9, 0.4])}
+#   
+#   
+#   def isotropic(n=30):
+#       b = r.ModelBuilder()
+#       beta = b.vector_normal_prior("b", n, 0.0, 1.0)
+#       b.normal_likelihood("y", beta @ "X", 1.0, "y")
+#       return b, {"X": np.eye(n), "y": np.random.default_rng(1).normal(size=n)}
+#   
+#   
+#   def digest(fit):
+#       h = hashlib.sha256()
+#       for name, value in sorted(fit.get_samples_2d().items()):
+#           h.update(name.encode())
+#           h.update(np.ascontiguousarray(value, dtype=np.float64).tobytes())
+#       report = fit.transition_diagnostics()
+#       for key in sorted(report):
+#           value = report[key]
+#           if isinstance(value, np.ndarray):
+#               h.update(key.encode())
+#               h.update(np.ascontiguousarray(value).tobytes())
+#           else:
+#               h.update(json.dumps([key, value], default=str, sort_keys=True).encode())
+#       return h.hexdigest()[:16]
+#   
+#   
+#   count = 0
+#   for model_name, make in (("correlated", correlated), ("scalars", scalars),
+#                            ("isotropic", isotropic)):
+#       builder, data = make()
+#       compiled = builder.compile()
+#       for sampler in ("nuts", "hmc"):
+#           for metric in ("auto", "diag", "dense"):
+#               for warmup, step in ((20, 0.0), (60, 0.0), (150, 0.3), (500, 0.0)):
+#                   fit = compiled.sample(data, chains=2, draws=100, warmup=warmup, seed=7,
+#                                         step_size=step, sampler=sampler, metric=metric,
+#                                         show_progress=False)
+#                   print(model_name, sampler, metric, warmup, step, digest(fit), flush=True)
+#                   count += 1
+#   print("fits", count)
+
+correlated nuts auto 20 0.0 8d36441b087c3a23
+correlated nuts auto 60 0.0 6ecd09d59af8a4cf
+correlated nuts auto 150 0.3 be93d4703eab60d8
+correlated nuts auto 500 0.0 ebce076e3d93a7c7
+correlated nuts diag 20 0.0 8d36441b087c3a23
+correlated nuts diag 60 0.0 7b261ae3af090cd2
+correlated nuts diag 150 0.3 5dfbb2aff4a3cfb0
+correlated nuts diag 500 0.0 840fda4d6d6043b6
+correlated nuts dense 20 0.0 8d36441b087c3a23
+correlated nuts dense 60 0.0 6ecd09d59af8a4cf
+correlated nuts dense 150 0.3 eb0685920af91e2c
+correlated nuts dense 500 0.0 ebce076e3d93a7c7
+correlated hmc auto 20 0.0 75dc0c6a1d959ae5
+correlated hmc auto 60 0.0 6595a9ef6591e817
+correlated hmc auto 150 0.3 de9dad9b130513a5
+correlated hmc auto 500 0.0 c1a71d3a0b684760
+correlated hmc diag 20 0.0 75dc0c6a1d959ae5
+correlated hmc diag 60 0.0 6595a9ef6591e817
+correlated hmc diag 150 0.3 b3de296b913b6d6f
+correlated hmc diag 500 0.0 d1bd14026b854ba1
+correlated hmc dense 20 0.0 75dc0c6a1d959ae5
+correlated hmc dense 60 0.0 1e5d840401e2ab89
+correlated hmc dense 150 0.3 fabff71ab03c7b66
+correlated hmc dense 500 0.0 c1a71d3a0b684760
+scalars nuts auto 20 0.0 f002c518eb35cd38
+scalars nuts auto 60 0.0 0b48f9d483a57742
+scalars nuts auto 150 0.3 6e1b1f80c685f7ea
+scalars nuts auto 500 0.0 73c56881d252e0bc
+scalars nuts diag 20 0.0 f002c518eb35cd38
+scalars nuts diag 60 0.0 0b48f9d483a57742
+scalars nuts diag 150 0.3 6e1b1f80c685f7ea
+scalars nuts diag 500 0.0 73c56881d252e0bc
+scalars nuts dense 20 0.0 f002c518eb35cd38
+scalars nuts dense 60 0.0 0b48f9d483a57742
+scalars nuts dense 150 0.3 6e1b1f80c685f7ea
+scalars nuts dense 500 0.0 73c56881d252e0bc
+scalars hmc auto 20 0.0 72ad798c9e21f1da
+scalars hmc auto 60 0.0 c895c19581aa0729
+scalars hmc auto 150 0.3 da4aa0876de244b3
+scalars hmc auto 500 0.0 ee1f6d8483f68608
+scalars hmc diag 20 0.0 72ad798c9e21f1da
+scalars hmc diag 60 0.0 c895c19581aa0729
+scalars hmc diag 150 0.3 da4aa0876de244b3
+scalars hmc diag 500 0.0 ee1f6d8483f68608
+scalars hmc dense 20 0.0 72ad798c9e21f1da
+scalars hmc dense 60 0.0 c895c19581aa0729
+scalars hmc dense 150 0.3 da4aa0876de244b3
+scalars hmc dense 500 0.0 ee1f6d8483f68608
+isotropic nuts auto 20 0.0 b7e2a0055ff29ea2
+isotropic nuts auto 60 0.0 591a459ea80f828f
+isotropic nuts auto 150 0.3 a96d543c2281eab2
+isotropic nuts auto 500 0.0 1f69ed69ab09cb39
+isotropic nuts diag 20 0.0 b7e2a0055ff29ea2
+isotropic nuts diag 60 0.0 591a459ea80f828f
+isotropic nuts diag 150 0.3 f8c88f5ac9583375
+isotropic nuts diag 500 0.0 e9bf1668870d9c32
+isotropic nuts dense 20 0.0 b7e2a0055ff29ea2
+isotropic nuts dense 60 0.0 da3e1fb57b6d1094
+isotropic nuts dense 150 0.3 ac627923dc2b9cf4
+isotropic nuts dense 500 0.0 86e2e3d359499d7e
+isotropic hmc auto 20 0.0 6331d8a8c5d493da
+isotropic hmc auto 60 0.0 fe23588ea473f3e4
+isotropic hmc auto 150 0.3 e411cf585137d038
+isotropic hmc auto 500 0.0 a92d05d707bc758f
+isotropic hmc diag 20 0.0 6331d8a8c5d493da
+isotropic hmc diag 60 0.0 fe23588ea473f3e4
+isotropic hmc diag 150 0.3 3e8ebf60be703c88
+isotropic hmc diag 500 0.0 3104eec3534a6a8e
+isotropic hmc dense 20 0.0 6331d8a8c5d493da
+isotropic hmc dense 60 0.0 c732f2de260c8aac
+isotropic hmc dense 150 0.3 d92a120497401de3
+isotropic hmc dense 500 0.0 1e9dd74620e5195c
+fits 72

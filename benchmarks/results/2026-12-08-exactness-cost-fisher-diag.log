@@ -1,4 +1,5 @@
-# 2026-12-08, commit 12e2100 on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# 2026-12-08, commit 309a88b on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# Run on the working tree that became this commit (only comments and docs changed after); JSON records name it as 49a5cc6, dirty.
 # Command: RUSTMC_EXACTNESS_METRIC=fisher_diag RUSTMC_EXACTNESS_JSON=$PWD/benchmarks/results/2026-12-08-exactness-cost-fisher-diag.json cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture exactness_cost_report
 running 1 test
 independent normals (100 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 9.5, range 8.2 to 10.4 over 10 seeds
@@ -9,5 +10,5 @@ correlated Gaussian, rho 0.95 (50 dimensions), graph path: leapfrog steps per mi
 conjugate regression (10 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 7.7, range 7.2 to 8.0 over 10 seeds
 test exactness_cost_report ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 15.08s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 12.07s
 

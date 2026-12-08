@@ -1,4 +1,5 @@
-# 2026-12-08, commit 12e2100 on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# 2026-12-08, commit 309a88b on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# Run on the working tree that became this commit (only comments and docs changed after); JSON records name it as 49a5cc6, dirty.
 # Command: cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture metric_choice_on_the_ill_conditioned_graph_target
 running 1 test
 Auto, seed 2211: worst mean error 1.80 MCSE, worst variance error 2.07 MCSE, squared norm error -0.51 MCSE, min bulk ESS 4397, 0 divergences, max R-hat 1.0017; leapfrog steps per min bulk ESS 36.5 (draws only 11.5); PASS
@@ -13,10 +14,10 @@ Dense, seed 2213: worst mean error 1.47 MCSE, worst variance error 2.82 MCSE, sq
 FisherDiagonal, seed 2211: worst mean error 2.98 MCSE, worst variance error 2.12 MCSE, squared norm error -1.35 MCSE, min bulk ESS 447, 0 divergences, max R-hat 1.0162; leapfrog steps per min bulk ESS 549.2 (draws only 323.6); PASS
 FisherDiagonal, seed 2212: worst mean error 2.67 MCSE, worst variance error 1.62 MCSE, squared norm error -0.35 MCSE, min bulk ESS 418, 0 divergences, max R-hat 1.0198; leapfrog steps per min bulk ESS 593.1 (draws only 344.1); PASS
 FisherDiagonal, seed 2213: worst mean error 1.14 MCSE, worst variance error 1.96 MCSE, squared norm error -0.30 MCSE, min bulk ESS 440, 0 divergences, max R-hat 1.0136; leapfrog steps per min bulk ESS 566.5 (draws only 334.8); PASS
-LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2211: worst mean error 1.65 MCSE, worst variance error 1.73 MCSE, squared norm error -1.02 MCSE, min bulk ESS 8163, 0 divergences, max R-hat 1.0048; leapfrog steps per min bulk ESS 8.2 (draws only 3.4); PASS
-LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2212: worst mean error 1.55 MCSE, worst variance error 1.81 MCSE, squared norm error -0.13 MCSE, min bulk ESS 7621, 0 divergences, max R-hat 1.0060; leapfrog steps per min bulk ESS 8.3 (draws only 3.7); PASS
-LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2213: worst mean error 2.01 MCSE, worst variance error 1.70 MCSE, squared norm error 0.76 MCSE, min bulk ESS 7388, 0 divergences, max R-hat 1.0055; leapfrog steps per min bulk ESS 9.2 (draws only 3.8); PASS
+LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2211: worst mean error 1.61 MCSE, worst variance error 3.79 MCSE, squared norm error 0.70 MCSE, min bulk ESS 8285, 0 divergences, max R-hat 1.0045; leapfrog steps per min bulk ESS 8.1 (draws only 3.4); PASS
+LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2212: worst mean error 1.64 MCSE, worst variance error 1.16 MCSE, squared norm error 0.57 MCSE, min bulk ESS 8237, 0 divergences, max R-hat 1.0039; leapfrog steps per min bulk ESS 7.7 (draws only 3.4); PASS
+LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2213: worst mean error 1.73 MCSE, worst variance error 1.66 MCSE, squared norm error 2.26 MCSE, min bulk ESS 7942, 0 divergences, max R-hat 1.0036; leapfrog steps per min bulk ESS 8.5 (draws only 3.5); PASS
 test metric_choice_on_the_ill_conditioned_graph_target ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.72s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 3.98s
 

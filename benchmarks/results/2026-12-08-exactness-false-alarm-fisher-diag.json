@@ -36,7 +36,7 @@
         "fraction_beyond_4": 0.0001,
         "standard_deviation": 1.0219704262542875
       },
-      "wall_seconds": 9.490264791
+      "wall_seconds": 17.396980709
     },
     {
       "case": "independent normals (100 dimensions), graph path",
@@ -74,7 +74,7 @@
         "fraction_beyond_4": 0.0002,
         "standard_deviation": 1.0233609105331616
       },
-      "wall_seconds": 9.839667166
+      "wall_seconds": 12.8111675
     },
     {
       "case": "correlated Gaussian, rho 0.8 (50 dimensions), custom target path",
@@ -112,7 +112,7 @@
         "fraction_beyond_4": 0.0001,
         "standard_deviation": 1.0185448670503547
       },
-      "wall_seconds": 4.616745584
+      "wall_seconds": 12.1114205
     },
     {
       "case": "correlated Gaussian, rho 0.95 (50 dimensions), custom target path",
@@ -150,7 +150,7 @@
         "fraction_beyond_4": 0.0,
         "standard_deviation": 0.991606599195951
       },
-      "wall_seconds": 5.5645595
+      "wall_seconds": 18.076400792
     },
     {
       "case": "correlated Gaussian, rho 0.95 (50 dimensions), graph path",
@@ -188,7 +188,7 @@
         "fraction_beyond_4": 0.0008,
         "standard_deviation": 1.0023500163028598
       },
-      "wall_seconds": 3.5099695840000003
+      "wall_seconds": 15.263749
     },
     {
       "case": "conjugate regression (10 dimensions), graph path",
@@ -226,17 +226,17 @@
         "fraction_beyond_4": 0.001,
         "standard_deviation": 1.014039544831324
       },
-      "wall_seconds": 0.487673125
+      "wall_seconds": 1.5420703329999998
     }
   ],
   "command": "RUSTMC_EXACTNESS_SEEDS=200 RUSTMC_EXACTNESS_JSON=<path> cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture false_alarm_rate_over_seeds",
   "cpu_model": null,
-  "dirty": false,
+  "dirty": true,
   "format": "rustmc.exactness-false-alarm",
   "logical_cpus": 18,
   "metric": "FisherDiagonal",
   "nominal_exceedance_per_check": 0.00006334248366623996,
-  "revision": "12e21009f36b072e6f074f470d81a125341b1f8a",
+  "revision": "49a5cc664b962eb91edcd1b98878f53585a5d4e8",
   "version": 1,
-  "wall_seconds": 33.522002958
+  "wall_seconds": 77.22637254200001
 }
