@@ -3,7 +3,9 @@
 use super::target::NativeTarget;
 use super::Model;
 use crate::diagnostics::{self, compute_diagnostics, DiagnosticsReport, FitWarning};
-use crate::sampler::{with_thread_pool, SampleResult, SamplerConfig};
+use crate::sampler::{
+    check_request_size, with_thread_pool, SampleResult, SamplerConfig, MAX_RETAINED_VALUES,
+};
 use crate::target::{sample_target, LogDensity};
 use rayon::prelude::*;
 
@@ -41,17 +43,19 @@ pub struct NativeFit {
     pub params: Vec<ParamDraws>,
 }
 
-/// One parameter's constrained draws, indexed `(chain, draw, element)`.
+/// One parameter's constrained draws, indexed `(chain, draw, element)`;
+/// elements of a matrix are in row-major order.
 #[derive(Debug, Clone)]
 pub struct ParamDraws {
     pub name: String,
     pub shape: Vec<usize>,
     pub draws: Vec<Vec<Vec<f64>>>,
     element_names: Vec<String>,
+    excluded: Vec<bool>,
 }
 
 impl ParamDraws {
-    /// Element names: `name` or `name[i]`.
+    /// Element names: `name`, `name[i]`, or `name[i,j]` for a matrix.
     pub fn element_names(&self) -> &[String] {
         &self.element_names
     }
@@ -82,6 +86,21 @@ impl NativeFit {
         if result.param_names != target.parameter_names() {
             return Err("the result's parameter names are not the target's".into());
         }
+        // A matrix has more constrained values than coordinates (`k * k`
+        // against `k (k + 1) / 2` for a covariance), so a result within the
+        // sampler's limit can still need more than it allows here.
+        let per_draw: usize = target
+            .parameters()
+            .iter()
+            .map(|p| p.constrained_len())
+            .sum();
+        let draws = result.samples.iter().map(Vec::len).max().unwrap_or(0);
+        check_request_size(
+            "the constrained draws",
+            &[result.samples.len(), draws, per_draw],
+            MAX_RETAINED_VALUES,
+            "use fewer draws or chains",
+        )?;
         let per_chain: Vec<Vec<Vec<Vec<f64>>>> = result
             .samples
             .par_iter()
@@ -104,6 +123,9 @@ impl NativeFit {
                     .map(|chain| chain.iter().map(|draw| draw[index].clone()).collect())
                     .collect(),
                 element_names: spec.element_names(),
+                excluded: (0..spec.constrained_len())
+                    .map(|e| spec.is_summary_excluded(e))
+                    .collect(),
             })
             .collect();
         Ok(Self { result, params })
@@ -115,7 +137,11 @@ impl NativeFit {
     }
 
     /// Summary, R-hat, ESS and MCSE of every constrained element, from
-    /// [`crate::diagnostics`].
+    /// [`crate::diagnostics`]. Elements fixed by the transform (the zeros
+    /// above a Cholesky factor's diagonal, the 1 at the top left of a
+    /// correlation factor) are left out, since they have no spread to
+    /// measure, and so are the entries above a covariance matrix's diagonal,
+    /// which repeat those below it.
     ///
     /// # Panics
     ///
@@ -129,8 +155,10 @@ impl NativeFit {
         let mut columns = Vec::new();
         for (p, param) in self.params.iter().enumerate() {
             for (e, name) in param.element_names.iter().enumerate() {
-                names.push(name.clone());
-                columns.push((p, e));
+                if !param.excluded[e] {
+                    names.push(name.clone());
+                    columns.push((p, e));
+                }
             }
         }
         let samples: Vec<Vec<Vec<f64>>> = (0..self.result.samples.len())

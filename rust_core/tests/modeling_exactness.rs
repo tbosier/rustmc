@@ -25,6 +25,17 @@ fn real_and_positive_recover_the_normal_inverse_gamma_posterior() {
     gate(conjugate_normal(default_config(3101)));
 }
 
+#[test]
+fn simplex_recovers_the_dirichlet_multinomial_posterior() {
+    gate(dirichlet_multinomial(default_config(3102)));
+}
+
+#[test]
+fn cholesky_corr_recovers_the_lkj_marginal_of_each_correlation() {
+    gate(lkj(default_config(3103), 4, 2.0));
+    gate(lkj(default_config(3104), 3, 0.8));
+}
+
 /// Run at target acceptance 0.9 rather than the default 0.8, a change made
 /// after the first run. At 0.8 seed 3105 had 2 divergent transitions (and
 /// moment errors within 1.6 MCSE). The log gaps `y_i = ln(x_i - x_(i-1))` of
@@ -50,6 +61,17 @@ fn positive_ordered_recovers_the_order_statistics_of_exponentials() {
 #[test]
 fn bounded_lower_upper_and_vector_bounds_recover_exact_moments() {
     gate(bounds(default_config(3107)));
+}
+
+#[test]
+fn unit_vector_recovers_von_mises_fisher_moments() {
+    gate(von_mises_fisher(default_config(3108)));
+}
+
+#[test]
+fn cov_matrix_and_cholesky_cov_recover_wishart_moments() {
+    gate(wishart_cov(default_config(3109)));
+    gate(wishart_cholesky(default_config(3110)));
 }
 
 /// The quadrature behind the ordered test, against the closed forms for
@@ -82,9 +104,9 @@ fn order_statistic_quadrature_matches_closed_forms() {
 /// evaluation, so which one is used does not change the result.
 #[test]
 fn parallel_chains_give_the_draws_of_serial_ones() {
-    let serial = modeling::fit(ConjugateNormal::example(), default_config(3111)).unwrap();
+    let serial = modeling::fit(DirichletMultinomial::example(), default_config(3111)).unwrap();
     let parallel = modeling::fit(
-        ConjugateNormal::example(),
+        DirichletMultinomial::example(),
         rustmc_core::sampler::SamplerConfig {
             num_threads: 4,
             ..default_config(3111)
@@ -93,10 +115,10 @@ fn parallel_chains_give_the_draws_of_serial_ones() {
     .unwrap();
     assert_eq!(serial.result.samples, parallel.result.samples);
     assert_eq!(
-        serial.get("sigma").unwrap().draws,
-        parallel.get("sigma").unwrap().draws
+        serial.get("theta").unwrap().draws,
+        parallel.get("theta").unwrap().draws
     );
-    let other = modeling::fit(ConjugateNormal::example(), default_config(3112)).unwrap();
+    let other = modeling::fit(DirichletMultinomial::example(), default_config(3112)).unwrap();
     assert_ne!(serial.result.samples, other.result.samples);
 }
 
@@ -128,6 +150,52 @@ fn fit_matches_sampling_the_target_directly() {
         ["mu", "sigma"]
     );
     assert!(fit.warnings().is_empty(), "{:?}", fit.warnings());
+}
+
+/// Elements a transform fixes are left out of the constrained summary, and
+/// matrix elements are named `name[i,j]`.
+#[test]
+fn diagnostics_name_matrix_elements_and_skip_fixed_ones() {
+    let fit = modeling::fit(
+        Lkj { k: 3, eta: 2.0 },
+        rustmc_core::sampler::SamplerConfig {
+            num_draws: 100,
+            num_warmup: 100,
+            ..default_config(3114)
+        },
+    )
+    .unwrap();
+    let names: Vec<String> = fit
+        .diagnostics()
+        .params
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(names, ["L[1,0]", "L[1,1]", "L[2,0]", "L[2,1]", "L[2,2]"]);
+    assert_eq!(fit.result.param_names, ["L[0]", "L[1]", "L[2]"]);
+    assert_eq!(fit.get("L").unwrap().element_names().len(), 9);
+
+    // A covariance matrix reports its lower triangle only: the entries above
+    // the diagonal repeat those below.
+    let fit = modeling::fit(
+        WishartCov,
+        rustmc_core::sampler::SamplerConfig {
+            num_draws: 100,
+            num_warmup: 100,
+            ..default_config(3115)
+        },
+    )
+    .unwrap();
+    let names: Vec<String> = fit
+        .diagnostics()
+        .params
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["S[0,0]", "S[1,0]", "S[1,1]", "S[2,0]", "S[2,1]", "S[2,2]"]
+    );
 }
 
 /// Chains started at chosen constrained values: `unconstrain` gives the
@@ -168,7 +236,7 @@ fn explicit_starting_points_go_through_unconstrain() {
         .iter()
         .flatten()
         .all(|d| d[0] > 0.0));
-    let other = NativeTarget::new(Bounds).unwrap();
+    let other = NativeTarget::new(DirichletMultinomial::example()).unwrap();
     let error = NativeFit::new(&other, result).unwrap_err();
     assert!(error.contains("parameter names"), "{error}");
 }
@@ -178,7 +246,7 @@ fn explicit_starting_points_go_through_unconstrain() {
 #[test]
 fn fit_runs_hmc_too() {
     let fit = modeling::fit(
-        ConjugateNormal::example(),
+        DirichletMultinomial::example(),
         rustmc_core::sampler::SamplerConfig {
             sampler: rustmc_core::sampler::SamplerType::Hmc,
             num_draws: 200,
@@ -188,10 +256,10 @@ fn fit_runs_hmc_too() {
     )
     .unwrap();
     assert_eq!(fit.result.max_tree_depth, None);
-    for draw in fit.get("sigma").unwrap().draws.iter().flatten() {
-        assert!(draw[0] > 0.0);
+    for draw in fit.get("theta").unwrap().draws.iter().flatten() {
+        assert!((draw.iter().sum::<f64>() - 1.0).abs() < 1e-12);
     }
-    assert_eq!(fit.diagnostics().params.len(), 2);
+    assert_eq!(fit.diagnostics().params.len(), 4);
     let _ = fit.warnings();
 }
 
@@ -212,10 +280,13 @@ type Case = (
 /// cargo test --release -p rustmc_core --test modeling_exactness -- --ignored --nocapture
 /// ```
 #[test]
-#[ignore = "measurement: eighty fits; run by hand"]
+#[ignore = "measurement: two hundred fits; run by hand"]
 fn the_modeling_gate_over_twenty_seeds_per_case() {
-    let cases: [Case; 4] = [
+    let cases: [Case; 10] = [
         ("conjugate normal", conjugate_normal),
+        ("dirichlet", dirichlet_multinomial),
+        ("lkj 4, 2", |c| lkj(c, 4, 2.0)),
+        ("lkj 3, 0.8", |c| lkj(c, 3, 0.8)),
         ("ordered normals", |c| {
             let config = rustmc_core::sampler::SamplerConfig {
                 target_accept: 0.9,
@@ -225,6 +296,9 @@ fn the_modeling_gate_over_twenty_seeds_per_case() {
         }),
         ("ordered exponentials", |c| ordered_exponentials(c, 4)),
         ("bounds", bounds),
+        ("von Mises-Fisher", von_mises_fisher),
+        ("wishart cov_matrix", wishart_cov),
+        ("wishart cholesky_cov", wishart_cholesky),
     ];
     let mut total_failed = 0;
     for (name, case) in cases {
@@ -255,6 +329,6 @@ fn the_modeling_gate_over_twenty_seeds_per_case() {
         }
         total_failed += failed;
     }
-    println!("{total_failed} of 80 fits failed");
-    assert!(total_failed <= 4, "{total_failed} of 80 fits failed");
+    println!("{total_failed} of 200 fits failed");
+    assert!(total_failed <= 10, "{total_failed} of 200 fits failed");
 }

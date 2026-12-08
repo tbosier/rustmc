@@ -3,8 +3,8 @@
 //! A model is a type implementing [`Model`]: one function, generic over
 //! [`Real`], that declares its parameters through [`Params`] and returns the
 //! log prior plus the log likelihood. `Params` hands back each parameter on
-//! its constrained scale (a positive scale, a bounded probability, an ordered
-//! vector of cut points) and adds the log absolute Jacobian of the transform
+//! its constrained scale (a positive scale, a simplex, the Cholesky factor of
+//! a correlation matrix) and adds the log absolute Jacobian of the transform
 //! itself, so the model is written as the density reads on paper.
 //!
 //! ```
@@ -57,8 +57,8 @@
 //!
 //! Each parameter is declared by name, once per evaluation, in the same order
 //! with the same shape and bounds every time. The first evaluation, with
-//! `R = f64` at the origin of the unconstrained space, records those
-//! declarations; every later one is checked against them, and a mismatch is
+//! `R = f64` at the origin of the unconstrained space (all ones for a unit
+//! vector, which is undefined at the origin), records those declarations; every later one is checked against them, and a mismatch is
 //! an error that ends the fit rather than a silently wrong density.
 //!
 //! Limitations: bounds are constants (`f64`), not other parameters. For a
