@@ -54,6 +54,9 @@
 //! - [`NativeTarget::constrain`] maps one unconstrained position to named
 //!   constrained values, and [`NativeFit::new`] maps a whole
 //!   [`crate::sampler::SampleResult`].
+//! - [`dist`] has the distributions to write the density with: log
+//!   densities and masses, log distribution functions and samplers, generic
+//!   over [`Real`].
 //!
 //! Each parameter is declared by name, once per evaluation, in the same order
 //! with the same shape and bounds every time. The first evaluation, with
@@ -67,6 +70,7 @@
 //! Every constrained draw is recomputed by evaluating the model once more per
 //! draw after sampling.
 
+pub mod dist;
 mod fit;
 mod params;
 mod target;
