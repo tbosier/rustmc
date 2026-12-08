@@ -6,6 +6,18 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Fixed
+
+- `numerics::ln_gamma` returned infinity for positive arguments below about 6e-307
+  and NaN at infinity; it now returns about `-ln x` and infinity. Every result that
+  was finite before is unchanged to the bit.
+- `numerics::digamma` lost the distance to the pole for negative arguments next to an
+  integer (38% low next to -1); its reflection now uses `tan(π(x - round(x)))`, which
+  is exact. Other negative arguments move by up to about 6e-13. Positive arguments are
+  unchanged. The graph evaluator calls digamma only with a Gamma shape it has checked
+  is positive, or with Student-t degrees of freedom whose logarithm the same gradient
+  also takes, so its finite results do not change.
+
 ## [0.16.0] - 2026-11-06
 
 ### Performance

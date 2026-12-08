@@ -587,7 +587,7 @@ pub(crate) fn softplus(x: f64) -> f64 {
 
 /// Lanczos approximation to ln(Γ(x)) for x > 0.
 pub fn ln_gamma(x: f64) -> f64 {
-    if x <= 0.0 {
+    if x <= 0.0 || x == f64::INFINITY {
         return f64::INFINITY;
     }
     let coeffs = [
@@ -605,7 +605,15 @@ pub fn ln_gamma(x: f64) -> f64 {
     for (i, &c) in coeffs.iter().enumerate() {
         ser += c / (y + 1.0 + i as f64);
     }
-    (std::f64::consts::TAU.sqrt() * ser / y).ln() - tmp
+    let scale = std::f64::consts::TAU.sqrt() * ser;
+    let ratio = scale / y;
+    if ratio.is_finite() {
+        ratio.ln() - tmp
+    } else {
+        // Below about 1e-308 the ratio overflows although its logarithm
+        // (about -ln x) is ordinary.
+        scale.ln() - y.ln() - tmp
+    }
 }
 
 /// Digamma function ψ(x) = d/dx ln(Γ(x)), via asymptotic series + recurrence.
@@ -625,7 +633,11 @@ pub(crate) fn digamma(mut x: f64) -> f64 {
         if x == x.floor() {
             return f64::NAN;
         }
-        return digamma(1.0 - x) - std::f64::consts::PI / (std::f64::consts::PI * x).tan();
+        // tan has period pi, so tan(pi x) = tan(pi r) for r = x - round(x),
+        // which is exact. Forming `pi x` first would round away the distance
+        // to the pole.
+        let r = x - x.round();
+        return digamma(1.0 - x) - std::f64::consts::PI / (std::f64::consts::PI * r).tan();
     }
     let mut result = 0.0;
     while x < 8.0 {
@@ -726,6 +738,58 @@ mod tests {
             assert_eq!(softplus(a).to_bits(), branch_free(a).to_bits(), "{a}");
         }
         assert!(softplus(f64::NAN).is_nan() && branch_free(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn ln_gamma_is_finite_down_to_the_smallest_arguments_and_infinite_at_infinity() {
+        // mpmath at 50 digits: loggamma(1e-307) = 706.893623549172. Below
+        // about 6e-307 the Lanczos ratio used to overflow to infinity.
+        let value = ln_gamma(1e-307);
+        assert!(
+            (value - 706.893623549172).abs() <= 1e-15 * 706.893623549172,
+            "{value}"
+        );
+        assert!(ln_gamma(f64::MIN_POSITIVE).is_finite());
+        assert!(ln_gamma(5e-324).is_finite());
+        // inf - inf used to give NaN.
+        assert_eq!(ln_gamma(f64::INFINITY), f64::INFINITY);
+        // Unchanged elsewhere: the old expression where it was finite.
+        for x in [1e-300f64, 1e-10, 0.5, 1.0, 3.7, 1e3, 1e300] {
+            let coeffs = [
+                76.18009172947146,
+                -86.50532032941677,
+                24.01409824083091,
+                -1.231739572450155,
+                0.001208650973866179,
+                -0.000005395239384953,
+            ];
+            let tmp = x + 5.5;
+            let tmp = tmp - (x + 0.5) * tmp.ln();
+            let mut ser = 1.000000000190015f64;
+            for (i, &c) in coeffs.iter().enumerate() {
+                ser += c / (x + 1.0 + i as f64);
+            }
+            let old = (std::f64::consts::TAU.sqrt() * ser / x).ln() - tmp;
+            assert_eq!(ln_gamma(x).to_bits(), old.to_bits(), "{x}");
+        }
+    }
+
+    #[test]
+    fn digamma_keeps_the_distance_to_a_negative_pole() {
+        // mpmath at 50 digits. Forming pi x before the tangent rounded away
+        // the distance to the pole: the first case came out 38% low.
+        for (x, expected) in [
+            (-0.9999999999999999, -9007199254740992.0),
+            (-2.5000000000000004, 1.1031566406452389),
+            (-1000000.1, 23.4843391508346),
+        ] {
+            let value = digamma(x);
+            // The series error (about 2.4e-10 absolute) still applies.
+            assert!(
+                (value - expected).abs() <= 3e-10 * expected.abs().max(1.0),
+                "{x}: {value} against {expected}"
+            );
+        }
     }
 
     #[test]
