@@ -137,8 +137,8 @@ fn nuts_with_the_fisher_diagonal_metric_passes_the_gate() {
 /// 59 fits on the custom path and 55 on the graph path, where 2 more failed
 /// a variance check. At the gate seeds
 /// it reached 402 and 447 and passes, so this test passing says nothing
-/// about the rate. `LowRank` passes this case with a smallest bulk ESS
-/// above 8000 at the gate seeds.
+/// about the rate. `LowRank` passes this case at the gate seeds with a
+/// smallest bulk ESS of 7664 on the custom path and 8285 on the graph path.
 #[test]
 #[ignore = "negative result: the Fisher diagonal is at the ESS floor on the rho 0.95 Gaussian"]
 fn nuts_with_the_fisher_diagonal_metric_on_the_rho_095_gaussian() {

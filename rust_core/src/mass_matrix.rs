@@ -294,7 +294,13 @@ impl LowRankMetric {
     /// `Sigma p = S (r + sum_j lambda_j c_j u_j)`, with `p' = S p` split
     /// as in `kinetic_energy`. The equal `p' + sum_j (lambda_j - 1) c_j u_j`
     /// subtracts nearly equal terms when `lambda_j` is near zero, and the
-    /// rounding of `c_j` then swamps `lambda_j`.
+    /// rounding of `c_j` then swamps `lambda_j`. Rounding remains: the error
+    /// in `c_j`, about the machine epsilon times `|p'|`, is multiplied by
+    /// `lambda_j`, and the residual keeps an error of that size in every
+    /// direction. With eigenvalues 1e10 and 2e-10 the result can be far from
+    /// `Sigma p` in relative terms. Every operation is symmetric in the sign
+    /// of `p`, so the result is an odd function of `p`, which is what the
+    /// leapfrog's reversibility needs.
     fn velocity_into(&self, momentum: &[f64], out: &mut [f64], scratch: &mut [f64]) {
         let d = self.dim();
         let residual = &mut scratch[..d];
@@ -1739,26 +1745,22 @@ mod tests {
                 assert_close(product, expected, 0.03);
             }
         }
-        // The U-turn terms are the metric-free delta_q^T p. With
-        // p = (0.1, -1, 0) along delta_q = e_1, delta_q^T p is positive while
-        // delta_q^T Sigma p is negative, so this tells momentum from velocity.
+        // The U-turn terms are the metric-free delta_q^T p at each end. With
+        // p = (0.1, -1, 0) at both ends and delta_q = e_1, delta_q^T p is
+        // positive while delta_q^T Sigma p is negative, so this tells
+        // momentum from velocity. The arguments are (left_q, left_p,
+        // right_q, right_p).
         let p = [0.1, -1.0, 0.0];
+        let e_1 = [1.0, 0.0, 0.0];
+        let minus_e_1 = [-1.0, 0.0, 0.0];
         let mut v = [0.0; 3];
         mass.velocity_into(&p, &mut v, &mut scratch);
         assert!(v[0] < 0.0);
-        assert!(!mass.uturn(&[0.0; 3], &[1.0, 0.0, 0.0], &p, &p));
-        assert!(!mass.uturn(
-            &[0.0; 3],
-            &[1.0, 0.0, 0.0],
-            &[1.0, 0.0, 0.0],
-            &[1.0, 0.0, 0.0]
-        ));
-        assert!(mass.uturn(
-            &[0.0; 3],
-            &[1.0, 0.0, 0.0],
-            &[1.0, 0.0, 0.0],
-            &[-1.0, 0.0, 0.0]
-        ));
+        assert!(!mass.uturn(&[0.0; 3], &p, &e_1, &p));
+        assert!(!mass.uturn(&[0.0; 3], &e_1, &e_1, &e_1));
+        // Turning back at either end alone is a U-turn.
+        assert!(mass.uturn(&[0.0; 3], &e_1, &e_1, &minus_e_1));
+        assert!(mass.uturn(&[0.0; 3], &minus_e_1, &e_1, &e_1));
     }
 
     #[test]

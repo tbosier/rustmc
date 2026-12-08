@@ -103,12 +103,13 @@ def isotropic_builder(n):
     return b, {"X": np.eye(n), "y": np.random.default_rng(0).normal(size=n)}
 
 
-def sampling_paths(builder, data, options):
-    """Leapfrog steps per iteration of each fit, for every sampling entry point."""
+def sampling_paths(builder, data, options, summary=leapfrog_steps_per_iteration):
+    """`summary` (by default leapfrog steps per iteration) of each fit, for
+    every sampling entry point."""
     model, compiled = builder.build(), builder.compile()
 
     def steps(fits):
-        return [leapfrog_steps_per_iteration(fit) for fit in fits]
+        return [summary(fit) for fit in fits]
 
     return {
         "sample": lambda metric: steps([r.sample(model, data=data, metric=metric, **options)]),
@@ -181,6 +182,28 @@ def test_gradient_based_metrics_are_forwarded_by_every_entry_point():
         assert differ_in_every_fit(low_rank, fisher), (name, low_rank, fisher)
 
 
+def test_gradient_based_metrics_are_forwarded_with_static_hmc():
+    # Static HMC takes the same number of steps whatever the metric, so this
+    # compares the draws: each new name must give draws unlike every
+    # existing metric's at every entry point.
+    def draws(fit):
+        return np.concatenate([np.ravel(v) for v in fit.get_samples().values()]).tobytes()
+
+    def differ_in_every_fit(a, b):
+        return len(a) == len(b) and all(x != y for x, y in zip(a, b))
+
+    options = dict(chains=1, draws=50, warmup=200, seed=2, show_progress=False, sampler="hmc",
+                   num_leapfrog_steps=10)
+    builder, data = correlated_vector_model(8)
+    for name, run in sampling_paths(builder, data, options, summary=draws).items():
+        existing = {metric: run(metric) for metric in ("auto", "diag", "dense")}
+        low_rank, fisher = run("low_rank"), run("fisher_diag")
+        for metric, fits in existing.items():
+            assert differ_in_every_fit(low_rank, fits), (name, metric)
+            assert differ_in_every_fit(fisher, fits), (name, metric)
+        assert differ_in_every_fit(low_rank, fisher), name
+
+
 def conjugate_regression(n=8, rows=300):
     """The correlated regression with its exact Gaussian posterior: known unit
     noise and a N(0, 1) prior give precision X'X + I and mean P^-1 X'y."""
@@ -212,7 +235,10 @@ def test_gradient_based_metrics_recover_an_exact_posterior(metric):
         # The posterior mean within 4.5 MCSE, and the sd within 5%.
         assert abs(row["mean"] - mean[k]) < 4.5 * row["mcse_mean"], (k, row, mean[k])
         assert abs(draws.std() / sd[k] - 1) < 0.05, (k, draws.std(), sd[k])
-    # With a bulk ESS over 400 a correlation's standard error is under 0.05.
+    # A loose bound: for independent draws a correlation's standard error at
+    # these values is under 0.05 with a few hundred draws, but the ESS
+    # checked above is per coordinate, and the products behind a correlation
+    # can mix more slowly, so this allows twice that.
     error = np.abs(np.corrcoef(columns) - exact_correlation).max()
     assert error < 0.1, (error, np.abs(exact_correlation - np.eye(len(mean))).max())
     assert sum(fit.divergences()) == 0
@@ -263,19 +289,26 @@ def test_gradient_based_metrics_are_exact_far_from_the_origin(metric):
     np.testing.assert_allclose(block["values"], [4.0], rtol=1e-9)
 
 
-@pytest.mark.parametrize("dim, start, warmup, seed", [(50, 5.0, 50, 11), (20, 100.0, 25, 7)])
-def test_low_rank_adds_no_correction_for_independent_standard_normals(dim, start, warmup, seed):
-    # Gradients are minus the draws, so the exact correction is the identity
-    # for any window. A chain started far out puts nearly all of a window's
-    # spread in one direction, and the geometric mean taken through
-    # b^1/2 a b^1/2 gave eigenvalues of 0.19 (first case) and 63 (second).
+@pytest.mark.parametrize("dim, sd, start, warmup, seed", [
+    (50, 1.0, 5.0, 50, 11), (20, 1.0, 100.0, 25, 7), (4, 1.1, 1e8, 24, 112),
+    (10, 1.1e-9, None, 24, 13)])
+def test_low_rank_adds_no_correction_for_independent_normals(dim, sd, start, warmup, seed):
+    # Gradients are minus the draws over sd^2, so after the Fisher scaling
+    # the exact correction is the identity for any window. A chain started
+    # far out puts nearly all of a window's spread in one direction. The
+    # geometric mean taken through b^1/2 a b^1/2 gave eigenvalues of 0.19
+    # and 63 in the first two cases; in the last two, where the spread in
+    # the other directions is below the rounding of the products, a ridge
+    # without a floor gave 15.2 and 0.079. This checks the installed metric,
+    # so an update that gave up on the correction would pass too.
     b = r.ModelBuilder()
-    b.vector_normal_prior("x", dim, 0.0, 1.0)
+    b.vector_normal_prior("x", dim, 0.0, sd)
+    init = None if start is None else [[start] * dim]
     out = b.compile()._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=seed,
-                                         metric="low_rank", init=[[start] * dim])
+                                         metric="low_rank", init=init)
     (block,) = out["chains"][0]["inverse_metric"]
     assert not block["dense"]
-    np.testing.assert_allclose(block["values"], np.ones(dim), rtol=1e-9)
+    np.testing.assert_allclose(block["values"], np.full(dim, sd * sd), rtol=1e-9)
 
 
 @pytest.mark.parametrize("start", [2.0, 0.0, 0.25])

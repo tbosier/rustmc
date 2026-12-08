@@ -107,14 +107,37 @@ const EIGENVALUE_BOUNDS: (f64, f64) = (1e-10, 1e10);
 const BASIS_TOLERANCE: f64 = 1e-12;
 /// Largest accepted eigenpair residual per row, relative to the largest
 /// eigenvalue and the order: a backward-stable decomposition leaves a few
-/// multiples of the machine epsilon (2.2e-16).
+/// multiples of the machine epsilon (2.2e-16). The check catches a failed
+/// decomposition. It cannot catch a small eigenvalue that is wrong by less
+/// than the limit (1e-10 for an eigenvalue of 1e-14 passes); those rely on
+/// the solver's backward stability.
 const EIGEN_RESIDUAL: f64 = 1e-10;
 /// The largest computed condition number of `b^1/2 a b^1/2` for which
-/// `spd_geometric_mean` keeps the textbook form. Over 110 updates in two
-/// fits of 100 independent normals, the textbook form's eigenvalues were
+/// `spd_geometric_mean` keeps the textbook form. In an instrumented probe
+/// (not kept with the benchmark records), over 110 updates in two fits of
+/// 100 independent normals, the textbook form's eigenvalues were
 /// within 3e-7 of the polar form's on a log scale at a condition number of
 /// 1e10, 0.04 at 1e14 and 0.27 at 1e16; the cutoff of 2 is 0.69 there.
 const INNER_CONDITION: f64 = 1e10;
+/// The smallest ridge on each diagonal entry of `P P^T`, relative to that
+/// entry. Entry `(i, j)` of the computed product is off by at most about
+/// `2n` machine epsilons times the square root of diagonal entries `i`
+/// and `j`, so adding this fraction of the diagonal swamps the rounding
+/// for any window under about 2e5 draws, and a direction whose spread is
+/// lost in it counts as unresolved (eigenvalue near 1). On the Gram route
+/// `P` also carries rounding from the Gram eigenbasis, which this bound
+/// does not cover. Over 243 diagonal Gaussian fits at scales from 1e-9
+/// to 1e6, started up to 1e8 standard deviations out, with windows on both
+/// routes, none installed a correction
+/// (`benchmarks/results/2026-12-08-low-rank-identity-sweep.log`). It
+/// matters when a
+/// large spread is rotated across coordinates: a chain started at 1e8 in
+/// four isotropic coordinates got a correction eigenvalue of 15 without it.
+/// A spread along the axes, such as one parameter 1e16 times smaller than
+/// another, keeps its own diagonal entries, and the floor changes it only
+/// by this fraction. With nutpie's gamma of 1e-5, it exceeds gamma only on
+/// entries above 1e5.
+const RIDGE_FLOOR: f64 = 1e-10;
 /// No numeric parallelism: the result must not depend on the thread count.
 const SERIAL: Parallelism<'static> = Parallelism::None;
 
@@ -498,7 +521,13 @@ fn low_rank_correction<'a>(
     }
     let exponent = ((largest_entry.to_bits() >> 52) & 0x7ff) as i64 - 1023;
     if exponent > 0 {
-        let factor = f64::from_bits(((1023 - exponent) as u64) << 52);
+        // 2^-exponent. At 1023 it is subnormal, with the bit pattern 2^51:
+        // the normal encoding would give an exponent field of 0, which is 0.
+        let factor = if exponent < 1023 {
+            f64::from_bits(((1023 - exponent) as u64) << 52)
+        } else {
+            f64::from_bits(1 << 51)
+        };
         for t in 0..2 * n {
             for i in 0..dim {
                 z.write(i, t, z.read(i, t) * factor);
@@ -545,12 +574,20 @@ fn low_rank_correction<'a>(
     if !(largest.is_finite() && largest > 0.0) {
         return None;
     }
+    // The ridge, but on each diagonal entry at least `RIDGE_FLOOR` times
+    // that entry: below that, rounding in the products decides the small
+    // eigenvalues.
     let ridge = gamma / largest;
     for j in 0..m {
         for i in 0..m {
-            let added = if i == j { ridge } else { 0.0 };
-            cx.write(i, j, cx.read(i, j) / largest + added);
-            cg.write(i, j, cg.read(i, j) / largest + added);
+            let (x, g) = (cx.read(i, j) / largest, cg.read(i, j) / largest);
+            if i == j {
+                cx.write(i, j, x + ridge.max(RIDGE_FLOOR * x));
+                cg.write(i, j, g + ridge.max(RIDGE_FLOOR * g));
+            } else {
+                cx.write(i, j, x);
+                cg.write(i, j, g);
+            }
         }
     }
     let mean = spd_geometric_mean(cx.as_ref(), cg.as_ref())?;
@@ -781,8 +818,10 @@ fn spd_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>
 /// `W`. It comes from the eigenpairs of `[[0, W], [W^T, 0]]`, whose
 /// eigenvalues are plus and minus the singular values of `W`: twice the
 /// lower right block of that matrix's positive part is `T`. Then
-/// `S = L^-T T L^-1` is accurate to about the machine epsilon times `b`'s
-/// condition number. The eigenproblem is twice the size, which made this
+/// `S = L^-T T L^-1`. No condition number is squared, but the Cholesky
+/// factors still round: a direction in which `a` or `b` has an eigenvalue
+/// near the machine epsilon times its largest is not resolved, whatever
+/// the other matrix. The eigenproblem is twice the size, which made this
 /// about 3.5 times as slow as the textbook form at 100 and 200 rows.
 fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
     let m = a.nrows();
@@ -1340,17 +1379,61 @@ mod tests {
         assert_eq!(metric.rank(), 0);
         assert!((metric.scale[0].powi(2) / 4.0 - 1.0).abs() < 1e-12);
         // Giving up on the correction also leaves rank 0 and the variance,
-        // so check that the correction itself was computed and is empty, by
-        // both routes. The Gram route gave up here until Z was rescaled:
-        // Z^T Z of entries near 2e153 overflowed in the eigensolver.
-        let mut moments = DrawGradMoments::new(1);
+        // so check that the correction itself was computed, by both routes.
+        // The Gram route gave up here until Z was rescaled: Z^T Z of entries
+        // near 2e153 overflowed in the eigensolver. Here the draws lie along
+        // (1, 1) and the gradients along (1, -1), so only a ridge that
+        // swamps both, as this one does, leaves the correction empty; with
+        // the default ridge the same points give two directions.
+        let points: Vec<(Vec<f64>, Vec<f64>)> = [-4e153, 0.0, 4e153]
+            .iter()
+            .map(|&x: &f64| (vec![x, x], vec![-x / 4.0, x / 4.0]))
+            .collect();
+        let mut moments = DrawGradMoments::new(2);
         for (draw, grad) in &points {
             moments.update(draw, grad);
         }
         for gram in [false, true] {
+            let variances = [4.0, 4.0];
             let correction =
-                low_rank_correction(points.iter(), 3, &[4.0], &moments, &settings, gram);
+                low_rank_correction(points.iter(), 3, &variances, &moments, &settings, gram);
             assert_eq!(correction, Some((Vec::new(), Vec::new())), "gram {gram}");
+            let default = LowRankSettings::default();
+            let (_, values) =
+                low_rank_correction(points.iter(), 3, &variances, &moments, &default, gram)
+                    .unwrap();
+            assert_eq!(values.len(), 2, "gram {gram}: {values:?}");
+        }
+    }
+
+    #[test]
+    fn the_largest_finite_entries_are_rescaled() {
+        // Draws of +-2^1022 over a standard deviation of 1/2 put 2^1023 in Z,
+        // which needs the subnormal factor 2^-1023. Built as a normal number
+        // the factor was 0, which erased Z and the ridge, and the update gave
+        // up. Z is rescaled exactly, so the same points times 2^-100 must give
+        // the same correction.
+        let correction = |scale: f64, gram: bool| {
+            let a = 2f64.powi(1022) * scale;
+            let points: Vec<(Vec<f64>, Vec<f64>)> = [-a, 0.0, a]
+                .iter()
+                .map(|&x| (vec![x], vec![-x / 8.0]))
+                .collect();
+            let mut moments = DrawGradMoments::new(1);
+            for (draw, grad) in &points {
+                moments.update(draw, grad);
+            }
+            let settings = LowRankSettings::default();
+            low_rank_correction(points.iter(), 3, &[0.25], &moments, &settings, gram)
+        };
+        for gram in [false, true] {
+            let large = correction(1.0, gram).expect("the update gave up");
+            assert_eq!(large.1.len(), 1, "gram {gram}");
+            assert_eq!(
+                Some(large),
+                correction(2f64.powi(-100), gram),
+                "gram {gram}"
+            );
         }
     }
 
