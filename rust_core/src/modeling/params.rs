@@ -138,6 +138,21 @@ impl ParamSpec {
             return Err(format!("parameter `{name}` has a non-finite value {bad}"));
         }
         let outside = |what: &str| Err(format!("parameter `{name}`: {what}"));
+        let y = self.unconstrain_kind(values, &outside)?;
+        if y.iter().any(|v| !v.is_finite()) {
+            return outside(
+                "a value is too far from its bound or its neighbor for its unconstrained \
+                 coordinate to be finite",
+            );
+        }
+        Ok(y)
+    }
+
+    fn unconstrain_kind(
+        &self,
+        values: &[f64],
+        outside: &dyn Fn(&str) -> Result<Vec<f64>, String>,
+    ) -> Result<Vec<f64>, String> {
         match self.kind {
             Kind::Real | Kind::Vector(_) => Ok(values.to_vec()),
             Kind::Positive | Kind::PositiveVector(_) => {
@@ -415,9 +430,12 @@ impl<'a, R: Real> Params<'a, R> {
     /// log Jacobian `ln(hi - lo) + ln logistic(y) + ln logistic(-y)` (Stan
     /// Reference Manual, "Lower and upper bounded scalar"). For `y > 0` the
     /// value is computed as `hi - (hi - lo) logistic(-y)`, so it keeps its
-    /// precision near the upper bound as well as the lower. Far enough into
-    /// either tail (|y| above about 37 for bounds of order 1) it still
-    /// rounds to the bound itself, and
+    /// precision near the upper bound as well as the lower, and the distance
+    /// to the nearer bound is `exp(ln(hi - lo) + ln logistic(-|y|))`, so
+    /// neither it nor its gradient overflows or underflows early when the
+    /// width is near `f64::MAX`. Far enough into either tail (|y| above
+    /// about 37 for bounds of order 1) the value still rounds to the bound
+    /// itself, and
     /// [`NativeTarget::unconstrain`](super::NativeTarget::unconstrain)
     /// rejects such a value as outside the open interval.
     pub fn bounded(&mut self, name: &str, lo: f64, hi: f64) -> R {
@@ -481,11 +499,11 @@ impl<'a, R: Real> Params<'a, R> {
 }
 
 fn bounded_value<R: Real>(y: R, lo: f64, hi: f64) -> R {
-    let width = hi - lo;
+    let log_width = (hi - lo).ln();
     if y > 0.0 {
-        (-y).sigmoid() * -width + hi
+        -((-y).log_sigmoid() + log_width).exp() + hi
     } else {
-        y.sigmoid() * width + lo
+        (y.log_sigmoid() + log_width).exp() + lo
     }
 }
 

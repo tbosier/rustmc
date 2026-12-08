@@ -4,9 +4,10 @@
 //!
 //! The gate is `exactness_support`'s, applied to scalar functions of the
 //! constrained draws instead of Gaussian coordinates. For each function `f`
-//! with exact mean `m` and variance `v`, on a fit at the shipped defaults:
+//! with exact mean `m` and variance `v`, on a fit at the shipped defaults
+//! unless a test says otherwise:
 //!
-//! - no divergent transitions;
+//! - no divergent transitions after warmup;
 //! - bulk ESS at least 400 for the draws of `f` and of `(f - m)^2`;
 //! - mean: `|mean(f) - m| < 4 MCSE`;
 //! - variance: `(f - m)^2` has expectation exactly `v`, so its mean is held
@@ -86,16 +87,6 @@ pub struct Outcome {
 impl Outcome {
     pub fn passed(&self) -> bool {
         self.failures.is_empty()
-    }
-
-    /// Whether some finite standardized error reached 4 MCSE. A NaN error
-    /// also fails the gate, but it would not show that a fault moved the
-    /// draws, so it does not count here.
-    pub fn failed_on_a_moment(&self) -> bool {
-        let detected = |z: f64| z.is_finite() && z.abs() >= MAX_MCSE;
-        self.rows
-            .iter()
-            .any(|r| detected(r.mean_z) || detected(r.variance_z))
     }
 
     pub fn report(&self) -> String {

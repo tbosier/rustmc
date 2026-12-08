@@ -191,10 +191,15 @@ fn gradients_match_finite_differences() {
         for y in points(target.dimension()) {
             ad::check_gradient(|x| target.log_density(x).unwrap(), &y, 1e-6)
                 .unwrap_or_else(|e| panic!("{decl:?}: {e}"));
-            // The sampler's entry point agrees with the generic one.
+            // The sampler's entry point agrees with the generic one, value
+            // and gradient, and the generic gradient is the one checked
+            // against finite differences above.
             let mut gradient = vec![0.0; y.len()];
             let value = target.log_density_gradient(&y, &mut gradient).unwrap();
             assert_eq!(value, target.log_density(&y).unwrap());
+            let mut generic = vec![0.0; y.len()];
+            ad::Tape::default().gradient(&y, &mut generic, |x| target.log_density(x).unwrap());
+            assert_eq!(gradient, generic, "{decl:?} at {y:?}");
         }
     }
 }
@@ -260,6 +265,29 @@ fn transforms_keep_their_precision_in_the_tails() {
     let gap = 4.0 / (1.0 + 30.0_f64.exp());
     assert!(((3.0 - x[0]) - gap).abs() < 1e-3 * gap);
     assert!(bounded.log_density(&[700.0]).unwrap().is_finite());
+
+    // With a width near f64::MAX, the value far in the lower tail is the
+    // product of the width and a logistic that underflows on its own, and
+    // the gradient of a density linear in the value is finite.
+    struct Wide;
+    impl Model for Wide {
+        fn log_density<R: Real>(&self, p: &mut Params<R>) -> R {
+            p.bounded("x", 0.0, 1e308) * -2.0
+        }
+    }
+    let wide = NativeTarget::new(Wide).unwrap();
+    let x = wide.constrain(&[-746.0]).unwrap().params[0].values[0];
+    let exact = (1e308_f64.ln() - 746.0).exp();
+    assert!((x - exact).abs() < 1e-12 * exact, "{x} against {exact}");
+    let mut gradient = [0.0];
+    wide.log_density_gradient(&[0.0], &mut gradient).unwrap();
+    // d/dy of -2 * 1e308 * logistic(y) at 0 is -5e307; the log Jacobian
+    // adds 0 there.
+    assert!(
+        (gradient[0] + 5e307).abs() < 1e-12 * 5e307,
+        "{}",
+        gradient[0]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -558,6 +586,7 @@ fn unconstrain_rejects_values_outside_the_support() {
         .unwrap_err()
         .contains("between the bounds"));
     assert!(with("sigma", vec![0.0]).unwrap_err().contains("positive"));
+    assert!(with("q", vec![0.5]).unwrap_err().contains("needs 2 values"));
     assert!(with("sigma", vec![f64::NAN])
         .unwrap_err()
         .contains("non-finite"));
@@ -591,4 +620,30 @@ fn unconstrain_rejects_values_outside_the_support() {
         .unconstrain(&twice)
         .unwrap_err()
         .contains("given twice"));
+
+    // Finite values whose unconstrained coordinates would not be: the
+    // distance to a bound or between neighbors overflows.
+    let one = |decl: Decl, values: Vec<f64>| {
+        let target = NativeTarget::new(One {
+            decl,
+            weighted: false,
+        })
+        .unwrap();
+        let shape = target.parameters()[0].shape();
+        target.unconstrain(&Constrained {
+            params: vec![ConstrainedParam {
+                name: "x".into(),
+                shape,
+                values,
+            }],
+        })
+    };
+    for (decl, values) in [
+        (Decl::Lower(-1e308), vec![1e308]),
+        (Decl::Upper(1e308), vec![-1e308]),
+        (Decl::Ordered(2), vec![-1e308, 1e308]),
+    ] {
+        let error = one(decl, values).unwrap_err();
+        assert!(error.contains("too far"), "{decl:?}: {error}");
+    }
 }
