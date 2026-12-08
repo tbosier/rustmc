@@ -16,14 +16,29 @@ versioning while the public API is stabilized.
   likelihood over thousands of rows can be one node whose parents are the parameters;
   `ad::sum`, `ad::dot` and `ad::dot_rr` are built on it. `ad::check_gradient` compares
   a gradient with finite differences. A density written this way can be sampled
-  today through a hand-written `target::LogDensity`; there is no model API on top of
-  it yet. In code generic over `R: Real`, write `z * -0.5` rather than `-0.5 * z`,
+  today through a hand-written `target::LogDensity`, or through the `modeling` API
+  below. In code generic over `R: Real`, write `z * -0.5` rather than `-0.5 * z`,
   because Rust cannot carry `f64 * R` from the trait to its users. On a 300-row
   logistic regression and a Gaussian regression with an inferred scale, values and
   gradients agree with the graph evaluator's to within 2e-14, relative to the larger
   of 1 and the evaluator's magnitude (`rust_core/tests/ad_reference.rs`), and NUTS on
   an `ad` density of the exactness gate's conjugate regression passes the gate
   (`rust_core/tests/ad_sampler.rs`).
+- `rustmc_core::modeling`: write a model in Rust and fit it with NUTS. Implement
+  `modeling::Model` with one function generic over `ad::Real` that declares its
+  parameters through `modeling::Params` and returns the log prior plus the log
+  likelihood; `modeling::fit(model, config)` samples it and returns `NativeFit`, with
+  every parameter's draws on the constrained scale indexed (chain, draw, element), the
+  raw `SampleResult`, and summary, R-hat and ESS from `crate::diagnostics`. `Params`
+  declares `real`, `positive`, `lower`, `upper`, `bounded`, `vector`, `positive_vector`,
+  `bounded_vector`, `ordered` and `positive_ordered`, following Stan's transforms and
+  adding each log Jacobian itself. `NativeTarget` exposes a model as a
+  `target::LogDensity` for `sample_target`, with `constrain` and `unconstrain` between
+  the two scales. Each log Jacobian matches a finite-difference log determinant of its
+  transform (`rust_core/tests/modeling_transforms.rs`), and NUTS fits of models with
+  exactly known posteriors through every transform pass the exactness gate on their
+  constrained draws (`rust_core/tests/modeling_exactness.rs`). Bounds are constants,
+  not other parameters.
 - Internal special functions the `ad` module uses: erf, erfc and the scaled erfcx
   (Cody's rational approximations), the standard normal distribution function, its
   logarithm and that logarithm's derivative, trigamma, and a shifted log-sum-exp. At
