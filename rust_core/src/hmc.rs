@@ -371,8 +371,8 @@ impl HmcChain {
 
     /// Run transition `iter` (warmup while `iter < num_warmup`), adapting
     /// after it during warmup. `None` when the evaluator has failed before
-    /// the transition or while building its trajectory; the chain then must
-    /// not continue.
+    /// or during the transition, warmup's step-size search included; the
+    /// chain then must not continue.
     pub(crate) fn transition(
         &mut self,
         graph: &Graph,
@@ -485,6 +485,10 @@ impl HmcChain {
                 rng,
                 &mut self.scratch,
             );
+        }
+        // The adapter's step-size search can evaluate the target too.
+        if evaluator.has_failed() {
+            return None;
         }
 
         Some(TransitionStats {
