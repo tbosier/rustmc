@@ -106,6 +106,12 @@ impl RegressionConfig {
         c: &crate::bayesian_seasonal::BayesianSeasonalLocalLevelConfig,
         coefficient_prior: GaussianCoefficientPrior,
     ) -> Result<Self, StateSpaceError> {
+        // This sampler's observation errors are independent.
+        if c.observation_noise != crate::bayesian_seasonal::ObservationNoise::Iid {
+            return Err(StateSpaceError::InvalidParameter(
+                "exog is not supported with MA(1) observation noise".into(),
+            ));
+        }
         Ok(Self {
             structural_model: LinearGaussianStateSpace::seasonal_local_level(
                 c.period,
@@ -731,6 +737,7 @@ mod tests {
             level_variance_prior: prior,
             seasonal_variance_prior: prior,
             observation_variance_prior: prior,
+            observation_noise: crate::bayesian_seasonal::ObservationNoise::Iid,
             num_chains: 2,
             num_warmup: 50,
             num_draws: 100,

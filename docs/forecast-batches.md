@@ -50,8 +50,8 @@ Duplicate IDs, wrong batch lengths, or invalid execution options always raise.
 `None`; `batch.warnings()` maps them to fit warnings the same way, and
 `batch.flagged()` lists the successful IDs with a failed check (see
 [fit warnings](reference.md#fit-warnings-and-batch-triage)). A seasonal local-level
-cell, with or without `exog`, and a local-linear-trend cell fitted with `exog` are
-always flagged, for their [known limitation](reference.md#slow-state-variance-mixing). Forecast errors follow the same contract, including previous fit failures.
+cell with the default independent noise, with or without `exog`, and a
+local-linear-trend cell fitted with `exog` are always flagged, for their [known limitation](reference.md#slow-state-variance-mixing). Forecast errors follow the same contract, including previous fit failures.
 
 One private Rayon pool serves the entire call, including nested chain work. `threads`
 and `chunk_size` must be positive; the default worker limit is one. Native execution

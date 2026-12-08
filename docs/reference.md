@@ -263,6 +263,168 @@ minimum. Short histories can be
 strongly sensitive to initial-state and variance priors. The regression extension and
 `fourier_design` provide a smaller harmonic model for long periods.
 
+### Correlated observation noise
+
+Pass `observation_noise="ma1"` when neighboring errors are correlated, for example
+when part of a measurement error or a one-off shock spills into the next period. Each error is then `e[t] = eps[t] + theta * eps[t-1]`, where `eps[t]` is
+independent `Normal(0, observation_variance)` and `theta` lies in (-1, 1). The default,
+`observation_noise="iid"`, is the model above, and its draws are the same as before
+this option existed.
+
+```python
+import numpy as np
+import rustmc as rmc
+
+# A quarterly series whose errors are eps[t] + 0.5 eps[t - 1].
+rng = np.random.default_rng(7)
+level, effects, previous, y = 10.0, [1.0, -0.5, -0.8], rng.normal(0, 0.5), []
+for t in range(120):
+    level += rng.normal(0, 0.1)
+    effect = -sum(effects) + rng.normal(0, 0.05)
+    effects = [effect] + effects[:-1]
+    innovation = rng.normal(0, 0.5)
+    y.append(level + effect + innovation + 0.5 * previous)
+    previous = innovation
+y = np.asarray(y)
+
+model = rmc.BayesianSeasonalLocalLevel(
+    period=4,
+    level_variance_prior=rmc.InverseGammaPrior(3.0, 0.02),
+    seasonal_variance_prior=rmc.InverseGammaPrior(3.0, 0.005),
+    observation_variance_prior=rmc.InverseGammaPrior(3.0, 0.5),
+    initial_level=10.0,
+    initial_level_variance=4.0,
+    observation_noise="ma1",
+    ma_coefficient_prior=rmc.ShiftedBetaPrior(2.0, 2.0),
+)
+fit = model.fit(y, chains=4, draws=1000, warmup=500, seed=42)
+theta = fit.get_samples_2d()["ma_coefficient"]
+print(theta.mean(), np.quantile(theta, [0.05, 0.95]))  # about 0.39, [0.20, 0.57]
+lower, upper = fit.forecast(steps=4, seed=43).interval(0.9)
+```
+
+`ShiftedBetaPrior(alpha, beta)` is the prior on `theta`: `(theta + 1) / 2` follows a
+`Beta(alpha, beta)` distribution. Both shapes must be finite, at least 1 and at most
+1e6. The sampler cannot represent a `theta` within about 1e-16 of -1 or 1, so it would
+lose any prior mass there. A shape below 1 puts unbounded density at an end, and a huge
+shape against a small one piles the mass there (`ShiftedBetaPrior(1e20, 1)` has almost
+all of it within 1e-19 of 1). With both shapes in range, the mass that close to the ends
+is at most about 1e-10. The default, `ShiftedBetaPrior(2.0, 2.0)`, has density proportional to `1 - theta^2`: mean 0,
+standard deviation 0.45, a central 90% interval of about (-0.73, 0.73), and zero
+density at the non-invertible ends. Raise `alpha` to favor positive correlation and
+`beta` to favor negative.
+
+Under `"ma1"`, `observation_variance` is the variance of `eps[t]`, not of `e[t]`; the
+error variance is `observation_variance * (1 + theta^2)`. The noise before the first
+observation, `eps[-1]`, is drawn from the same distribution as the others.
+`get_samples_2d()`, `summary()`, `diagnostics()` and `to_arviz()` add
+`ma_coefficient` and `terminal_noise_innovation`, the last `eps` of the history.
+
+Forecast paths continue the noise. The first future error is
+`eps[T] + theta * eps[T-1]`, so it is correlated with the last in-sample innovation;
+later errors use the path's own simulated `eps`. `forecast.mean_samples` is the level
+plus the seasonal effect, plus `theta * eps[T-1]` at the first step only, because that
+part of the first error is already known given the draw. Intervals, cumulative paths,
+`ForecastDraws`, backtests and batches use these paths unchanged.
+
+The `"ma1"` sampler is different from the default one. It integrates the states out
+with a square-root Kalman filter on the state augmented by `eps`, which keeps its
+precision when some variances are many orders of magnitude below others (within the
+limits under "Precision limits" below), and updates the three variances and `theta` one
+at a time with slice steps on that marginal likelihood. Each retained draw then samples the terminal state and `eps[T-1]` jointly.
+`sampler_stats["sampler"]` names which ran. Every slice step runs the filter over the
+whole series several times, while the default's sweep is one pass of FFBS, whose cost
+grows faster with the period. Which is faster depends on the priors and the data as
+well as the period, because they set how many filter passes each slice step takes. These
+timings are for one setting only: series simulated with `theta` 0.4, priors
+`InverseGamma(2, 0.01)`, `(2, 0.001)` and `(2, 0.1)` on the three variances, the default
+`theta` prior, `initial_level_variance=10`, and 4 chains of 300 warmup and 500 draws
+(median of three fits, wall clock on a heavily shared machine, so rough). The MA(1) fit
+against the default took:
+
+| Period | 200 points | 1000 points |
+|---|---|---|
+| 4 | 0.77 s against 0.21 s | 3.82 s against 0.98 s |
+| 12 | 2.45 s against 2.23 s | 12.87 s against 11.21 s |
+| 24 | 4.39 s against 11.04 s | 25.55 s against 54.36 s |
+
+`benchmarks/seasonal_ma1_validation.py` fits 24 simulated series (`theta` of -0.6, 0,
+0.4 and 0.8, 200 and 1000 points, three seeds, each series from its own random
+stream) with 4 chains of 300 warmup and 500 draws. The central 90% intervals covered
+the truth in 22 of 24 fits for `theta`, `level_variance` and `observation_variance`,
+and in 18 for `seasonal_variance`, whose `InverseGamma(2, 0.001)` prior has its mode
+at 0.00033 against a true 0.005; the benchmark did not separate prior pull from other
+causes. Mixing was slowest at `theta` -0.6, where `theta` and `observation_variance`
+had bulk ESS of 148 to 497 of 2000 draws and R-hat up to 1.032 and 1.028, enough to
+raise the fit's R-hat warning. At the other three values every parameter's R-hat was
+at most 1.010 and its bulk ESS at least 466. The same series fitted with `"iid"` gave
+level variance R-hat of 1.023 to 1.592 and seasonal variance R-hat of 1.069 to 1.483.
+Treat an R-hat warning on `theta` as real and run longer chains.
+
+The same script checks forecasts. With every parameter and the initial state drawn
+from the model's own prior, 600 series of 120 points, the pointwise 90% interval
+covered 0.910, 0.902, 0.895 and 0.917 of the next four values (Monte Carlo standard
+error 0.012). That checks calibration averaged over the prior; an interval that
+ignored the data entirely would pass it too, so it says nothing about sharpness. On
+400 series each with fixed `theta` of 0.8, -0.6 and 0.4 and the recovery check's
+priors, the two options covered 0.848 to 0.912 across the horizons, with standard
+errors of 0.014 to 0.018; most figures were below the nominal 0.90, and the lowest,
+MA(1) at `theta` 0.8 and the third step, was 2.9 standard errors below it. The two
+options were scored on the same series, and the script does not compute a paired
+comparison, so these numbers do not show either option covering better. At `theta`
+0.8 the MA(1) one-step interval was 10% narrower (mean width 2.33 against 2.60).
+
+Limitations: `"ma1"` cannot be combined with `exog`, in `fit` or `fit_batch`, because
+the regression extension assumes independent errors. Only one lag is supported. A fit
+needs at least three observed values, two of them neighbors: errors two or more steps
+apart share no `eps`, so when every observed value is isolated by missing ones the
+likelihood is the same at `theta` and `-theta`, and the fit raises `ValueError`. A series
+with only one neighboring pair is accepted, but nothing here shows that one pair, or a
+few, identify `theta`; compare its posterior with its prior. With
+`theta` near -1 or 1 the error process is close to non-invertible and `theta` is weakly
+identified. Draws always lie strictly inside (-1, 1), and the default prior, which is
+zero at -1 and 1, keeps them away from both.
+
+Precision limits. The filter and the forecast work in double precision, and three cases
+lose it.
+
+- Variances far below the initial ones, with part of the state unobserved. When the
+  level, seasonal and observation variances are roughly 27 or more orders of magnitude
+  below `initial_level_variance` and `initial_seasonal_variance`, and the observed
+  values leave some combination of the level and seasonal states unobserved (for
+  example, only some phases of the cycle are ever observed), rounding in the filter acts
+  like a spurious observation of that combination. With period 4, the series
+  `[0, 0, nan, nan]` repeated four times, the default initial variances, all three
+  variances fixed at 1e-40 and `theta` 0.5, the filter's log likelihood is 248.21
+  against 258.45 from exact rational arithmetic. It agrees to 1e-11 at variances of
+  1e-20 and is off by 0.026 at 1e-30. With period 7, initial variances of 1e20 and the series
+  `[0, 0, nan, nan, nan, nan, nan]` repeated three times, the error is 3.7 at variances
+  of 1e-13, 0.17 at 1e-11, 0.002 at 1e-9 and 3e-5 at 1e-7. A fit then understates the
+  uncertainty in the unobserved combination. The fit below gives the terminal level a
+  posterior standard deviation of about 0.00006, where exact conditioning at variances
+  of 1e-40 gives 1.80:
+
+  ```python
+  ig = rmc.InverseGammaPrior(4.0, 3e-40)
+  model = rmc.BayesianSeasonalLocalLevel(4, ig, ig, ig, observation_noise="ma1")
+  y = np.array([0.0, 0.0, np.nan, np.nan] * 4)
+  fit = model.fit(y, chains=1, warmup=1000, draws=1000, seed=16)
+  print(fit.get_samples_2d()["terminal_level"].std())
+  ```
+
+- Shocks below the state's rounding step. Forecast paths add each step's level and
+  seasonal shocks to the simulated state, and a shock smaller than the state's last
+  digit disappears. With period 3, `[0, 0, nan]` repeated four times and the priors
+  above, every one-step level draw equaled its terminal level and every one-step level
+  plus seasonal effect was exactly 0, so the 90% observation interval, about
+  [-1.5, 1.5] x 1e-20, reflects only the noise. The forecast code is shared by both
+  options.
+- Data far from `initial_level`. The filter measures the level from `initial_level`: it
+  subtracts it from each observation before anything else and adds it back to the
+  terminal level, so moving the data and `initial_level` together does not change the
+  likelihood. Data far from `initial_level` lose the digits that distance costs, so set
+  it near the data.
+
 All specialized fits expose `summary()`, `diagnostics()`, `warnings()`, and
 `sampler_stats`. Hamiltonian divergences and acceptance are unavailable for Gibbs/FFBS
 and exact conjugate sampling, and `warnings()` reports the divergence, E-BFMI and
@@ -821,6 +983,7 @@ cells. Check those variances with longer chains, then leave the record out with
 | `StructuralModel` trend component | damping 1: level 1.063 to 2.587, slope 1.063 to 1.415; damping 0.9: level 1.080 to 2.387, slope 1.082 to 1.882 | yes, in the configuration measured: both state variances and the observation variance inferred, Gaussian observations, and damping from 0.9 to 1 |
 | `BayesianSeasonalLocalLevel` | level 1.011 to 1.282, seasonal 1.031 to 1.595 | yes |
 | `BayesianSeasonalLocalLevel` with `exog` | level 1.012 to 1.221, seasonal 1.034 to 1.423 | yes |
+| `BayesianSeasonalLocalLevel` with `observation_noise="ma1"`, simulated with `theta` 0.4 | level 1.000 to 1.006, seasonal 1.002 to 1.004, observation 1.001 to 1.005, `ma_coefficient` 1.002 to 1.009, with the states integrated out | no |
 | `BayesianLocalLevel` | process 1.004 to 1.171, above 1.01 in seven of its eight distinct settings | no |
 
 The local level has one state variance, so its balanced and near-zero second variance

@@ -92,6 +92,7 @@ __all__ = [
     "ReconciledForecast",
     "RunoffFit",
     "ScenarioForecast",
+    "ShiftedBetaPrior",
     "SquaredLoss",
     "StateSpaceError",
     "StructuralComponent",

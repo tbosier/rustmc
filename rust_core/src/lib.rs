@@ -37,6 +37,7 @@ pub(crate) mod progress;
 pub mod reconciliation;
 pub mod runoff;
 pub mod sampler;
+mod seasonal_ma1;
 pub mod seeding;
 pub mod state_space;
 pub mod structural;
