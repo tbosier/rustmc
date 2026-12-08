@@ -3,9 +3,12 @@
 //! Both kernels adapt the same way: a windowed schedule after Stan's decides
 //! when the metric is re-estimated, Nesterov dual averaging tunes the step
 //! size throughout warmup, and every metric update is followed by a fresh
-//! step-size search under the new geometry. Keeping one implementation means
-//! the two kernels cannot drift apart.
+//! step-size search under the new geometry. Under the gradient-based
+//! metrics nutpie's schedule replaces the windows, and only the first
+//! metric update is followed by a search (see `crate::gradient_metric`).
+//! Keeping one implementation means the two kernels cannot drift apart.
 
+use crate::gradient_metric::{self, GradientAdaptation};
 use crate::graph::Graph;
 use crate::mass_matrix::{MassMatrix, MassMatrixAccumulator, MetricKind};
 use crate::target::GradientEvaluator;
@@ -181,12 +184,19 @@ pub(crate) struct WarmupAdapter {
     dual: DualAveraging,
     accumulator: MassMatrixAccumulator,
     workspace: StepSizeWorkspace,
+    /// Under a gradient-based metric, its schedule and estimates, which
+    /// replace the Stan windows.
+    gradient: Option<GradientAdaptation>,
 }
 
 impl WarmupAdapter {
     /// The adapter for a chain starting at `q` under `mass`, and the step
     /// size of its first transition: `requested_step_size` when it is
     /// positive, and otherwise the result of a step-size search from `q`.
+    ///
+    /// Under a gradient-based metric with any warmup, `mass` is first
+    /// replaced by that metric's initial value from the gradient at `q`,
+    /// and the search runs under it.
     ///
     /// Dual averaging is centred on that resolved step, so it never sees the
     /// 0 that asks for a search.
@@ -199,17 +209,23 @@ impl WarmupAdapter {
         metric: MetricKind,
         evaluator: &mut impl GradientEvaluator,
         q: &[f64],
-        mass: &MassMatrix,
+        mass: &mut MassMatrix,
         rng: &mut ChaCha8Rng,
         scratch: &mut [f64],
     ) -> (Self, f64) {
+        let gradient = (metric.uses_gradients() && num_warmup > 0).then(|| {
+            evaluator.compute(graph, q);
+            let grad = evaluator.gradient().to_vec();
+            *mass = gradient_metric::initial_metric(&grad);
+            GradientAdaptation::new(metric, num_warmup, q, &grad)
+        });
         let mut workspace = StepSizeWorkspace::new(graph.param_count);
         let step_size = if requested_step_size > 0.0 {
             requested_step_size
         } else {
             find_reasonable_step_size(graph, evaluator, q, 1.0, mass, rng, &mut workspace, scratch)
         };
-        let adapter = Self::with_workspace(
+        let mut adapter = Self::with_workspace(
             graph,
             num_warmup,
             target_accept,
@@ -217,6 +233,10 @@ impl WarmupAdapter {
             metric,
             workspace,
         );
+        if gradient.is_some() {
+            adapter.windows.clear();
+            adapter.gradient = gradient;
+        }
         (adapter, step_size)
     }
 
@@ -243,6 +263,7 @@ impl WarmupAdapter {
             ),
             workspace,
             windows,
+            gradient: None,
         }
     }
 
@@ -255,6 +276,7 @@ impl WarmupAdapter {
         iter: usize,
         accept_stat: f64,
         q: &[f64],
+        grad: &[f64],
         graph: &Graph,
         evaluator: &mut impl GradientEvaluator,
         mass: &mut MassMatrix,
@@ -262,6 +284,24 @@ impl WarmupAdapter {
         scratch: &mut [f64],
     ) -> f64 {
         let mut step_size = self.dual.update(accept_stat);
+        if let Some(gradient) = self.gradient.as_mut() {
+            // Only the first metric update searches again and restarts dual
+            // averaging; later ones, after every draw, leave it running.
+            if gradient.after_transition(iter, q, grad, mass) == Some(true) {
+                step_size = find_reasonable_step_size(
+                    graph,
+                    evaluator,
+                    q,
+                    step_size,
+                    mass,
+                    rng,
+                    &mut self.workspace,
+                    scratch,
+                );
+                self.dual.restart(step_size);
+            }
+            return self.finish(iter, step_size);
+        }
         if let Some(&(start, end)) = self.windows.get(self.next_window) {
             if (start..end).contains(&iter) {
                 self.accumulator.update(q);
@@ -614,6 +654,7 @@ mod tests {
                 iter,
                 0.8,
                 &q,
+                &[0.0],
                 &graph,
                 &mut evaluator,
                 &mut mass,

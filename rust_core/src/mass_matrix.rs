@@ -17,8 +17,13 @@ fn auto_window_can_be_dense(window_len: usize, dim: usize) -> bool {
 const REGULARIZATION_WEIGHT: f64 = 5.0;
 const BASE_JITTER: f64 = 1e-3;
 
-/// How warmup estimates the metric of a parameter block with more than one
-/// element. Scalar parameters always get a scalar metric.
+/// How warmup estimates the metric.
+///
+/// `Auto`, `Diagonal` and `Dense` estimate the metric of each parameter
+/// block from the draws in Stan's doubling windows, and give scalar
+/// parameters a scalar metric. `FisherDiagonal` and `LowRank` estimate one
+/// metric over every coordinate from the draws and the gradients at them
+/// together, on nutpie's schedule (see `crate::gradient_metric`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MetricKind {
     /// Diagonal, except that a vector parameter of at most 512 elements gets a
@@ -44,19 +49,133 @@ pub enum MetricKind {
     /// parameters, there is no correlation across parameters or between
     /// scalar parameters.
     Dense,
+    /// A diagonal metric whose variance for coordinate `i` is
+    /// `sqrt(var(x_i) / var(g_i))`, from the draws `x` and the gradients `g`
+    /// of the log density at them, clamped to `[1e-20, 1e20]`: the diagonal
+    /// scaling that minimizes the sample Fisher divergence from the scaled
+    /// target to a standard normal (Seyboldt, Carlson and Carpenter,
+    /// arXiv:2603.18845), nutpie's default. For a Gaussian
+    /// with diagonal covariance it is exact from a few draws, where the
+    /// variance of the draws alone needs many. Warmup follows nutpie's
+    /// schedule: the metric starts at `1 / |g|` from the initial gradient and
+    /// is re-estimated after every draw, from windows of 10 draws in the
+    /// first 30% of warmup and then of 80 draws or more, each half again as
+    /// long as the last; the last 15% of warmup adapts only the step size.
+    /// It covers every coordinate, scalar or not, so it applies to custom
+    /// targets too.
+    FisherDiagonal,
+    /// The `FisherDiagonal` scale `S` with a low-rank correction across all
+    /// coordinates, nutpie's `adaptation="low_rank"`: the inverse metric is
+    /// `S (I + U (Lambda - I) U^T) S` for orthonormal directions `U` with
+    /// eigenvalues `Lambda`. The directions are eigenvectors of the
+    /// geometric mean of the scaled draws' covariance and the inverse of the
+    /// scaled gradients' covariance, within the span of the window's draws
+    /// and gradients, kept when their eigenvalue lies outside `[1 / c, c]`;
+    /// see [`LowRankSettings`]. Applying the metric in a leapfrog step costs
+    /// O(d (k + 1)) for `k` kept directions, which is below the O(d^2) of a
+    /// dense metric while `k` is small; without a rank cap `k` can reach
+    /// `min(d, 2n - 2)`, the dimension of the span of `n` centered draws
+    /// and their gradients. This is the metric's share; the gradient is on
+    /// top. Kept eigenvalues are clamped to `[1e-10, 1e10]`.
+    /// Re-estimating it, every 20 draws and at each window switch, takes a
+    /// few symmetric eigendecompositions of size `min(d, 2n)` for a window of
+    /// `n` draws, and warmup keeps the window's draws and gradients in
+    /// memory. Same schedule as `FisherDiagonal`.
+    LowRank(LowRankSettings),
+}
+
+/// Parameters of [`MetricKind::LowRank`]. The defaults are nutpie's.
+#[derive(Debug, Clone, Copy)]
+pub struct LowRankSettings {
+    /// Most directions the correction keeps, those whose eigenvalues are
+    /// furthest from 1 on a log scale. `None`, the default as in nutpie,
+    /// keeps every direction past the cutoff: at most `min(d, 2n - 2)` for a
+    /// window of `n` draws.
+    pub max_rank: Option<usize>,
+    /// The cutoff `c`: a direction is kept when its eigenvalue `lambda`
+    /// satisfies `lambda > c` or `lambda < 1 / c`. Must be a finite number
+    /// above 1. Default 2.
+    pub eigenvalue_cutoff: f64,
+    /// The ridge `gamma`: the scaled draws' and gradients' sums of squares
+    /// `P P^T` in the window's subspace enter as `I + P P^T / gamma`, which
+    /// keeps both positive definite when the window has fewer draws than
+    /// dimensions. Must be finite and positive. Default 1e-5.
+    pub gamma: f64,
+}
+
+impl Default for LowRankSettings {
+    fn default() -> Self {
+        Self {
+            max_rank: None,
+            eigenvalue_cutoff: 2.0,
+            gamma: 1e-5,
+        }
+    }
+}
+
+/// Settings compare by their bits, so that [`MetricKind`] stays `Eq`.
+impl PartialEq for LowRankSettings {
+    fn eq(&self, other: &Self) -> bool {
+        self.max_rank == other.max_rank
+            && self.eigenvalue_cutoff.to_bits() == other.eigenvalue_cutoff.to_bits()
+            && self.gamma.to_bits() == other.gamma.to_bits()
+    }
+}
+
+impl Eq for LowRankSettings {}
+
+impl LowRankSettings {
+    /// Refuse settings the estimator cannot use: a cutoff that is not a
+    /// finite number above 1, a `gamma` that is not finite and positive, or
+    /// a rank cap of 0.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.eigenvalue_cutoff.is_finite() && self.eigenvalue_cutoff > 1.0) {
+            return Err(format!(
+                "the low-rank eigenvalue cutoff must be a finite number above 1, not {}",
+                self.eigenvalue_cutoff
+            ));
+        }
+        if !(self.gamma.is_finite() && self.gamma > 0.0) {
+            return Err(format!(
+                "the low-rank ridge gamma must be finite and positive, not {}",
+                self.gamma
+            ));
+        }
+        if self.max_rank == Some(0) {
+            return Err("the low-rank rank cap must be at least 1".into());
+        }
+        Ok(())
+    }
 }
 
 impl MetricKind {
-    /// Parse the user-facing spelling: `"auto"`, `"diag"` or `"dense"`.
+    /// Parse the user-facing spelling: `"auto"`, `"diag"`, `"dense"`,
+    /// `"fisher_diag"` or `"low_rank"` (with [`LowRankSettings::default`]).
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
             "auto" => Ok(Self::Auto),
             "diag" | "diagonal" => Ok(Self::Diagonal),
             "dense" => Ok(Self::Dense),
+            "fisher_diag" => Ok(Self::FisherDiagonal),
+            "low_rank" => Ok(Self::LowRank(LowRankSettings::default())),
             _ => Err(format!(
-                "metric must be 'auto', 'diag' or 'dense', not '{name}'"
+                "metric must be 'auto', 'diag', 'dense', 'fisher_diag' or 'low_rank', not '{name}'"
             )),
         }
+    }
+
+    /// Check the settings a metric carries; only `LowRank` has any.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::LowRank(settings) => settings.validate(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether warmup estimates this metric from gradients as well as
+    /// draws, on nutpie's schedule rather than Stan's windows.
+    pub(crate) fn uses_gradients(&self) -> bool {
+        matches!(self, Self::FisherDiagonal | Self::LowRank(_))
     }
 }
 
@@ -73,6 +192,138 @@ impl std::str::FromStr for MetricKind {
 pub struct MassMatrix {
     dim: usize,
     blocks: Vec<MassBlock>,
+    /// Under [`MetricKind::LowRank`], the metric over every coordinate, which
+    /// replaces `blocks`.
+    low_rank: Option<LowRankMetric>,
+}
+
+/// An inverse metric (position covariance) over every coordinate of the form
+/// `Sigma = S (I + U (Lambda - I) U^T) S`: a diagonal scale `S` and a
+/// correction along `k` orthonormal directions `U` (the columns of an
+/// orthonormal `d x k` matrix) with eigenvalues `Lambda`. Every sampling
+/// operation costs O(d (k + 1)).
+#[derive(Debug, Clone)]
+pub(crate) struct LowRankMetric {
+    /// `S`: the square roots of the diagonal variances.
+    pub(crate) scale: Vec<f64>,
+    /// `U^T`, row-major `k x d`: row `j` is the unit vector `u_j`.
+    pub(crate) vectors: Vec<f64>,
+    /// `Lambda`, one positive eigenvalue per vector.
+    pub(crate) values: Vec<f64>,
+}
+
+impl LowRankMetric {
+    /// The metric with diagonal `variances` and the correction along the rows
+    /// of `vectors` (`values.len()` rows of `variances.len()` entries, assumed
+    /// orthonormal) with eigenvalues `values`.
+    pub(crate) fn new(variances: &[f64], vectors: Vec<f64>, values: Vec<f64>) -> Self {
+        debug_assert_eq!(vectors.len(), values.len() * variances.len());
+        debug_assert!(values.iter().all(|v| v.is_finite() && *v > 0.0));
+        Self {
+            scale: variances.iter().map(|v| v.sqrt()).collect(),
+            vectors,
+            values,
+        }
+    }
+
+    fn dim(&self) -> usize {
+        self.scale.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rank(&self) -> usize {
+        self.values.len()
+    }
+
+    fn vector(&self, j: usize) -> &[f64] {
+        let d = self.dim();
+        &self.vectors[j * d..(j + 1) * d]
+    }
+
+    /// `p ~ N(0, Sigma^-1)`. With `B = S^-1 (I + U (Lambda^-1/2 - I) U^T)`,
+    /// `B B^T = S^-1 (I + U (Lambda^-1 - I) U^T) S^-1 = Sigma^-1` because the
+    /// columns of `U` are orthonormal, so `p = B z` for `z ~ N(0, I)`.
+    fn sample_momentum_into<R: Rng + ?Sized>(
+        &self,
+        rng: &mut R,
+        momentum: &mut [f64],
+        scratch: &mut [f64],
+    ) {
+        let d = self.dim();
+        let z = &mut scratch[..d];
+        for value in z.iter_mut() {
+            *value = StandardNormal.sample(rng);
+        }
+        momentum.copy_from_slice(z);
+        for (j, &lambda) in self.values.iter().enumerate() {
+            let u = self.vector(j);
+            let coefficient = (lambda.sqrt().recip() - 1.0) * dot(u, z);
+            for (p, &u_i) in momentum.iter_mut().zip(u) {
+                *p += coefficient * u_i;
+            }
+        }
+        for (p, &s) in momentum.iter_mut().zip(&self.scale) {
+            *p /= s;
+        }
+    }
+
+    /// `Sigma p = S (p' + U (Lambda - I) U^T p')` with `p' = S p`.
+    fn velocity_into(&self, momentum: &[f64], out: &mut [f64], scratch: &mut [f64]) {
+        let d = self.dim();
+        let scaled = &mut scratch[..d];
+        for ((value, &p), &s) in scaled.iter_mut().zip(momentum).zip(&self.scale) {
+            *value = p * s;
+        }
+        out.copy_from_slice(scaled);
+        for (j, &lambda) in self.values.iter().enumerate() {
+            let u = self.vector(j);
+            let coefficient = (lambda - 1.0) * dot(u, scaled);
+            for (v, &u_i) in out.iter_mut().zip(u) {
+                *v += coefficient * u_i;
+            }
+        }
+        for (v, &s) in out.iter_mut().zip(&self.scale) {
+            *v *= s;
+        }
+    }
+
+    /// `p^T Sigma p / 2 = (|p'|^2 + sum_j (lambda_j - 1) (u_j^T p')^2) / 2`.
+    fn kinetic_energy(&self, momentum: &[f64], scratch: &mut [f64]) -> f64 {
+        let d = self.dim();
+        let scaled = &mut scratch[..d];
+        for ((value, &p), &s) in scaled.iter_mut().zip(momentum).zip(&self.scale) {
+            *value = p * s;
+        }
+        let mut twice = dot(scaled, scaled);
+        for (j, &lambda) in self.values.iter().enumerate() {
+            let projection = dot(self.vector(j), scaled);
+            twice += (lambda - 1.0) * projection * projection;
+        }
+        0.5 * twice
+    }
+
+    /// `Sigma` written out, row-major `d x d`; for reporting only.
+    pub(crate) fn covariance(&self) -> Vec<f64> {
+        let d = self.dim();
+        let mut cov = vec![0.0; d * d];
+        for i in 0..d {
+            cov[i * d + i] = 1.0;
+        }
+        for (j, &lambda) in self.values.iter().enumerate() {
+            let u = self.vector(j);
+            for a in 0..d {
+                for b in 0..d {
+                    cov[a * d + b] += (lambda - 1.0) * u[a] * u[b];
+                }
+            }
+        }
+        for a in 0..d {
+            for b in 0..d {
+                cov[a * d + b] *= self.scale[a] * self.scale[b];
+            }
+        }
+        cov
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +461,7 @@ impl MassMatrix {
         Self {
             dim: graph.param_count,
             blocks,
+            low_rank: None,
         }
     }
 
@@ -222,6 +474,9 @@ impl MassMatrix {
         debug_assert_eq!(momentum.len(), self.dim);
         debug_assert!(scratch.len() >= self.dim);
 
+        if let Some(metric) = &self.low_rank {
+            return metric.sample_momentum_into(rng, momentum, scratch);
+        }
         for block in &self.blocks {
             block.sample_momentum_into(rng, momentum, scratch);
         }
@@ -232,6 +487,9 @@ impl MassMatrix {
         debug_assert_eq!(out.len(), self.dim);
         debug_assert!(scratch.len() >= self.dim);
 
+        if let Some(metric) = &self.low_rank {
+            return metric.velocity_into(momentum, out, scratch);
+        }
         for block in &self.blocks {
             block.velocity_into(momentum, out, scratch);
         }
@@ -241,6 +499,9 @@ impl MassMatrix {
         debug_assert_eq!(momentum.len(), self.dim);
         debug_assert!(scratch.len() >= self.dim);
 
+        if let Some(metric) = &self.low_rank {
+            return metric.kinetic_energy(momentum, scratch);
+        }
         let mut ke = 0.0f64;
         for block in &self.blocks {
             ke += block.kinetic_energy(momentum, scratch);
@@ -254,6 +515,11 @@ impl MassMatrix {
         debug_assert_eq!(left_p.len(), self.dim);
         debug_assert_eq!(right_p.len(), self.dim);
 
+        if self.low_rank.is_some() {
+            // The same criterion: the metric cancels from delta_q^T p.
+            let (dot_left, dot_right) = uturn_terms(0..self.dim, left_q, left_p, right_q, right_p);
+            return dot_left < 0.0 || dot_right < 0.0;
+        }
         let mut dot_left = 0.0f64;
         let mut dot_right = 0.0f64;
         for block in &self.blocks {
@@ -290,6 +556,7 @@ impl MassMatrix {
                     variances: variances.to_vec(),
                 },
             }],
+            low_rank: None,
         })
     }
 
@@ -326,6 +593,7 @@ impl MassMatrix {
                 len: dim,
                 kind: BlockKind::Dense { chol },
             }],
+            low_rank: None,
         })
     }
 
@@ -333,10 +601,63 @@ impl MassMatrix {
         self.dim
     }
 
+    /// The metric `metric` over every coordinate.
+    pub(crate) fn from_low_rank(metric: LowRankMetric) -> Self {
+        Self {
+            dim: metric.dim(),
+            blocks: Vec::new(),
+            low_rank: Some(metric),
+        }
+    }
+
+    /// One variance per coordinate: the diagonal of the inverse metric, except
+    /// that for a low-rank metric it is the diagonal scale `S^2` alone,
+    /// without the correction, which is what its estimator falls back to.
+    pub(crate) fn diagonal_variances(&self) -> Vec<f64> {
+        if let Some(metric) = &self.low_rank {
+            return metric.scale.iter().map(|s| s * s).collect();
+        }
+        let mut variances = vec![1.0; self.dim];
+        for block in &self.blocks {
+            match &block.kind {
+                BlockKind::Scalar { variance } => variances[block.start] = *variance,
+                BlockKind::Diagonal { variances: values } => {
+                    variances[block.start..block.start + block.len].copy_from_slice(values)
+                }
+                BlockKind::Dense { chol } => {
+                    let n = block.len;
+                    for i in 0..n {
+                        variances[block.start + i] =
+                            chol[i * n..i * n + i + 1].iter().map(|l| l * l).sum();
+                    }
+                }
+            }
+        }
+        variances
+    }
+
     /// Experimental, for `benchmarks/adaptation_attribution.py`: the inverse
     /// metric block by block, a dense block as its covariance `L L^T`.
     #[doc(hidden)]
     pub fn inverse_metric_blocks(&self) -> Vec<InverseMetricBlock> {
+        if let Some(metric) = &self.low_rank {
+            if metric.values.is_empty() {
+                return vec![InverseMetricBlock {
+                    start: 0,
+                    len: self.dim,
+                    dense: false,
+                    values: metric.scale.iter().map(|s| s * s).collect(),
+                }];
+            }
+            // Written out as one dense block, at O(d^2) memory: this is for
+            // inspection, not for sampling.
+            return vec![InverseMetricBlock {
+                start: 0,
+                len: self.dim,
+                dense: true,
+                values: metric.covariance(),
+            }];
+        }
         self.blocks
             .iter()
             .map(|block| match &block.kind {
@@ -399,6 +720,11 @@ impl MassMatrixAccumulator {
 
     /// An accumulator for one adaptation window of `window_len` draws.
     ///
+    /// It sees positions only, so it estimates [`MetricKind::FisherDiagonal`]
+    /// and [`MetricKind::LowRank`], which also need gradients, as
+    /// [`MetricKind::Diagonal`]; the samplers estimate those with
+    /// `crate::gradient_metric` instead.
+    ///
     /// The window length is known when the window opens, so under
     /// [`MetricKind::Auto`] which blocks may become dense is settled here, and
     /// a block that will be diagonal never pays for the O(d²) cross products.
@@ -422,7 +748,11 @@ impl MassMatrixAccumulator {
             let dense = span.len > 1
                 && span.len <= DENSE_BLOCK_MAX_DIM
                 && match kind {
-                    MetricKind::Diagonal => false,
+                    // Positions alone cannot estimate the gradient-based
+                    // metrics; see `for_warmup_window`.
+                    MetricKind::Diagonal | MetricKind::FisherDiagonal | MetricKind::LowRank(_) => {
+                        false
+                    }
                     MetricKind::Dense => true,
                     MetricKind::Auto => auto_window_can_be_dense(window_len, span.len),
                 };
@@ -457,7 +787,11 @@ impl MassMatrixAccumulator {
             .map(|block| block.start + block.len)
             .max()
             .unwrap_or(0);
-        MassMatrix { dim, blocks }
+        MassMatrix {
+            dim,
+            blocks,
+            low_rank: None,
+        }
     }
 }
 
@@ -556,20 +890,37 @@ impl MassBlock {
         right_q: &[f64],
         right_p: &[f64],
     ) -> (f64, f64) {
-        // In whitened canonical coordinates z=L^-1 q and p_z=L^T p,
-        // delta_z^T p_z = delta_q^T p: the constant metric cancels.
-        // Using velocity here distorts the turning direction and can cause
-        // dense-metric trajectories to run to maximum tree depth.
-        let mut dot_left = 0.0f64;
-        let mut dot_right = 0.0f64;
-        for offset in 0..self.len {
-            let index = self.start + offset;
-            let delta = right_q[index] - left_q[index];
-            dot_left += delta * left_p[index];
-            dot_right += delta * right_p[index];
-        }
-        (dot_left, dot_right)
+        uturn_terms(
+            self.start..self.start + self.len,
+            left_q,
+            left_p,
+            right_q,
+            right_p,
+        )
     }
+}
+
+/// `delta_q^T p` at each end of a trajectory, over the coordinates `range`.
+///
+/// In whitened canonical coordinates z=L^-1 q and p_z=L^T p,
+/// delta_z^T p_z = delta_q^T p: the constant metric cancels.
+/// Using velocity here distorts the turning direction and can cause
+/// dense-metric trajectories to run to maximum tree depth.
+fn uturn_terms(
+    range: std::ops::Range<usize>,
+    left_q: &[f64],
+    left_p: &[f64],
+    right_q: &[f64],
+    right_p: &[f64],
+) -> (f64, f64) {
+    let mut dot_left = 0.0f64;
+    let mut dot_right = 0.0f64;
+    for index in range {
+        let delta = right_q[index] - left_q[index];
+        dot_left += delta * left_p[index];
+        dot_right += delta * right_p[index];
+    }
+    (dot_left, dot_right)
 }
 
 impl AccumulatorBlock {
@@ -1211,6 +1562,94 @@ mod tests {
         assert_close(energy / draws as f64, 1.0, 0.02);
     }
 
+    /// A low-rank metric in three dimensions with one direction, and its
+    /// covariance written out by hand.
+    fn small_low_rank() -> (MassMatrix, [f64; 9]) {
+        // u = (1, 2, 2) / 3, lambda = 9, variances (4, 1, 0.25), so
+        // Sigma = S (I + 8 u u^T) S with S = diag(2, 1, 0.5).
+        let u = [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+        let s = [2.0, 1.0, 0.5];
+        let mut cov = [0.0; 9];
+        for a in 0..3 {
+            for b in 0..3 {
+                let inner = if a == b { 1.0 } else { 0.0 } + 8.0 * u[a] * u[b];
+                cov[a * 3 + b] = s[a] * inner * s[b];
+            }
+        }
+        let metric = LowRankMetric::new(&[4.0, 1.0, 0.25], u.to_vec(), vec![9.0]);
+        let mass = MassMatrix {
+            dim: 3,
+            blocks: Vec::new(),
+            low_rank: Some(metric),
+        };
+        (mass, cov)
+    }
+
+    #[test]
+    fn low_rank_operations_share_the_same_inverse_mass_metric() {
+        let (mass, cov) = small_low_rank();
+        let mut scratch = [0.0; 3];
+        let p = [0.5, -1.0, 2.0];
+        // Velocity Sigma p and kinetic energy p^T Sigma p / 2 against the
+        // written-out covariance.
+        let mut velocity = [0.0; 3];
+        mass.velocity_into(&p, &mut velocity, &mut scratch);
+        let mut energy = 0.0;
+        for a in 0..3 {
+            let expected: f64 = (0..3).map(|b| cov[a * 3 + b] * p[b]).sum();
+            assert_close(velocity[a], expected, 1e-12);
+            energy += 0.5 * p[a] * expected;
+        }
+        assert_close(mass.kinetic_energy(&p, &mut scratch), energy, 1e-12);
+        let reported = &mass.inverse_metric_blocks()[0];
+        assert!(reported.dense);
+        for (value, expected) in reported.values.iter().zip(cov) {
+            assert_close(*value, expected, 1e-12);
+        }
+
+        // Momentum has covariance Sigma^-1, so Sigma^1/2 p is standard
+        // normal: E[p p^T] Sigma = I, checked entry by entry.
+        let mut rng = ChaCha8Rng::seed_from_u64(21);
+        let mut sampled = [0.0; 3];
+        let mut second = [0.0; 9];
+        let draws = 200_000;
+        for _ in 0..draws {
+            mass.sample_momentum_into(&mut rng, &mut sampled, &mut scratch);
+            for a in 0..3 {
+                for b in 0..3 {
+                    second[a * 3 + b] += sampled[a] * sampled[b] / draws as f64;
+                }
+            }
+        }
+        for a in 0..3 {
+            for b in 0..3 {
+                let product: f64 = (0..3).map(|k| second[a * 3 + k] * cov[k * 3 + b]).sum();
+                let expected = if a == b { 1.0 } else { 0.0 };
+                assert_close(product, expected, 0.03);
+            }
+        }
+        // The U-turn terms are the metric-free delta_q^T p. With
+        // p = (0.1, -1, 0) along delta_q = e_1, delta_q^T p is positive while
+        // delta_q^T Sigma p is negative, so this tells momentum from velocity.
+        let p = [0.1, -1.0, 0.0];
+        let mut v = [0.0; 3];
+        mass.velocity_into(&p, &mut v, &mut scratch);
+        assert!(v[0] < 0.0);
+        assert!(!mass.uturn(&[0.0; 3], &[1.0, 0.0, 0.0], &p, &p));
+        assert!(!mass.uturn(
+            &[0.0; 3],
+            &[1.0, 0.0, 0.0],
+            &[1.0, 0.0, 0.0],
+            &[1.0, 0.0, 0.0]
+        ));
+        assert!(mass.uturn(
+            &[0.0; 3],
+            &[1.0, 0.0, 0.0],
+            &[1.0, 0.0, 0.0],
+            &[-1.0, 0.0, 0.0]
+        ));
+    }
+
     #[test]
     fn scalar_block_uses_position_variance_as_inverse_mass_metric() {
         let block = MassBlock {
@@ -1523,7 +1962,35 @@ mod tests {
         assert_eq!(MetricKind::parse("auto"), Ok(MetricKind::Auto));
         assert_eq!(MetricKind::parse("diag"), Ok(MetricKind::Diagonal));
         assert_eq!(MetricKind::parse("dense"), Ok(MetricKind::Dense));
+        assert_eq!(
+            MetricKind::parse("fisher_diag"),
+            Ok(MetricKind::FisherDiagonal)
+        );
+        assert_eq!(
+            MetricKind::parse("low_rank"),
+            Ok(MetricKind::LowRank(LowRankSettings::default()))
+        );
         assert!(MetricKind::parse("unit").is_err());
+        assert!(MetricKind::parse("low-rank").is_err());
+        let bad = |settings: LowRankSettings| MetricKind::LowRank(settings).validate().is_err();
+        let default = LowRankSettings::default();
+        assert!(MetricKind::LowRank(default).validate().is_ok());
+        assert!(bad(LowRankSettings {
+            eigenvalue_cutoff: 1.0,
+            ..default
+        }));
+        assert!(bad(LowRankSettings {
+            eigenvalue_cutoff: f64::NAN,
+            ..default
+        }));
+        assert!(bad(LowRankSettings {
+            gamma: 0.0,
+            ..default
+        }));
+        assert!(bad(LowRankSettings {
+            max_rank: Some(0),
+            ..default
+        }));
         assert_eq!("diagonal".parse(), Ok(MetricKind::Diagonal));
         assert_eq!(
             "unit".parse::<MetricKind>(),

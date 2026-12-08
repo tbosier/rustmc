@@ -1,0 +1,1024 @@
+# 2026-12-07, 6aa0da3 plus the feat/low-rank-metric changes; arm64 Mac, 18 logical CPUs.
+# Command: for m in auto diag fisher_diag low_rank; do for off in 0 1 2 3 4 5 6 7; do RUSTMC_RECOVERY_METRIC=$m RUSTMC_RECOVERY_SEED_OFFSET=$off cargo test --release -p rustmc_core --test recovery_suite -- --nocapture --test-threads 1; done; done
+=== metric auto offset 0
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0023 (alpha), min bulk ESS 3143 (phi), min tail ESS 3077 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 109, target_accept 0.8: 179 divergences, max R-hat 1.0172 (tau), min bulk ESS 259 (tau), min tail ESS 123 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 113, target_accept 0.8: 776 divergences, max R-hat 1.0163 (y), min bulk ESS 186 (y), min tail ESS 46 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0014 (z_1), min bulk ESS 2471 (tau), min tail ESS 2482 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 101, target_accept 0.8: 0 divergences, max R-hat 1.0008 (mu), min bulk ESS 6428 (mu), min tail ESS 4887 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0014 (alpha), min bulk ESS 7571 (alpha), min tail ESS 5332 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0003 (beta), min bulk ESS 3620 (beta), min tail ESS 4229 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0003 (y), min bulk ESS 15022 (z), min tail ESS 10547 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0043 (mu_alpha), min bulk ESS 1173 (mu_alpha), min tail ESS 1800 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0032 (z_5), min bulk ESS 936 (mu_alpha), min tail ESS 1648 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0008 (alpha), min bulk ESS 4119 (beta), min tail ESS 4688 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0007 (beta[2]), min bulk ESS 9718 (beta[5]), min tail ESS 5966 (beta[0])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.08s
+=== metric auto offset 1
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0006 (alpha), min bulk ESS 3289 (phi), min tail ESS 3654 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 110, target_accept 0.8: 113 divergences, max R-hat 1.0046 (tau), min bulk ESS 516 (tau), min tail ESS 420 (tau)
+thread 'centered_eight_schools_reports_bad_geometry' (5301982) panicked at rust_core/tests/recovery_suite.rs:882:5:
+centered eight schools met the health standard the positive cases require (1.01 r_hat, 400 ESS), so nothing flagged the funnel: [("mu", 1.0035733832214637, 1963.950801908634, 2892.4540559106154), ("tau", 1.0046061140068199, 515.769867258356, 420.4745353499441), ("theta_0", 1.0026372759965692, 1766.3594975457088, 1002.1320781004538), ("theta_1", 1.0008630730532857, 3005.57048655294, 2955.7546234583024), ("theta_2", 1.0017905842430395, 2586.306872676192, 3785.875038405761), ("theta_3", 1.0015018559014512, 2751.290583521496, 5020.123178558835), ("theta_4", 1.0022957745239698, 1559.1748296169535, 1124.5243052524802), ("theta_5", 1.0030482106483127, 2972.9422611336063, 4117.045119678854), ("theta_6", 1.0017983645825548, 3382.0790307805696, 4610.009751652708), ("theta_7", 1.0042994370529026, 1361.141747842054, 1722.338065195277)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test centered_funnel_reports_bad_geometry ... seed 114, target_accept 0.8: 1137 divergences, max R-hat 1.0322 (y), min bulk ESS 243 (y), min tail ESS 172 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0020 (tau), min bulk ESS 2373 (tau), min tail ESS 2052 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0001 (mu), min bulk ESS 6792 (sigma), min tail ESS 5123 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0006 (sigma), min bulk ESS 7831 (alpha), min tail ESS 5645 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta), min bulk ESS 3582 (beta), min tail ESS 4159 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0004 (y), min bulk ESS 12133 (z), min tail ESS 9817 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0020 (z_10), min bulk ESS 1433 (mu_alpha), min tail ESS 1976 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 3 divergences, max R-hat 1.0041 (mu_alpha), min bulk ESS 835 (mu_alpha), min tail ESS 1008 (mu_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5302111) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 3 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0013 (beta), min bulk ESS 4135 (beta), min tail ESS 4490 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0024 (beta[3]), min bulk ESS 10901 (beta[1]), min tail ESS 5902 (beta[0])
+ok
+failures:
+failures:
+    centered_eight_schools_reports_bad_geometry
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric auto offset 2
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0028 (alpha), min bulk ESS 2617 (phi), min tail ESS 3011 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 111, target_accept 0.8: 344 divergences, max R-hat 1.1042 (tau), min bulk ESS 26 (tau), min tail ESS 10 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 115, target_accept 0.8: 734 divergences, max R-hat 1.0504 (y), min bulk ESS 113 (y), min tail ESS 122 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0035 (tau), min bulk ESS 2214 (tau), min tail ESS 1803 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0009 (sigma), min bulk ESS 6644 (sigma), min tail ESS 5113 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0014 (sigma), min bulk ESS 7490 (alpha), min tail ESS 5231 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0011 (beta), min bulk ESS 3714 (alpha), min tail ESS 4571 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0005 (z), min bulk ESS 12797 (z), min tail ESS 10123 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0042 (sigma_alpha), min bulk ESS 1470 (mu_alpha), min tail ESS 1804 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0081 (z_3), min bulk ESS 972 (mu_alpha), min tail ESS 1554 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0006 (alpha), min bulk ESS 3745 (alpha), min tail ESS 4038 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0012 (beta[0]), min bulk ESS 9804 (beta[1]), min tail ESS 6256 (beta[0])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.80s
+=== metric auto offset 3
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0017 (sigma), min bulk ESS 2970 (alpha), min tail ESS 3230 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 112, target_accept 0.8: 136 divergences, max R-hat 1.0041 (tau), min bulk ESS 330 (tau), min tail ESS 158 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 116, target_accept 0.8: 1263 divergences, max R-hat 1.0347 (y), min bulk ESS 102 (y), min tail ESS 28 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 113, target_accept 0.8: 1 divergences, max R-hat 1.0017 (tau), min bulk ESS 2142 (tau), min tail ESS 2472 (tau)
+thread 'eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean' (5302523) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test intercept_only_gaussian_recovers_location_and_scale ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0003 (mu), min bulk ESS 7041 (mu), min tail ESS 5310 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0019 (sigma), min bulk ESS 8333 (beta), min tail ESS 5214 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0006 (alpha), min bulk ESS 3777 (alpha), min tail ESS 4467 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0005 (z), min bulk ESS 13897 (z), min tail ESS 10417 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0023 (z_3), min bulk ESS 1432 (sigma_alpha), min tail ESS 1906 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0082 (z_3), min bulk ESS 984 (mu_alpha), min tail ESS 1548 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0008 (alpha), min bulk ESS 4045 (beta), min tail ESS 4497 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0006 (beta[0]), min bulk ESS 9451 (beta[3]), min tail ESS 5571 (beta[4])
+ok
+failures:
+failures:
+    eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.95s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric auto offset 4
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0010 (alpha), min bulk ESS 3174 (alpha), min tail ESS 3182 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 113, target_accept 0.8: 138 divergences, max R-hat 1.0045 (tau), min bulk ESS 624 (tau), min tail ESS 247 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 117, target_accept 0.8: 1043 divergences, max R-hat 1.0300 (y), min bulk ESS 177 (y), min tail ESS 83 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0020 (tau), min bulk ESS 2088 (tau), min tail ESS 2290 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0002 (sigma), min bulk ESS 6688 (mu), min tail ESS 5445 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0003 (beta), min bulk ESS 7180 (beta), min tail ESS 5862 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0010 (alpha), min bulk ESS 3550 (alpha), min tail ESS 4088 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0002 (z), min bulk ESS 14555 (y), min tail ESS 10792 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0022 (z_10), min bulk ESS 1516 (mu_alpha), min tail ESS 2233 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0063 (z_11), min bulk ESS 1121 (mu_alpha), min tail ESS 1808 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0013 (beta), min bulk ESS 3744 (beta), min tail ESS 4502 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta[1]), min bulk ESS 9670 (beta[0]), min tail ESS 6038 (beta[4])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.29s
+=== metric auto offset 5
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0014 (alpha), min bulk ESS 3066 (alpha), min tail ESS 3067 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 114, target_accept 0.8: 206 divergences, max R-hat 1.0183 (tau), min bulk ESS 411 (tau), min tail ESS 172 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 118, target_accept 0.8: 800 divergences, max R-hat 1.1012 (y), min bulk ESS 33 (y), min tail ESS 24 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0019 (z_0), min bulk ESS 2579 (tau), min tail ESS 2629 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0005 (mu), min bulk ESS 5353 (mu), min tail ESS 4811 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0007 (sigma), min bulk ESS 6421 (sigma), min tail ESS 5155 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0008 (beta), min bulk ESS 3459 (alpha), min tail ESS 3871 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 117, target_accept 0.8: 0 divergences, max R-hat 1.0004 (z), min bulk ESS 13357 (z), min tail ESS 10846 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0035 (mu_alpha), min bulk ESS 1324 (mu_alpha), min tail ESS 1928 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0044 (mu_alpha), min bulk ESS 968 (mu_alpha), min tail ESS 1510 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0004 (alpha), min bulk ESS 4178 (alpha), min tail ESS 4283 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta[4]), min bulk ESS 9154 (beta[0]), min tail ESS 6113 (beta[2])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.80s
+=== metric auto offset 6
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0021 (sigma), min bulk ESS 2778 (phi), min tail ESS 3006 (sigma)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 115, target_accept 0.8: 111 divergences, max R-hat 1.0114 (tau), min bulk ESS 564 (tau), min tail ESS 287 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 119, target_accept 0.8: 633 divergences, max R-hat 1.0157 (y), min bulk ESS 217 (y), min tail ESS 161 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0027 (tau), min bulk ESS 2310 (tau), min tail ESS 2466 (mu)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0013 (mu), min bulk ESS 6388 (mu), min tail ESS 4715 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0007 (alpha), min bulk ESS 7287 (sigma), min tail ESS 4994 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta), min bulk ESS 3606 (beta), min tail ESS 4338 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 118, target_accept 0.8: 0 divergences, max R-hat 1.0001 (z), min bulk ESS 12876 (z), min tail ESS 10245 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0023 (sigma_alpha), min bulk ESS 1419 (mu_alpha), min tail ESS 1994 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0030 (mu_alpha), min bulk ESS 951 (mu_alpha), min tail ESS 1518 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0012 (alpha), min bulk ESS 4285 (beta), min tail ESS 4433 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0007 (beta[1]), min bulk ESS 10415 (beta[2]), min tail ESS 6233 (beta[4])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.57s
+=== metric auto offset 7
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0016 (alpha), min bulk ESS 3063 (phi), min tail ESS 3364 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 116, target_accept 0.8: 175 divergences, max R-hat 1.0095 (tau), min bulk ESS 301 (tau), min tail ESS 107 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 120, target_accept 0.8: 772 divergences, max R-hat 1.0246 (y), min bulk ESS 225 (y), min tail ESS 168 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 117, target_accept 0.8: 0 divergences, max R-hat 1.0012 (mu), min bulk ESS 2761 (tau), min tail ESS 2259 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0006 (sigma), min bulk ESS 7019 (mu), min tail ESS 4932 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0005 (alpha), min bulk ESS 8144 (sigma), min tail ESS 6135 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0017 (beta), min bulk ESS 3296 (beta), min tail ESS 3786 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 119, target_accept 0.8: 0 divergences, max R-hat 1.0006 (z), min bulk ESS 14359 (z), min tail ESS 9818 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0025 (mu_alpha), min bulk ESS 1374 (mu_alpha), min tail ESS 1846 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0035 (z_8), min bulk ESS 967 (mu_alpha), min tail ESS 1746 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0004 (beta), min bulk ESS 4052 (beta), min tail ESS 4478 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0008 (beta[4]), min bulk ESS 8535 (beta[2]), min tail ESS 5857 (beta[2])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.37s
+=== metric diag offset 0
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0023 (alpha), min bulk ESS 3143 (phi), min tail ESS 3077 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 109, target_accept 0.8: 179 divergences, max R-hat 1.0172 (tau), min bulk ESS 259 (tau), min tail ESS 123 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 113, target_accept 0.8: 776 divergences, max R-hat 1.0163 (y), min bulk ESS 186 (y), min tail ESS 46 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0014 (z_1), min bulk ESS 2471 (tau), min tail ESS 2482 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 101, target_accept 0.8: 0 divergences, max R-hat 1.0008 (mu), min bulk ESS 6428 (mu), min tail ESS 4887 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0014 (alpha), min bulk ESS 7571 (alpha), min tail ESS 5332 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0003 (beta), min bulk ESS 3620 (beta), min tail ESS 4229 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0003 (y), min bulk ESS 15022 (z), min tail ESS 10547 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0043 (mu_alpha), min bulk ESS 1173 (mu_alpha), min tail ESS 1800 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0032 (z_5), min bulk ESS 936 (mu_alpha), min tail ESS 1648 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0008 (alpha), min bulk ESS 4119 (beta), min tail ESS 4688 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0005 (beta[3]), min bulk ESS 9495 (beta[0]), min tail ESS 5890 (beta[4])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.01s
+=== metric diag offset 1
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0006 (alpha), min bulk ESS 3289 (phi), min tail ESS 3654 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 110, target_accept 0.8: 113 divergences, max R-hat 1.0046 (tau), min bulk ESS 516 (tau), min tail ESS 420 (tau)
+thread 'centered_eight_schools_reports_bad_geometry' (5307626) panicked at rust_core/tests/recovery_suite.rs:882:5:
+centered eight schools met the health standard the positive cases require (1.01 r_hat, 400 ESS), so nothing flagged the funnel: [("mu", 1.0035733832214637, 1963.950801908634, 2892.4540559106154), ("tau", 1.0046061140068199, 515.769867258356, 420.4745353499441), ("theta_0", 1.0026372759965692, 1766.3594975457088, 1002.1320781004538), ("theta_1", 1.0008630730532857, 3005.57048655294, 2955.7546234583024), ("theta_2", 1.0017905842430395, 2586.306872676192, 3785.875038405761), ("theta_3", 1.0015018559014512, 2751.290583521496, 5020.123178558835), ("theta_4", 1.0022957745239698, 1559.1748296169535, 1124.5243052524802), ("theta_5", 1.0030482106483127, 2972.9422611336063, 4117.045119678854), ("theta_6", 1.0017983645825548, 3382.0790307805696, 4610.009751652708), ("theta_7", 1.0042994370529026, 1361.141747842054, 1722.338065195277)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test centered_funnel_reports_bad_geometry ... seed 114, target_accept 0.8: 1137 divergences, max R-hat 1.0322 (y), min bulk ESS 243 (y), min tail ESS 172 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0020 (tau), min bulk ESS 2373 (tau), min tail ESS 2052 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0001 (mu), min bulk ESS 6792 (sigma), min tail ESS 5123 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0006 (sigma), min bulk ESS 7831 (alpha), min tail ESS 5645 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta), min bulk ESS 3582 (beta), min tail ESS 4159 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0004 (y), min bulk ESS 12133 (z), min tail ESS 9817 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0020 (z_10), min bulk ESS 1433 (mu_alpha), min tail ESS 1976 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 3 divergences, max R-hat 1.0041 (mu_alpha), min bulk ESS 835 (mu_alpha), min tail ESS 1008 (mu_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5308240) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 3 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0013 (beta), min bulk ESS 4135 (beta), min tail ESS 4490 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0012 (beta[5]), min bulk ESS 11413 (beta[3]), min tail ESS 5423 (beta[3])
+ok
+failures:
+failures:
+    centered_eight_schools_reports_bad_geometry
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.95s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric diag offset 2
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0028 (alpha), min bulk ESS 2617 (phi), min tail ESS 3011 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 111, target_accept 0.8: 344 divergences, max R-hat 1.1042 (tau), min bulk ESS 26 (tau), min tail ESS 10 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 115, target_accept 0.8: 734 divergences, max R-hat 1.0504 (y), min bulk ESS 113 (y), min tail ESS 122 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0035 (tau), min bulk ESS 2214 (tau), min tail ESS 1803 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0009 (sigma), min bulk ESS 6644 (sigma), min tail ESS 5113 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0014 (sigma), min bulk ESS 7490 (alpha), min tail ESS 5231 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0011 (beta), min bulk ESS 3714 (alpha), min tail ESS 4571 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0005 (z), min bulk ESS 12797 (z), min tail ESS 10123 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0042 (sigma_alpha), min bulk ESS 1470 (mu_alpha), min tail ESS 1804 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0081 (z_3), min bulk ESS 972 (mu_alpha), min tail ESS 1554 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0006 (alpha), min bulk ESS 3745 (alpha), min tail ESS 4038 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0007 (beta[0]), min bulk ESS 10491 (beta[5]), min tail ESS 6071 (beta[3])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.49s
+=== metric diag offset 3
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0017 (sigma), min bulk ESS 2970 (alpha), min tail ESS 3230 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 112, target_accept 0.8: 136 divergences, max R-hat 1.0041 (tau), min bulk ESS 330 (tau), min tail ESS 158 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 116, target_accept 0.8: 1263 divergences, max R-hat 1.0347 (y), min bulk ESS 102 (y), min tail ESS 28 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 113, target_accept 0.8: 1 divergences, max R-hat 1.0017 (tau), min bulk ESS 2142 (tau), min tail ESS 2472 (tau)
+thread 'eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean' (5308476) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test intercept_only_gaussian_recovers_location_and_scale ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0003 (mu), min bulk ESS 7041 (mu), min tail ESS 5310 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0019 (sigma), min bulk ESS 8333 (beta), min tail ESS 5214 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0006 (alpha), min bulk ESS 3777 (alpha), min tail ESS 4467 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0005 (z), min bulk ESS 13897 (z), min tail ESS 10417 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0023 (z_3), min bulk ESS 1432 (sigma_alpha), min tail ESS 1906 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0082 (z_3), min bulk ESS 984 (mu_alpha), min tail ESS 1548 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0008 (alpha), min bulk ESS 4045 (beta), min tail ESS 4497 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta[2]), min bulk ESS 10664 (beta[5]), min tail ESS 5993 (beta[4])
+ok
+failures:
+failures:
+    eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.13s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric diag offset 4
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0010 (alpha), min bulk ESS 3174 (alpha), min tail ESS 3182 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 113, target_accept 0.8: 138 divergences, max R-hat 1.0045 (tau), min bulk ESS 624 (tau), min tail ESS 247 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 117, target_accept 0.8: 1043 divergences, max R-hat 1.0300 (y), min bulk ESS 177 (y), min tail ESS 83 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0020 (tau), min bulk ESS 2088 (tau), min tail ESS 2290 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0002 (sigma), min bulk ESS 6688 (mu), min tail ESS 5445 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0003 (beta), min bulk ESS 7180 (beta), min tail ESS 5862 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0010 (alpha), min bulk ESS 3550 (alpha), min tail ESS 4088 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0002 (z), min bulk ESS 14555 (y), min tail ESS 10792 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0022 (z_10), min bulk ESS 1516 (mu_alpha), min tail ESS 2233 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0063 (z_11), min bulk ESS 1121 (mu_alpha), min tail ESS 1808 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0013 (beta), min bulk ESS 3744 (beta), min tail ESS 4502 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0008 (beta[0]), min bulk ESS 9572 (beta[5]), min tail ESS 6267 (beta[5])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.75s
+=== metric diag offset 5
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0014 (alpha), min bulk ESS 3066 (alpha), min tail ESS 3067 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 114, target_accept 0.8: 206 divergences, max R-hat 1.0183 (tau), min bulk ESS 411 (tau), min tail ESS 172 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 118, target_accept 0.8: 800 divergences, max R-hat 1.1012 (y), min bulk ESS 33 (y), min tail ESS 24 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0019 (z_0), min bulk ESS 2579 (tau), min tail ESS 2629 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0005 (mu), min bulk ESS 5353 (mu), min tail ESS 4811 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0007 (sigma), min bulk ESS 6421 (sigma), min tail ESS 5155 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0008 (beta), min bulk ESS 3459 (alpha), min tail ESS 3871 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 117, target_accept 0.8: 0 divergences, max R-hat 1.0004 (z), min bulk ESS 13357 (z), min tail ESS 10846 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0035 (mu_alpha), min bulk ESS 1324 (mu_alpha), min tail ESS 1928 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0044 (mu_alpha), min bulk ESS 968 (mu_alpha), min tail ESS 1510 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0004 (alpha), min bulk ESS 4178 (alpha), min tail ESS 4283 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0004 (beta[1]), min bulk ESS 8845 (beta[0]), min tail ESS 5956 (beta[0])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+=== metric diag offset 6
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0021 (sigma), min bulk ESS 2778 (phi), min tail ESS 3006 (sigma)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 115, target_accept 0.8: 111 divergences, max R-hat 1.0114 (tau), min bulk ESS 564 (tau), min tail ESS 287 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 119, target_accept 0.8: 633 divergences, max R-hat 1.0157 (y), min bulk ESS 217 (y), min tail ESS 161 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0027 (tau), min bulk ESS 2310 (tau), min tail ESS 2466 (mu)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0013 (mu), min bulk ESS 6388 (mu), min tail ESS 4715 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0007 (alpha), min bulk ESS 7287 (sigma), min tail ESS 4994 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta), min bulk ESS 3606 (beta), min tail ESS 4338 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 118, target_accept 0.8: 0 divergences, max R-hat 1.0001 (z), min bulk ESS 12876 (z), min tail ESS 10245 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0023 (sigma_alpha), min bulk ESS 1419 (mu_alpha), min tail ESS 1994 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0030 (mu_alpha), min bulk ESS 951 (mu_alpha), min tail ESS 1518 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0012 (alpha), min bulk ESS 4285 (beta), min tail ESS 4433 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0016 (beta[1]), min bulk ESS 10188 (beta[3]), min tail ESS 5877 (beta[3])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+=== metric diag offset 7
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0016 (alpha), min bulk ESS 3063 (phi), min tail ESS 3364 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 116, target_accept 0.8: 175 divergences, max R-hat 1.0095 (tau), min bulk ESS 301 (tau), min tail ESS 107 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 120, target_accept 0.8: 772 divergences, max R-hat 1.0246 (y), min bulk ESS 225 (y), min tail ESS 168 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 117, target_accept 0.8: 0 divergences, max R-hat 1.0012 (mu), min bulk ESS 2761 (tau), min tail ESS 2259 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0006 (sigma), min bulk ESS 7019 (mu), min tail ESS 4932 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0005 (alpha), min bulk ESS 8144 (sigma), min tail ESS 6135 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0017 (beta), min bulk ESS 3296 (beta), min tail ESS 3786 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 119, target_accept 0.8: 0 divergences, max R-hat 1.0006 (z), min bulk ESS 14359 (z), min tail ESS 9818 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0025 (mu_alpha), min bulk ESS 1374 (mu_alpha), min tail ESS 1846 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0035 (z_8), min bulk ESS 967 (mu_alpha), min tail ESS 1746 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0004 (beta), min bulk ESS 4052 (beta), min tail ESS 4478 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0012 (beta[5]), min bulk ESS 10454 (beta[2]), min tail ESS 5888 (beta[3])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.90s
+=== metric fisher_diag offset 0
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0016 (alpha), min bulk ESS 1852 (alpha), min tail ESS 2539 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 109, target_accept 0.8: 155 divergences, max R-hat 1.0248 (tau), min bulk ESS 160 (tau), min tail ESS 86 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 113, target_accept 0.8: 1217 divergences, max R-hat 1.0167 (y), min bulk ESS 170 (y), min tail ESS 66 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0028 (tau), min bulk ESS 1536 (tau), min tail ESS 1115 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 101, target_accept 0.8: 0 divergences, max R-hat 1.0004 (mu), min bulk ESS 8972 (sigma), min tail ESS 6092 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0009 (alpha), min bulk ESS 11210 (beta), min tail ESS 5748 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0004 (beta), min bulk ESS 4753 (beta), min tail ESS 4371 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0001 (z), min bulk ESS 16577 (z), min tail ESS 12204 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0025 (z_7), min bulk ESS 931 (mu_alpha), min tail ESS 1323 (z_11)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0084 (sigma_alpha), min bulk ESS 813 (mu_alpha), min tail ESS 944 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta), min bulk ESS 5537 (beta), min tail ESS 5225 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0016 (beta[2]), min bulk ESS 10744 (beta[0]), min tail ESS 6394 (beta[0])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+=== metric fisher_diag offset 1
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0023 (phi), min bulk ESS 1789 (alpha), min tail ESS 2108 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 110, target_accept 0.8: 72 divergences, max R-hat 1.0160 (tau), min bulk ESS 449 (tau), min tail ESS 468 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 114, target_accept 0.8: 1246 divergences, max R-hat 1.0160 (y), min bulk ESS 272 (y), min tail ESS 124 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0016 (mu), min bulk ESS 1865 (tau), min tail ESS 1667 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0011 (mu), min bulk ESS 7850 (mu), min tail ESS 5771 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0003 (alpha), min bulk ESS 12245 (sigma), min tail ESS 6149 (sigma)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta), min bulk ESS 4725 (alpha), min tail ESS 4558 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0005 (z), min bulk ESS 16690 (y), min tail ESS 12557 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0031 (mu_alpha), min bulk ESS 1126 (mu_alpha), min tail ESS 1494 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0031 (sigma_alpha), min bulk ESS 751 (mu_alpha), min tail ESS 1289 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0002 (beta), min bulk ESS 5423 (alpha), min tail ESS 5138 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta[3]), min bulk ESS 9605 (beta[5]), min tail ESS 5550 (beta[5])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s
+=== metric fisher_diag offset 2
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0029 (alpha), min bulk ESS 1749 (alpha), min tail ESS 2504 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 111, target_accept 0.8: 89 divergences, max R-hat 1.0074 (tau), min bulk ESS 466 (tau), min tail ESS 280 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 115, target_accept 0.8: 1001 divergences, max R-hat 1.0217 (y), min bulk ESS 267 (y), min tail ESS 281 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0029 (mu), min bulk ESS 1731 (tau), min tail ESS 1248 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0008 (mu), min bulk ESS 8338 (mu), min tail ESS 5816 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0012 (beta), min bulk ESS 12147 (sigma), min tail ESS 5915 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0005 (beta), min bulk ESS 4510 (beta), min tail ESS 4955 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0000 (z), min bulk ESS 16972 (z), min tail ESS 12167 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0046 (sigma_alpha), min bulk ESS 1005 (mu_alpha), min tail ESS 1286 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 1 divergences, max R-hat 1.0124 (mu_alpha), min bulk ESS 628 (mu_alpha), min tail ESS 784 (mu_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5310428) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0006 (beta), min bulk ESS 5700 (alpha), min tail ESS 5073 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta[1]), min bulk ESS 10182 (beta[5]), min tail ESS 6070 (beta[3])
+ok
+failures:
+failures:
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric fisher_diag offset 3
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0018 (phi), min bulk ESS 2104 (phi), min tail ESS 2597 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 112, target_accept 0.8: 100 divergences, max R-hat 1.0206 (tau), min bulk ESS 177 (tau), min tail ESS 40 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 116, target_accept 0.8: 1361 divergences, max R-hat 1.0145 (y), min bulk ESS 175 (y), min tail ESS 57 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 113, target_accept 0.8: 1 divergences, max R-hat 1.0016 (mu), min bulk ESS 1590 (tau), min tail ESS 1358 (tau)
+thread 'eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean' (5310502) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test intercept_only_gaussian_recovers_location_and_scale ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0005 (sigma), min bulk ESS 8779 (sigma), min tail ESS 6176 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0008 (sigma), min bulk ESS 10999 (beta), min tail ESS 5897 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0008 (alpha), min bulk ESS 4524 (beta), min tail ESS 4473 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0011 (z), min bulk ESS 16830 (z), min tail ESS 11957 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0031 (sigma_alpha), min bulk ESS 1044 (sigma_alpha), min tail ESS 1529 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0059 (mu_alpha), min bulk ESS 742 (mu_alpha), min tail ESS 1032 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0003 (alpha), min bulk ESS 4983 (alpha), min tail ESS 5547 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta[3]), min bulk ESS 10237 (beta[2]), min tail ESS 6434 (beta[1])
+ok
+failures:
+failures:
+    eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric fisher_diag offset 4
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0021 (alpha), min bulk ESS 1964 (alpha), min tail ESS 2681 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 113, target_accept 0.8: 103 divergences, max R-hat 1.0081 (tau), min bulk ESS 443 (tau), min tail ESS 157 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 117, target_accept 0.8: 1513 divergences, max R-hat 1.0332 (y), min bulk ESS 119 (y), min tail ESS 47 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 114, target_accept 0.8: 8 divergences, max R-hat 1.0071 (mu), min bulk ESS 750 (mu), min tail ESS 268 (mu)
+thread 'eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean' (5310619) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 8 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test intercept_only_gaussian_recovers_location_and_scale ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0003 (mu), min bulk ESS 8576 (sigma), min tail ESS 5827 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta), min bulk ESS 11770 (alpha), min tail ESS 6154 (sigma)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0003 (alpha), min bulk ESS 5072 (alpha), min tail ESS 5305 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0004 (z), min bulk ESS 17358 (z), min tail ESS 11660 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0028 (z_11), min bulk ESS 944 (mu_alpha), min tail ESS 940 (mu_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0071 (sigma_alpha), min bulk ESS 877 (sigma_alpha), min tail ESS 1208 (sigma_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta), min bulk ESS 5302 (beta), min tail ESS 5399 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0012 (beta[2]), min bulk ESS 10362 (beta[0]), min tail ESS 6547 (beta[4])
+ok
+failures:
+failures:
+    eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric fisher_diag offset 5
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0051 (phi), min bulk ESS 1937 (phi), min tail ESS 2509 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 114, target_accept 0.8: 87 divergences, max R-hat 1.0071 (tau), min bulk ESS 359 (tau), min tail ESS 176 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 118, target_accept 0.8: 976 divergences, max R-hat 1.0138 (y), min bulk ESS 319 (y), min tail ESS 180 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0023 (tau), min bulk ESS 1648 (tau), min tail ESS 1694 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0012 (mu), min bulk ESS 8418 (sigma), min tail ESS 5917 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0011 (sigma), min bulk ESS 11920 (alpha), min tail ESS 5648 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0008 (beta), min bulk ESS 4481 (beta), min tail ESS 5014 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 117, target_accept 0.8: 0 divergences, max R-hat 1.0005 (z), min bulk ESS 15683 (z), min tail ESS 11650 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 1 divergences, max R-hat 1.0037 (sigma_alpha), min bulk ESS 961 (mu_alpha), min tail ESS 1103 (mu_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (5310995) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0079 (mu_alpha), min bulk ESS 740 (mu_alpha), min tail ESS 861 (mu_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0011 (alpha), min bulk ESS 5937 (alpha), min tail ESS 5533 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta[3]), min bulk ESS 9728 (beta[2]), min tail ESS 5994 (beta[3])
+ok
+failures:
+failures:
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric fisher_diag offset 6
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0007 (phi), min bulk ESS 1911 (alpha), min tail ESS 2470 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 115, target_accept 0.8: 211 divergences, max R-hat 1.0999 (tau), min bulk ESS 26 (tau), min tail ESS 8 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 119, target_accept 0.8: 1063 divergences, max R-hat 1.0191 (y), min bulk ESS 207 (y), min tail ESS 91 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0021 (tau), min bulk ESS 1890 (tau), min tail ESS 1892 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0004 (mu), min bulk ESS 8775 (mu), min tail ESS 5434 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0003 (sigma), min bulk ESS 10973 (sigma), min tail ESS 5886 (sigma)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0007 (alpha), min bulk ESS 4932 (alpha), min tail ESS 4887 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 118, target_accept 0.8: 0 divergences, max R-hat 1.0001 (z), min bulk ESS 17337 (y), min tail ESS 12168 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0031 (mu_alpha), min bulk ESS 851 (mu_alpha), min tail ESS 919 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0095 (z_5), min bulk ESS 763 (z_8), min tail ESS 1096 (z_8)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0008 (beta), min bulk ESS 5586 (alpha), min tail ESS 5340 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0011 (beta[5]), min bulk ESS 10136 (beta[5]), min tail ESS 6438 (beta[1])
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+=== metric fisher_diag offset 7
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0019 (phi), min bulk ESS 1911 (phi), min tail ESS 2377 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 116, target_accept 0.8: 73 divergences, max R-hat 1.0082 (tau), min bulk ESS 566 (tau), min tail ESS 542 (tau)
+thread 'centered_eight_schools_reports_bad_geometry' (5312107) panicked at rust_core/tests/recovery_suite.rs:882:5:
+centered eight schools met the health standard the positive cases require (1.01 r_hat, 400 ESS), so nothing flagged the funnel: [("mu", 1.0014382421191994, 2125.4431259582866, 3234.970389221496), ("tau", 1.0081978308718371, 566.2746968836435, 542.4711563760429), ("theta_0", 1.0006346619145123, 2678.0015678155505, 3532.4351046902916), ("theta_1", 1.0026434621181455, 2975.5649652058787, 5210.429812095582), ("theta_2", 1.0009731267250823, 2825.6501518970654, 4798.659096101104), ("theta_3", 1.0013882233791767, 3643.556227109838, 4791.3747551258875), ("theta_4", 1.0010186042982863, 2120.6864977654786, 4420.603273193246), ("theta_5", 1.0010569239663036, 3043.391624345745, 4474.098005862455), ("theta_6", 1.001500053702629, 4289.720032103208, 5379.039682610309), ("theta_7", 1.0030176953799017, 1383.6767566974588, 3448.8054691413213)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test centered_funnel_reports_bad_geometry ... seed 120, target_accept 0.8: 851 divergences, max R-hat 1.0070 (y), min bulk ESS 294 (y), min tail ESS 184 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 117, target_accept 0.8: 1 divergences, max R-hat 1.0010 (z_4), min bulk ESS 2044 (tau), min tail ESS 1758 (tau)
+thread 'eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean' (5312135) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+FAILED
+test intercept_only_gaussian_recovers_location_and_scale ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0006 (sigma), min bulk ESS 8119 (sigma), min tail ESS 5559 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta), min bulk ESS 12237 (beta), min tail ESS 5831 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0003 (alpha), min bulk ESS 4318 (beta), min tail ESS 4861 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 119, target_accept 0.8: 0 divergences, max R-hat 1.0002 (z), min bulk ESS 17046 (z), min tail ESS 12173 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 115, target_accept 0.8: 1 divergences, max R-hat 1.0046 (sigma_alpha), min bulk ESS 850 (sigma_alpha), min tail ESS 707 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (5312232) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0098 (sigma_alpha), min bulk ESS 748 (mu_alpha), min tail ESS 1023 (sigma_alpha)
+ok
+test poisson_glm_recovers_rate_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0011 (beta), min bulk ESS 5148 (beta), min tail ESS 5250 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0022 (beta[5]), min bulk ESS 10719 (beta[0]), min tail ESS 6638 (beta[4])
+ok
+failures:
+failures:
+    centered_eight_schools_reports_bad_geometry
+    eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+test result: FAILED. 9 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 0
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0015 (alpha), min bulk ESS 12132 (phi), min tail ESS 6407 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 109, target_accept 0.8: 39 divergences, max R-hat 1.0093 (tau), min bulk ESS 493 (tau), min tail ESS 273 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 113, target_accept 0.8: 1068 divergences, max R-hat 1.0338 (y), min bulk ESS 152 (y), min tail ESS 41 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0015 (z_3), min bulk ESS 1864 (tau), min tail ESS 1583 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 101, target_accept 0.8: 0 divergences, max R-hat 1.0007 (mu), min bulk ESS 8924 (mu), min tail ESS 5881 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta), min bulk ESS 12050 (beta), min tail ESS 6302 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta), min bulk ESS 4856 (alpha), min tail ESS 4796 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0003 (z), min bulk ESS 17386 (z), min tail ESS 11936 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 108, target_accept 0.8: 1 divergences, max R-hat 1.0018 (beta), min bulk ESS 1863 (sigma_alpha), min tail ESS 1245 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (5312830) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 107, target_accept 0.8: 19 divergences, max R-hat 1.0020 (mu_alpha), min bulk ESS 1121 (sigma_alpha), min tail ESS 1185 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5312929) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 19 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0007 (beta), min bulk ESS 5386 (alpha), min tail ESS 5228 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0013 (beta[4]), min bulk ESS 10461 (beta[2]), min tail ESS 6171 (beta[3])
+ok
+failures:
+failures:
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 1
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0004 (sigma), min bulk ESS 11914 (sigma), min tail ESS 6159 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 110, target_accept 0.8: 38 divergences, max R-hat 1.0356 (tau), min bulk ESS 112 (tau), min tail ESS 28 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 114, target_accept 0.8: 884 divergences, max R-hat 1.0087 (y), min bulk ESS 286 (y), min tail ESS 198 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0036 (tau), min bulk ESS 1884 (tau), min tail ESS 2149 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 102, target_accept 0.8: 0 divergences, max R-hat 1.0020 (mu), min bulk ESS 8249 (mu), min tail ESS 5847 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0006 (alpha), min bulk ESS 10974 (beta), min tail ESS 5724 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0004 (beta), min bulk ESS 4760 (alpha), min tail ESS 4472 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0000 (y), min bulk ESS 16219 (y), min tail ESS 11319 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 1 divergences, max R-hat 1.0011 (z_1), min bulk ESS 1739 (sigma_alpha), min tail ESS 1452 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (5313207) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 119 divergences, max R-hat 1.0347 (z_11), min bulk ESS 119 (sigma_alpha), min tail ESS 25 (z_11)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5313254) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 119 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0002 (beta), min bulk ESS 5371 (beta), min tail ESS 4992 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0012 (beta[1]), min bulk ESS 9703 (beta[5]), min tail ESS 6336 (beta[5])
+ok
+failures:
+failures:
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 2
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0010 (sigma), min bulk ESS 11922 (phi), min tail ESS 6226 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 111, target_accept 0.8: 112 divergences, max R-hat 1.0101 (tau), min bulk ESS 227 (tau), min tail ESS 99 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 115, target_accept 0.8: 1566 divergences, max R-hat 1.0407 (y), min bulk ESS 82 (y), min tail ESS 19 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0038 (tau), min bulk ESS 1580 (tau), min tail ESS 1183 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 103, target_accept 0.8: 0 divergences, max R-hat 1.0011 (sigma), min bulk ESS 8456 (mu), min tail ESS 5459 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0001 (alpha), min bulk ESS 11765 (sigma), min tail ESS 6125 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0005 (alpha), min bulk ESS 4830 (alpha), min tail ESS 4354 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0004 (y), min bulk ESS 16435 (z), min tail ESS 11420 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0042 (sigma_alpha), min bulk ESS 1216 (sigma_alpha), min tail ESS 698 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 18 divergences, max R-hat 1.0049 (sigma_alpha), min bulk ESS 1036 (sigma_alpha), min tail ESS 758 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5313377) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 18 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0010 (alpha), min bulk ESS 5726 (alpha), min tail ESS 5010 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta[1]), min bulk ESS 10769 (beta[1]), min tail ESS 6023 (beta[2])
+ok
+failures:
+failures:
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 3
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0007 (alpha), min bulk ESS 10928 (sigma), min tail ESS 6029 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 112, target_accept 0.8: 1444 divergences, max R-hat 1.5454 (tau), min bulk ESS 7 (tau), min tail ESS 4 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 116, target_accept 0.8: 978 divergences, max R-hat 1.0226 (y), min bulk ESS 221 (y), min tail ESS 64 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 113, target_accept 0.8: 1 divergences, max R-hat 1.0028 (mu), min bulk ESS 1598 (tau), min tail ESS 1514 (tau)
+thread 'eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean' (5313474) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test intercept_only_gaussian_recovers_location_and_scale ... seed 104, target_accept 0.8: 0 divergences, max R-hat 1.0005 (mu), min bulk ESS 8718 (sigma), min tail ESS 5659 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0003 (sigma), min bulk ESS 10970 (sigma), min tail ESS 6018 (beta)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0016 (beta), min bulk ESS 4954 (beta), min tail ESS 4933 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0005 (y), min bulk ESS 16326 (z), min tail ESS 12111 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 14 divergences, max R-hat 1.0107 (sigma_alpha), min bulk ESS 561 (sigma_alpha), min tail ESS 210 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (5313494) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 14 > 0
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 11 divergences, max R-hat 1.0065 (sigma_alpha), min bulk ESS 1428 (sigma_alpha), min tail ESS 1727 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5313524) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 11 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0010 (alpha), min bulk ESS 5025 (alpha), min tail ESS 5170 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta[2]), min bulk ESS 10625 (beta[5]), min tail ESS 6552 (beta[5])
+ok
+failures:
+failures:
+    eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 9 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 4
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0002 (phi), min bulk ESS 11847 (alpha), min tail ESS 6272 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 113, target_accept 0.8: 31 divergences, max R-hat 1.0063 (tau), min bulk ESS 456 (tau), min tail ESS 271 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 117, target_accept 0.8: 1667 divergences, max R-hat 1.0688 (y), min bulk ESS 54 (y), min tail ESS 13 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 114, target_accept 0.8: 2 divergences, max R-hat 1.0017 (z_2), min bulk ESS 1872 (tau), min tail ESS 1550 (tau)
+thread 'eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean' (5313613) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 2 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test intercept_only_gaussian_recovers_location_and_scale ... seed 105, target_accept 0.8: 0 divergences, max R-hat 1.0004 (sigma), min bulk ESS 8053 (sigma), min tail ESS 5730 (sigma)
+ok
+test linear_regression_recovers_coefficients ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0002 (alpha), min bulk ESS 12024 (alpha), min tail ESS 5941 (sigma)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0001 (beta), min bulk ESS 4775 (beta), min tail ESS 5136 (beta)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0007 (z), min bulk ESS 16357 (y), min tail ESS 11623 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0025 (sigma_alpha), min bulk ESS 1520 (sigma_alpha), min tail ESS 1299 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 30 divergences, max R-hat 1.0029 (z_3), min bulk ESS 1188 (sigma_alpha), min tail ESS 774 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5313665) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 30 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0012 (beta), min bulk ESS 5323 (alpha), min tail ESS 4925 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0011 (beta[1]), min bulk ESS 10381 (beta[5]), min tail ESS 6234 (beta[0])
+ok
+failures:
+failures:
+    eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 5
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0004 (sigma), min bulk ESS 12680 (phi), min tail ESS 5544 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 114, target_accept 0.8: 314 divergences, max R-hat 1.2419 (tau), min bulk ESS 13 (tau), min tail ESS 5 (tau)
+ok
+test centered_funnel_reports_bad_geometry ... seed 118, target_accept 0.8: 868 divergences, max R-hat 1.0109 (y), min bulk ESS 261 (y), min tail ESS 100 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0022 (tau), min bulk ESS 1751 (tau), min tail ESS 1436 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 106, target_accept 0.8: 0 divergences, max R-hat 1.0010 (mu), min bulk ESS 7674 (mu), min tail ESS 5302 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0014 (alpha), min bulk ESS 12525 (alpha), min tail ESS 6130 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0004 (beta), min bulk ESS 4448 (alpha), min tail ESS 4840 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 117, target_accept 0.8: 0 divergences, max R-hat 1.0001 (z), min bulk ESS 16741 (z), min tail ESS 11974 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 1 divergences, max R-hat 1.0024 (z_2), min bulk ESS 2066 (sigma_alpha), min tail ESS 1840 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (5313786) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 166 divergences, max R-hat 1.0255 (sigma_alpha), min bulk ESS 116 (sigma_alpha), min tail ESS 21 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5313823) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 166 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0004 (alpha), min bulk ESS 5916 (alpha), min tail ESS 5220 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta[3]), min bulk ESS 9826 (beta[5]), min tail ESS 6281 (beta[2])
+ok
+failures:
+failures:
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 6
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0006 (phi), min bulk ESS 11949 (sigma), min tail ESS 6151 (alpha)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 115, target_accept 0.8: 30 divergences, max R-hat 1.0053 (tau), min bulk ESS 744 (tau), min tail ESS 458 (tau)
+thread 'centered_eight_schools_reports_bad_geometry' (5313894) panicked at rust_core/tests/recovery_suite.rs:882:5:
+centered eight schools met the health standard the positive cases require (1.01 r_hat, 400 ESS), so nothing flagged the funnel: [("mu", 1.001591526479031, 4028.690967863146, 2679.624122571552), ("tau", 1.0052992069508797, 744.1856456678787, 457.890738763175), ("theta_0", 1.000594587569197, 4536.807696062293, 4907.9469191194485), ("theta_1", 1.0003860278714658, 6365.780817429754, 5313.199957269336), ("theta_2", 1.0013477445824217, 3247.364006083153, 5675.919070492042), ("theta_3", 1.000346007236044, 5554.477302593347, 5760.405397589679), ("theta_4", 1.0013933527845427, 2934.4205203947677, 5414.048383813279), ("theta_5", 1.000590778631707, 4630.769923080433, 5153.5590597383425), ("theta_6", 1.0006696987316275, 5716.288494058441, 2921.0975872004938), ("theta_7", 1.0013713331447596, 2269.0915283043764, 2875.343580199914)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test centered_funnel_reports_bad_geometry ... seed 119, target_accept 0.8: 1102 divergences, max R-hat 1.0257 (y), min bulk ESS 290 (y), min tail ESS 177 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 116, target_accept 0.8: 0 divergences, max R-hat 1.0022 (tau), min bulk ESS 1346 (tau), min tail ESS 848 (mu)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0012 (sigma), min bulk ESS 8153 (mu), min tail ESS 5106 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0011 (beta), min bulk ESS 10444 (beta), min tail ESS 5610 (alpha)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0004 (alpha), min bulk ESS 4699 (beta), min tail ESS 4905 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 118, target_accept 0.8: 0 divergences, max R-hat 1.0005 (y), min bulk ESS 17016 (y), min tail ESS 12062 (y)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 4 divergences, max R-hat 1.0030 (sigma_alpha), min bulk ESS 1792 (sigma_alpha), min tail ESS 1969 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (5313923) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 4 > 0
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 24 divergences, max R-hat 1.0147 (sigma_alpha), min bulk ESS 416 (sigma_alpha), min tail ESS 231 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5313952) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 24 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0006 (beta), min bulk ESS 5535 (beta), min tail ESS 5372 (alpha)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0010 (beta[3]), min bulk ESS 9884 (beta[4]), min tail ESS 6276 (beta[4])
+ok
+failures:
+failures:
+    centered_eight_schools_reports_bad_geometry
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 9 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== metric low_rank offset 7
+running 12 tests
+test ar1_style_regression_recovers_lag_coefficient ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0017 (sigma), min bulk ESS 12052 (sigma), min tail ESS 6037 (phi)
+ok
+test centered_eight_schools_reports_bad_geometry ... seed 116, target_accept 0.8: 25 divergences, max R-hat 1.0059 (tau), min bulk ESS 902 (tau), min tail ESS 716 (tau)
+thread 'centered_eight_schools_reports_bad_geometry' (5314123) panicked at rust_core/tests/recovery_suite.rs:882:5:
+centered eight schools met the health standard the positive cases require (1.01 r_hat, 400 ESS), so nothing flagged the funnel: [("mu", 1.0005901941213315, 5303.578926854316, 4837.929139314581), ("tau", 1.0058758934661647, 902.4717284644145, 715.6070730989208), ("theta_0", 1.000585089814576, 4511.931733096692, 5308.033407940968), ("theta_1", 1.000595318773885, 5836.021608290587, 4958.5216587428795), ("theta_2", 1.0013257401155697, 4859.434027489481, 5853.317475462459), ("theta_3", 1.0004279612203326, 6993.517830405917, 4997.338306285652), ("theta_4", 1.0013696024198848, 3209.334904031426, 4687.634293085574), ("theta_5", 1.0011300100865925, 5240.597171305776, 3184.9322906553703), ("theta_6", 1.0005114938236381, 7971.350299933487, 6145.746680303002), ("theta_7", 1.0017617357775104, 2943.1286368026904, 4850.036553303853)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test centered_funnel_reports_bad_geometry ... seed 120, target_accept 0.8: 908 divergences, max R-hat 1.0096 (y), min bulk ESS 355 (y), min tail ESS 121 (y)
+ok
+test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 117, target_accept 0.8: 0 divergences, max R-hat 1.0044 (tau), min bulk ESS 1531 (tau), min tail ESS 1020 (tau)
+ok
+test intercept_only_gaussian_recovers_location_and_scale ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0012 (sigma), min bulk ESS 8552 (sigma), min tail ESS 5598 (mu)
+ok
+test linear_regression_recovers_coefficients ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0011 (sigma), min bulk ESS 11675 (sigma), min tail ESS 6152 (sigma)
+ok
+test logistic_regression_recovers_linear_predictor ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0004 (beta), min bulk ESS 4757 (alpha), min tail ESS 4850 (alpha)
+ok
+test noncentered_funnel_is_stable_and_matches_the_analytic_latent_marginal ... seed 119, target_accept 0.8: 0 divergences, max R-hat 1.0000 (z), min bulk ESS 17094 (y), min tail ESS 12334 (z)
+ok
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0023 (mu_alpha), min bulk ESS 1678 (sigma_alpha), min tail ESS 1281 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 114, target_accept 0.8: 116 divergences, max R-hat 1.0233 (sigma_alpha), min bulk ESS 161 (sigma_alpha), min tail ESS 31 (z_5)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (5314289) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 116 > 0
+FAILED
+test poisson_glm_recovers_rate_coefficients ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0004 (alpha), min bulk ESS 5098 (beta), min tail ESS 5202 (beta)
+ok
+test ridge_regression_recovers_high_dimensional_coefficients ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0009 (beta[1]), min bulk ESS 10723 (beta[5]), min tail ESS 6322 (beta[1])
+ok
+failures:
+failures:
+    centered_eight_schools_reports_bad_geometry
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`

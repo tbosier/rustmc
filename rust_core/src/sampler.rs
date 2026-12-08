@@ -4,8 +4,8 @@ use crate::diagnostics::{self, DiagnosticsReport};
 use crate::forecast_common::{checked_value_count, MAX_MATERIALIZED_VALUES};
 use crate::graph::{Graph, Op, ParamTransform};
 use crate::hmc::{self, ChainResult, HmcConfig, TransitionStats};
-pub use crate::mass_matrix::MetricKind;
 use crate::mass_matrix::{InverseMetricBlock, MassMatrix};
+pub use crate::mass_matrix::{LowRankSettings, MetricKind};
 use crate::nuts::{self, NutsConfig};
 use crate::progress::{ProgressGuard, ProgressState};
 use crate::seeding::{chain_seed, SAMPLER_FIT_SEED_DOMAIN, SAMPLER_INIT_SEED_DOMAIN};
@@ -165,6 +165,7 @@ impl SamplerConfig {
         validate_target_accept(self.target_accept)?;
         validate_max_tree_depth(self.max_tree_depth)?;
         validate_leapfrog_steps(self.num_leapfrog_steps)?;
+        self.metric.validate()?;
         // Every iteration keeps a transition record; refuse a run whose
         // records alone could not be allocated before any chain starts.
         check_request_size(

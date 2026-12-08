@@ -1,0 +1,242 @@
+{
+  "cases": [
+    {
+      "case": "independent normals (100 dimensions), custom target path",
+      "dimension": 100,
+      "first_seed": 10000,
+      "fits_failed": 2,
+      "fits_failed_by_check": {
+        "BulkEss": 0,
+        "Divergences": 0,
+        "Mean": 0,
+        "SquaredNorm": 0,
+        "Variance": 2
+      },
+      "fits_failed_on_moments": 2,
+      "mean_errors": {
+        "count": 20000,
+        "fraction_beyond_2": 0.0451,
+        "fraction_beyond_3": 0.0025,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0015252584576946
+      },
+      "nominal_moment_false_alarm_rate": 0.01265153037975375,
+      "seeds": 200,
+      "squared_norm_errors": {
+        "count": 200,
+        "fraction_beyond_2": 0.055,
+        "fraction_beyond_3": 0.01,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0252583844760372
+      },
+      "variance_errors": {
+        "count": 20000,
+        "fraction_beyond_2": 0.04905,
+        "fraction_beyond_3": 0.0043,
+        "fraction_beyond_4": 0.0001,
+        "standard_deviation": 1.0226190657956216
+      },
+      "wall_seconds": 5.183800291
+    },
+    {
+      "case": "independent normals (100 dimensions), graph path",
+      "dimension": 100,
+      "first_seed": 10000,
+      "fits_failed": 4,
+      "fits_failed_by_check": {
+        "BulkEss": 0,
+        "Divergences": 0,
+        "Mean": 0,
+        "SquaredNorm": 0,
+        "Variance": 4
+      },
+      "fits_failed_on_moments": 4,
+      "mean_errors": {
+        "count": 20000,
+        "fraction_beyond_2": 0.0447,
+        "fraction_beyond_3": 0.00245,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0000423688825546
+      },
+      "nominal_moment_false_alarm_rate": 0.01265153037975375,
+      "seeds": 200,
+      "squared_norm_errors": {
+        "count": 200,
+        "fraction_beyond_2": 0.055,
+        "fraction_beyond_3": 0.01,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0197444376915648
+      },
+      "variance_errors": {
+        "count": 20000,
+        "fraction_beyond_2": 0.0492,
+        "fraction_beyond_3": 0.00435,
+        "fraction_beyond_4": 0.0002,
+        "standard_deviation": 1.0226123760152324
+      },
+      "wall_seconds": 3.9066730830000003
+    },
+    {
+      "case": "correlated Gaussian, rho 0.8 (50 dimensions), custom target path",
+      "dimension": 50,
+      "first_seed": 10000,
+      "fits_failed": 3,
+      "fits_failed_by_check": {
+        "BulkEss": 0,
+        "Divergences": 0,
+        "Mean": 1,
+        "SquaredNorm": 0,
+        "Variance": 2
+      },
+      "fits_failed_on_moments": 3,
+      "mean_errors": {
+        "count": 10000,
+        "fraction_beyond_2": 0.0455,
+        "fraction_beyond_3": 0.0039,
+        "fraction_beyond_4": 0.0001,
+        "standard_deviation": 0.9979666054947737
+      },
+      "nominal_moment_false_alarm_rate": 0.006377371173574509,
+      "seeds": 200,
+      "squared_norm_errors": {
+        "count": 200,
+        "fraction_beyond_2": 0.065,
+        "fraction_beyond_3": 0.0,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0303612725599958
+      },
+      "variance_errors": {
+        "count": 10000,
+        "fraction_beyond_2": 0.0497,
+        "fraction_beyond_3": 0.0044,
+        "fraction_beyond_4": 0.0002,
+        "standard_deviation": 1.0257839136725795
+      },
+      "wall_seconds": 3.119120958
+    },
+    {
+      "case": "correlated Gaussian, rho 0.95 (50 dimensions), custom target path",
+      "dimension": 50,
+      "first_seed": 10000,
+      "fits_failed": 55,
+      "fits_failed_by_check": {
+        "BulkEss": 55,
+        "Divergences": 0,
+        "Mean": 0,
+        "SquaredNorm": 0,
+        "Variance": 1
+      },
+      "fits_failed_on_moments": 1,
+      "mean_errors": {
+        "count": 10000,
+        "fraction_beyond_2": 0.0546,
+        "fraction_beyond_3": 0.0042,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0306888901340363
+      },
+      "nominal_moment_false_alarm_rate": 0.006377371173574509,
+      "seeds": 200,
+      "squared_norm_errors": {
+        "count": 200,
+        "fraction_beyond_2": 0.07,
+        "fraction_beyond_3": 0.005,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0881158104566235
+      },
+      "variance_errors": {
+        "count": 10000,
+        "fraction_beyond_2": 0.0669,
+        "fraction_beyond_3": 0.0084,
+        "fraction_beyond_4": 0.0002,
+        "standard_deviation": 1.0749749003816549
+      },
+      "wall_seconds": 5.231277083
+    },
+    {
+      "case": "correlated Gaussian, rho 0.95 (50 dimensions), graph path",
+      "dimension": 50,
+      "first_seed": 10000,
+      "fits_failed": 57,
+      "fits_failed_by_check": {
+        "BulkEss": 57,
+        "Divergences": 0,
+        "Mean": 0,
+        "SquaredNorm": 0,
+        "Variance": 0
+      },
+      "fits_failed_on_moments": 0,
+      "mean_errors": {
+        "count": 10000,
+        "fraction_beyond_2": 0.0581,
+        "fraction_beyond_3": 0.0059,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0521496674450959
+      },
+      "nominal_moment_false_alarm_rate": 0.006377371173574509,
+      "seeds": 200,
+      "squared_norm_errors": {
+        "count": 200,
+        "fraction_beyond_2": 0.05,
+        "fraction_beyond_3": 0.005,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.018387003640036
+      },
+      "variance_errors": {
+        "count": 10000,
+        "fraction_beyond_2": 0.0515,
+        "fraction_beyond_3": 0.0042,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 1.0284173153981833
+      },
+      "wall_seconds": 3.696502417
+    },
+    {
+      "case": "conjugate regression (10 dimensions), graph path",
+      "dimension": 10,
+      "first_seed": 10000,
+      "fits_failed": 1,
+      "fits_failed_by_check": {
+        "BulkEss": 0,
+        "Divergences": 0,
+        "Mean": 0,
+        "SquaredNorm": 0,
+        "Variance": 1
+      },
+      "fits_failed_on_moments": 1,
+      "mean_errors": {
+        "count": 2000,
+        "fraction_beyond_2": 0.0445,
+        "fraction_beyond_3": 0.002,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 0.9859199001515837
+      },
+      "nominal_moment_false_alarm_rate": 0.001329349918161471,
+      "seeds": 200,
+      "squared_norm_errors": {
+        "count": 200,
+        "fraction_beyond_2": 0.04,
+        "fraction_beyond_3": 0.0,
+        "fraction_beyond_4": 0.0,
+        "standard_deviation": 0.951141363325591
+      },
+      "variance_errors": {
+        "count": 2000,
+        "fraction_beyond_2": 0.038,
+        "fraction_beyond_3": 0.0035,
+        "fraction_beyond_4": 0.0005,
+        "standard_deviation": 0.9942133981432923
+      },
+      "wall_seconds": 0.588219208
+    }
+  ],
+  "command": "RUSTMC_EXACTNESS_SEEDS=200 RUSTMC_EXACTNESS_JSON=<path> cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture false_alarm_rate_over_seeds",
+  "cpu_model": null,
+  "dirty": true,
+  "format": "rustmc.exactness-false-alarm",
+  "logical_cpus": 18,
+  "metric": "FisherDiagonal",
+  "nominal_exceedance_per_check": 0.00006334248366623996,
+  "revision": "6aa0da3241a4d4daf6f9fe1a7d45bd36dcf219c9",
+  "version": 1,
+  "wall_seconds": 21.75459725
+}

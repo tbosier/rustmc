@@ -1,0 +1,12 @@
+# 2026-12-07, 6aa0da3 plus the feat/low-rank-metric changes; arm64 Mac, 18 logical CPUs.
+# Command: RUSTMC_EXACTNESS_JSON=$PWD/benchmarks/results/2026-12-07-exactness-cost-auto.json cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture exactness_cost_report
+running 1 test
+independent normals (100 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 16.6, range 13.6 to 22.0 over 10 seeds
+independent normals (100 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 18.2, range 15.8 to 20.7 over 10 seeds
+correlated Gaussian, rho 0.8 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 103.6, range 92.1 to 116.0 over 10 seeds
+correlated Gaussian, rho 0.95 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 549.3, range 511.9 to 710.6 over 10 seeds
+correlated Gaussian, rho 0.95 (50 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 38.7, range 34.9 to 44.0 over 10 seeds
+conjugate regression (10 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 12.5, range 10.7 to 15.1 over 10 seeds
+test exactness_cost_report ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 12.04s

@@ -156,3 +156,90 @@ def test_metric_option_is_validated_and_forwarded():
     ):
         with pytest.raises(ValueError, match="metric"):
             call()
+
+
+def test_gradient_based_metrics_are_forwarded_by_every_entry_point():
+    # On the equicorrelated target a diagonal metric cannot remove the shared
+    # direction and the low-rank correction can, so a dropped "low_rank"
+    # shows up as the diagonal's cost. Each new name must also give a
+    # trajectory unlike every existing metric's, so neither can be routed to
+    # one of them.
+    options = dict(chains=1, draws=200, warmup=300, seed=2, show_progress=False)
+    builder, data = correlated_vector_model(8)
+    for name, run in sampling_paths(builder, data, options).items():
+        existing = {metric: run(metric) for metric in ("auto", "diag", "dense")}
+        low_rank, fisher = run("low_rank"), run("fisher_diag")
+        assert max(low_rank) * 2.5 < min(existing["diag"]), (name, existing, low_rank)
+        for metric, steps in existing.items():
+            assert low_rank != steps, (name, metric)
+            assert fisher != steps, (name, metric)
+        assert low_rank != fisher, name
+
+
+def conjugate_regression(n=8, rows=300):
+    """The correlated regression with its exact Gaussian posterior: known unit
+    noise and a N(0, 1) prior give precision X'X + I and mean P^-1 X'y."""
+    builder, data = correlated_vector_model(n)
+    X, y = data["X"], data["y"]
+    precision = X.T @ X + np.eye(n)
+    covariance = np.linalg.inv(precision)
+    return builder, data, covariance @ (X.T @ y), np.sqrt(np.diag(covariance))
+
+
+@pytest.mark.parametrize("metric", ["fisher_diag", "low_rank"])
+def test_gradient_based_metrics_recover_an_exact_posterior(metric):
+    builder, data, mean, sd = conjugate_regression()
+    fit = builder.compile().sample(data, chains=4, draws=1000, warmup=500, seed=11,
+                                   metric=metric, show_progress=False)
+    rows = [row for row in fit.diagnostics() if row["name"].startswith("b")]
+    assert len(rows) == len(mean)
+    samples = fit.get_samples()
+    for k, row in enumerate(rows):
+        draws = np.asarray(samples[row["name"]])
+        assert row["r_hat"] < 1.01 and row["ess_bulk"] > 400, row
+        # The posterior mean within 4.5 MCSE, and the sd within 5%.
+        assert abs(row["mean"] - mean[k]) < 4.5 * row["mcse_mean"], (k, row, mean[k])
+        assert abs(draws.std() / sd[k] - 1) < 0.05, (k, draws.std(), sd[k])
+    assert sum(fit.divergences()) == 0
+
+
+def test_low_rank_draws_repeat_for_a_seed_and_any_thread_count():
+    builder, data = correlated_vector_model(4)
+    compiled = builder.compile()
+    options = dict(chains=2, draws=50, warmup=100, seed=5, show_progress=False)
+    def draws(**extra):
+        samples = compiled.sample(data, metric="low_rank", **options, **extra).get_samples()
+        return np.stack([samples[f"b[{k}]"] for k in range(4)])
+
+    first = draws()
+    np.testing.assert_array_equal(first, draws())
+    np.testing.assert_array_equal(first, draws(threads=2))
+    other = compiled.sample(data, metric="diag", **options).get_samples()["b[0]"]
+    assert np.shape(other) == first[0].shape
+    assert not np.array_equal(first[0], other)
+
+
+@pytest.mark.parametrize("sampler", ["nuts", "hmc"])
+def test_low_rank_energies_stay_valid_at_tiny_scales(sampler):
+    # Posterior scales of 1e-24 drive the correction's eigenvalues far below
+    # 1; clamped too low, the kinetic energy cancelled to below zero and the
+    # saved fit refused to load.
+    b = r.ModelBuilder()
+    b.normal_prior("a", 0.0, 1e-24)
+    b.normal_prior("c", 0.0, 1e-24)
+    fit = b.compile().sample({}, chains=1, draws=200, warmup=500, seed=7, metric="low_rank",
+                             sampler=sampler, max_tree_depth=7, show_progress=False,
+                             init=[[1e-24, -1e-24]])
+    r.FitResult.from_json(fit.to_json())
+
+
+@pytest.mark.parametrize("start", [2.0, 0.0, 0.25])
+def test_low_rank_adapts_a_single_parameter(start):
+    # One coordinate has a one-row eigenproblem; the estimate must still
+    # reach the exact variance, 4, as the Fisher diagonal does.
+    b = r.ModelBuilder()
+    b.normal_prior("x", 0.0, 2.0)
+    out = b.compile()._experimental_nuts({}, chains=1, draws=10, warmup=100, seed=1,
+                                         metric="low_rank", init=[[start]])
+    (block,) = out["chains"][0]["inverse_metric"]
+    np.testing.assert_allclose(block["values"], [4.0], rtol=1e-9)

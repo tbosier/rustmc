@@ -6,6 +6,45 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Added
+
+- `metric="fisher_diag"` and `metric="low_rank"`, nutpie's gradient-based metrics
+  (Seyboldt, Carlson and Carpenter, arXiv:2603.18845), in `sample()`, `sample_batch()`,
+  streaming batches and the Rust `sample_target`, as `MetricKind::FisherDiagonal` and
+  `MetricKind::LowRank(LowRankSettings)`. Both estimate the metric from the draws and
+  the gradients at them on nutpie's warmup schedule. `fisher_diag` is diagonal.
+  `low_rank` adds a correction along the directions, across all parameters, where the
+  diagonal metric is furthest off; applying it costs O(d (k + 1)) per leapfrog step for
+  `k` directions, on top of the gradient. `LowRankSettings` sets the rank cap,
+  eigenvalue cutoff and ridge (nutpie's defaults: none, 2 and 1e-5); Python uses the
+  defaults. The default metric is still `"auto"`, and seeded draws under `"auto"`,
+  `"diag"` and `"dense"` do not change: 48 fits (NUTS and HMC, graph models and custom
+  targets, four warmup and step-size settings, and the experimental frozen and adapted
+  fits) gave byte-identical draws and per-transition statistics on this change and on
+  6aa0da3. That is one seed, and on custom targets `"auto"` and `"dense"` both adapt a
+  diagonal metric. Saved fits under the new metrics load, and their stored energies pass
+  the loader's check against the potential energy.
+- What they did in our runs, with the details in `docs/statistical-validation.md` and
+  the records in `benchmarks/results/2026-12-07-*`. `low_rank` passed every exactness
+  gate case, with medians of 7.8 to 9.4 leapfrog steps per unit of the smallest bulk ESS
+  over ten seeds, against 12.5 to 549 for the default on the same build. On
+  100-dimensional correlated Gaussians it drew 14.5 to 22.9 times the effective draws
+  per leapfrog step of `"diag"`, seed by seed, on a spread spectrum and roughly a
+  thousand times on a spiked one, where `"diag"` failed the gate. On the head-to-head
+  study's varying-intercept model with 100 groups, its fits and `"dense"`'s passed the
+  benchmark's gate (6 of 6 each) and `"diag"`'s and `"auto"`'s did not (0 of 6). A
+  `low_rank` fit took 2.4 to 3.0 times as long as the `"diag"` fit on the same data and
+  under a third as long as the `"dense"` one. It also diverged more: in 13 of 16 fits of
+  two non-centered hierarchical recovery models, 1 to 166 divergences each, where
+  `"diag"` diverged in one of the same fits, and in 3 of 6 of the benchmark's
+  eight-schools fits, where `"diag"` had none. `fisher_diag` cost about what `"diag"`
+  did on the correlated exactness targets. 28% of its fits of the 0.95 correlated
+  Gaussian fell below the exactness gate's ESS floor, and none of its 12
+  varying-intercept fits passed.
+- `RUSTMC_EXACTNESS_METRIC` and `RUSTMC_RECOVERY_METRIC` rerun the exactness and
+  recovery suites under another metric, and `benchmarks/metric_comparison.py` compares
+  the metrics on the head-to-head hierarchical models.
+
 ## [0.16.0] - 2026-11-06
 
 ### Performance

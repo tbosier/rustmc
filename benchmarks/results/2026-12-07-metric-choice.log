@@ -1,0 +1,21 @@
+# 2026-12-07, 6aa0da3 plus the feat/low-rank-metric changes; arm64 Mac, 18 logical CPUs.
+# Command: cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture metric_choice_on_the_ill_conditioned_graph_target
+running 1 test
+Auto, seed 2211: worst mean error 1.80 MCSE, worst variance error 2.07 MCSE, squared norm error -0.51 MCSE, min bulk ESS 4397, 0 divergences, max R-hat 1.0017; leapfrog steps per min bulk ESS 36.5 (draws only 11.5); PASS
+Auto, seed 2212: worst mean error 2.22 MCSE, worst variance error 2.16 MCSE, squared norm error -0.94 MCSE, min bulk ESS 4326, 0 divergences, max R-hat 1.0045; leapfrog steps per min bulk ESS 37.9 (draws only 11.2); PASS
+Auto, seed 2213: worst mean error 1.78 MCSE, worst variance error 2.40 MCSE, squared norm error 1.03 MCSE, min bulk ESS 3960, 0 divergences, max R-hat 1.0029; leapfrog steps per min bulk ESS 40.5 (draws only 10.9); PASS
+Diagonal, seed 2211: worst mean error 0.71 MCSE, worst variance error 1.34 MCSE, squared norm error 2.60 MCSE, min bulk ESS 556, 0 divergences, max R-hat 1.0083; leapfrog steps per min bulk ESS 587.8 (draws only 374.5); PASS
+Diagonal, seed 2212: worst mean error 1.98 MCSE, worst variance error 2.04 MCSE, squared norm error 0.20 MCSE, min bulk ESS 713, 0 divergences, max R-hat 1.0067; leapfrog steps per min bulk ESS 468.6 (draws only 292.2); PASS
+Diagonal, seed 2213: worst mean error 0.67 MCSE, worst variance error 1.95 MCSE, squared norm error 2.17 MCSE, min bulk ESS 543, 0 divergences, max R-hat 1.0148; leapfrog steps per min bulk ESS 629.7 (draws only 392.6); PASS
+Dense, seed 2211: worst mean error 3.72 MCSE, worst variance error 2.23 MCSE, squared norm error 0.24 MCSE, min bulk ESS 4385, 0 divergences, max R-hat 1.0010; leapfrog steps per min bulk ESS 26.9 (draws only 12.1); PASS
+Dense, seed 2212: worst mean error 1.65 MCSE, worst variance error 3.49 MCSE, squared norm error 0.50 MCSE, min bulk ESS 4370, 0 divergences, max R-hat 1.0031; leapfrog steps per min bulk ESS 25.9 (draws only 11.3); PASS
+Dense, seed 2213: worst mean error 1.47 MCSE, worst variance error 2.82 MCSE, squared norm error -0.21 MCSE, min bulk ESS 4371, 0 divergences, max R-hat 1.0020; leapfrog steps per min bulk ESS 24.4 (draws only 9.5); PASS
+FisherDiagonal, seed 2211: worst mean error 1.97 MCSE, worst variance error 1.35 MCSE, squared norm error -0.51 MCSE, min bulk ESS 278, 0 divergences, max R-hat 1.0162; leapfrog steps per min bulk ESS 865.6 (draws only 511.9); FAIL (coordinate 15 has bulk ESS 277.6, below 400)
+FisherDiagonal, seed 2212: worst mean error 2.28 MCSE, worst variance error 1.72 MCSE, squared norm error -0.82 MCSE, min bulk ESS 389, 0 divergences, max R-hat 1.0115; leapfrog steps per min bulk ESS 617.5 (draws only 357.0); FAIL (coordinate 27 has bulk ESS 389.3, below 400)
+FisherDiagonal, seed 2213: worst mean error 3.87 MCSE, worst variance error 1.16 MCSE, squared norm error 0.14 MCSE, min bulk ESS 485, 0 divergences, max R-hat 1.0161; leapfrog steps per min bulk ESS 499.1 (draws only 296.0); PASS
+LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2211: worst mean error 1.61 MCSE, worst variance error 2.22 MCSE, squared norm error -0.98 MCSE, min bulk ESS 8537, 0 divergences, max R-hat 1.0045; leapfrog steps per min bulk ESS 7.7 (draws only 3.3); PASS
+LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2212: worst mean error 0.76 MCSE, worst variance error 2.09 MCSE, squared norm error 0.19 MCSE, min bulk ESS 8781, 0 divergences, max R-hat 1.0040; leapfrog steps per min bulk ESS 7.3 (draws only 3.2); PASS
+LowRank(LowRankSettings { max_rank: None, eigenvalue_cutoff: 2.0, gamma: 1e-5 }), seed 2213: worst mean error 2.15 MCSE, worst variance error 2.91 MCSE, squared norm error -0.35 MCSE, min bulk ESS 8301, 0 divergences, max R-hat 1.0040; leapfrog steps per min bulk ESS 8.7 (draws only 3.4); PASS
+test metric_choice_on_the_ill_conditioned_graph_target ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.84s

@@ -595,8 +595,41 @@ Notes:
   the vector has elements, so at the default `warmup=500`, whose last window has
   200 draws, vectors of 100 or more elements stay diagonal; use a longer warmup or
   `"dense"` for a large, strongly correlated vector. Scalar parameters are always
-  diagonal.
-- Warmup uses a windowed schedule, Stan's from 500 iterations: an initial buffer of
+  diagonal under these three.
+- `metric="fisher_diag"` and `metric="low_rank"` estimate the metric from the draws and
+  the gradients of the log density at them, as nutpie does (Seyboldt, Carlson and
+  Carpenter, [arXiv:2603.18845](https://arxiv.org/abs/2603.18845)). `"fisher_diag"` is
+  diagonal, with variance `sqrt(var(x) / var(grad))` per coordinate, clamped to between
+  1e-20 and 1e20, which for an uncorrelated Gaussian is exact after a few draws that
+  move, within the clamp. `"low_rank"` adds a correction along the directions, across
+  all parameters, where the draws and gradients show the diagonal metric is most wrong.
+  Applying the metric costs O(d (k + 1)) per leapfrog step for `k` such directions, on
+  top of the gradient; without a rank cap `k` can reach `min(d, 2n - 2)` for a window of
+  `n` draws. Both cover every parameter, scalar or vector. Their warmup follows nutpie's
+  schedule, not the windowed one below: the metric starts from the initial gradient, is
+  re-estimated after every draw (every 20 draws for `"low_rank"`) and whenever the
+  window switches, with windows of 10 draws in the first 30% of warmup and of 80 or more
+  after that, and the last 15% of warmup tunes only the step size. A step-size search
+  runs at the start of warmup when `step_size=0.0`, and after the first metric update
+  only, where the windowed schedule runs one after every window's metric update. Each
+  `"low_rank"` update keeps the window's draws and gradients in memory and decomposes
+  matrices of size `min(d, 2n)`. Python uses nutpie's settings (cutoff 2, ridge 1e-5, no
+  rank cap); Rust exposes them as `LowRankSettings`. What we measured is in
+  `docs/statistical-validation.md`. On 100-dimensional correlated Gaussians,
+  `"low_rank"` drew 14.5 to 22.9 times the effective draws per leapfrog step of `"diag"`
+  and `"auto"`, seed by seed, on a spread spectrum, and far more on a spiked one, where
+  those two failed. On a varying-intercept model with 100 groups its fits passed the
+  benchmark's gate, as `"dense"`'s did and `"diag"`'s and `"auto"`'s did not, at less
+  wall time per unit of smallest ESS than `"diag"`, `"auto"` or `"dense"`. It also
+  diverged more: on two non-centered hierarchical models, 13 of 16 fits had divergences
+  against 1 for `"diag"`, and 3 of 6 of the benchmark's eight-schools fits had one to
+  three (`"diag"` none). Check the divergence count of a `"low_rank"` fit before using
+  it. `"fisher_diag"` cost about what `"diag"` did on the correlated exactness targets
+  and drew 1.3 to 1.8 times its effective draws per leapfrog step on the spread
+  spectrum. On the 0.95 correlated Gaussian it fell under the exactness gate's ESS floor
+  in 28% of fits.
+- Under `"auto"`, `"diag"` and `"dense"`, warmup uses a windowed schedule, Stan's
+  from 500 iterations: an initial buffer of
   `min(75, 15%)` of warmup, doubling metric windows from 25 draws (fewer when warmup
   is below about 170), and a terminal
   buffer of `min(50, 10%)` but at least 25 iterations. A window whose successor could

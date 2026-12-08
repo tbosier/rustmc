@@ -17,7 +17,8 @@
 //!
 //! A custom target's parameters are all scalars, so `MetricKind::Dense` and
 //! `MetricKind::Auto`, which only estimate dense blocks within vector
-//! parameters, give it a diagonal metric.
+//! parameters, give it a diagonal metric. `MetricKind::LowRank` works across
+//! all parameters, so it can capture correlations between them here.
 
 use crate::autodiff::Evaluator;
 use crate::graph::Graph;
@@ -125,8 +126,9 @@ impl<T: LogDensity + ?Sized> GradientEvaluator for TargetEvaluator<'_, T> {
 /// Result draws remain raw; apply the model's transforms for presentation.
 ///
 /// Every parameter is a scalar here, so `MetricKind::Dense` and
-/// `MetricKind::Auto` adapt a diagonal metric; see the module docs for how
-/// non-finite values are treated.
+/// `MetricKind::Auto` adapt a diagonal metric, while `MetricKind::LowRank`
+/// can correlate them; see the module docs for how non-finite values are
+/// treated.
 pub fn sample_target<T: LogDensity + ?Sized>(
     target: &T,
     config: SamplerConfig,
