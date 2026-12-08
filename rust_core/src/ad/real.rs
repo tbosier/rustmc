@@ -168,11 +168,16 @@ pub trait Real:
     /// with derivative tending to `-x` there.
     fn std_normal_log_cdf(self) -> Self;
     /// `ln(sum(exp(x)))`, shifted by the maximum so it does not overflow,
-    /// and accurate when the other terms are tiny next to the largest
-    /// (`[0, -40]` gives 4.2e-18, not 0). Its gradient is the softmax
-    /// weights. `-inf` for an empty slice or all `-inf`, with zero gradient;
-    /// `+inf` if any entry is, with the weight shared among the infinite
-    /// entries.
+    /// with the other terms summed with compensation, so tiny terms are kept
+    /// (`[0, -40]` gives 4.2e-18, not 0) even when there are many of them.
+    /// Its gradient is the softmax weights.
+    ///
+    /// At the infinities the weights have no single limit, so these are
+    /// conventions: with every entry `-inf` the value is `-inf` and the
+    /// weights are equal (slope 1 for one entry, where this is the
+    /// identity); with any entry `+inf` the value is `+inf` and the weight is
+    /// shared equally among the infinite entries. An empty slice gives `-inf`
+    /// and records nothing.
     fn log_sum_exp(xs: &[Self]) -> Self;
     /// The larger value. A NaN argument loses, as with [`f64::max`]. For
     /// `Var`, a tie returns `self`, so the derivative is `self`'s.

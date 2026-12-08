@@ -52,6 +52,10 @@ impl Arena {
 
 const TOO_LARGE: &str = "an ad tape holds at most 2^32 - 1 nodes and as many edges";
 
+/// The most edges `from_parts_iter` reserves ahead from its iterator's size
+/// hint; past this, the arrays grow as they are pushed.
+const MAX_RESERVE: usize = 4096;
+
 /// A node under construction with any number of parents. If recording stops
 /// before [`finish`](Self::finish) (a panic in the caller's iterator, or a
 /// `Var` from another tape), dropping it removes the edges already pushed,
@@ -446,7 +450,9 @@ impl<'t> Real for Var<'t> {
             }
         };
         let mut node = OpenNode::new(tape.arena.try_borrow_mut().expect(RECORDING_IN_ITER));
-        let remaining = parts.size_hint().0;
+        // The hint counts constants too, which record no edge; a capped
+        // reserve keeps a long run of them from growing the tape for good.
+        let remaining = parts.size_hint().0.min(MAX_RESERVE);
         node.arena.parents.reserve(remaining + 1);
         node.arena.partials.reserve(remaining + 1);
         node.arena.push_edge(first.0, first.1);
@@ -527,13 +533,26 @@ impl<'t> Real for Var<'t> {
     #[inline]
     fn powi(self, n: i32) -> Self {
         let x = self.value;
-        let d = match n {
+        let value = x.powi(n);
+        let power = match n {
             0 => 0.0,
             // n - 1 would overflow; the exponent is exact as an f64.
-            i32::MIN => f64::from(n) * x.powf(f64::from(n) - 1.0),
-            _ => f64::from(n) * x.powi(n - 1),
+            i32::MIN => x.powf(f64::from(n) - 1.0),
+            _ => x.powi(n - 1),
         };
-        self.unary(x.powi(n), d)
+        // x^(n-1) can leave the range on its own (a negative power is formed
+        // as the reciprocal of a positive one, which can overflow) while the
+        // derivative does not: at x = 2, n = -1023 it is a normal number.
+        // Then x^n / x, from the value already in range, is used instead.
+        let rescue = (power == 0.0 || power.is_infinite()) && x != 0.0 && value.is_finite();
+        let d = if n == 0 {
+            0.0
+        } else if rescue {
+            f64::from(n) * (value / x)
+        } else {
+            f64::from(n) * power
+        };
+        self.unary(value, d)
     }
 
     #[inline]
@@ -575,7 +594,14 @@ impl<'t> Real for Var<'t> {
     #[inline]
     fn ln_gamma(self) -> Self {
         let x = self.value;
-        self.unary(numerics::ln_gamma(x), numerics::digamma(x))
+        // `ln_gamma` reports +inf for x <= 0, where it has no slope; digamma
+        // has finite values at negative non-integers that do not belong here.
+        let slope = if x > 0.0 {
+            numerics::digamma(x)
+        } else {
+            f64::NAN
+        };
+        self.unary(numerics::ln_gamma(x), slope)
     }
 
     #[inline]
@@ -615,15 +641,18 @@ impl<'t> Real for Var<'t> {
         let (value, max, sum) = numerics::log_sum_exp_parts(xs.iter().map(|x| x.value));
         let weight = |x: f64| -> f64 {
             if max == f64::INFINITY {
-                // The limit of the softmax: shared among the infinite entries.
+                // A convention: the weight is shared equally among the
+                // infinite entries, the limit along an equal approach.
                 if x == f64::INFINITY {
                     1.0 / sum
                 } else {
                     0.0
                 }
             } else if max == f64::NEG_INFINITY {
-                // Every term is zero, and so is each weight's limit.
-                0.0
+                // A convention: equal weights, the limit along an equal
+                // approach to -inf, and slope 1 for a single entry, where
+                // log-sum-exp is the identity.
+                1.0 / xs.len() as f64
             } else {
                 // `exp(x - max) / sum` rather than `exp(x - value)`, whose
                 // argument carries the rounding of `value`. NaN stays NaN.

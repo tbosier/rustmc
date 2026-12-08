@@ -163,11 +163,21 @@ pub fn dot_rr<R: Real>(a: &[R], b: &[R]) -> R {
 /// varies on a scale far below the first step looks converged at the coarse
 /// steps too (`x exp(-(x / 0.001)^2)` at 0 reads as flat at steps of 0.1 and
 /// 0.05), so where the converged estimates disagree, the ones at the finest
-/// steps win. A
-/// coordinate passes when `|gradient - estimate| <= tol * max(1, |estimate|)`:
-/// relative for derivatives above 1 in magnitude and absolute below, so a
-/// derivative far below 1 (a tail) is not checked to relative precision.
-/// Check those against an analytic derivative instead.
+/// steps win.
+///
+/// A coordinate passes when its estimate has converged, with an extrapolation
+/// error (floored at the rounding noise of the differences) within
+/// `tol * max(1, |estimate|)`, and when `|gradient - estimate|` is within the
+/// same bound: relative for derivatives above 1 in magnitude and absolute
+/// below, so a derivative far below 1 (a tail) is not checked to relative
+/// precision. Check those against an analytic derivative instead. A
+/// coordinate whose estimate never converges fails as unresolved, whatever
+/// the gradient: `1e16 + x` rounds every probe to the same value, so the
+/// differences say nothing about its slope.
+///
+/// Finite differences cannot see a feature narrower than the smallest step,
+/// about `1.9e-7 * max(1, |x_i|)`. `x exp(-(x / 1e-9)^2)` at 0 looks flat at
+/// every step, so a gradient of 0 there passes although the slope is 1.
 ///
 /// Returns `Err` describing every failing coordinate, or if the value at `x`
 /// or an estimate is not finite. A kink at `x` (`abs` at 0) has no
@@ -209,7 +219,19 @@ where
             ((up - down) / step, noise)
         };
         let (estimate, extrapolation_error) = ridders(central, 0.1 * x[i].abs().max(1.0), tol);
-        let error = (grad[i] - estimate).abs() / estimate.abs().max(1.0);
+        let scale = estimate.abs().max(1.0);
+        // Written so a NaN error counts as unresolved.
+        let resolved = extrapolation_error <= tol * scale;
+        if !resolved {
+            failures.push(format!(
+                "coordinate {i}: finite differences cannot resolve the slope here \
+                 (best estimate {estimate}, extrapolation error {extrapolation_error:e}, \
+                 tolerance {tol:e}); gradient {}",
+                grad[i]
+            ));
+            continue;
+        }
+        let error = (grad[i] - estimate).abs() / scale;
         let passed = estimate.is_finite() && error <= tol;
         if !passed {
             failures.push(format!(

@@ -1000,7 +1000,7 @@ fn check_gradient_is_not_fooled_by_coarse_steps_that_agree_exactly() {
     check_gradient(|v| bump(v, 1.0), &[0.0], 1e-7).unwrap();
     assert!(check_gradient(|v| bump(v, 0.0), &[0.0], 1e-7).is_err());
     // A function that really is flat in a coordinate still checks.
-    check_gradient(|v| v[0] * 0.0 + v[1], &[1.0, 2.0], 0.0).unwrap();
+    check_gradient(|v| v[0] * 0.0 + v[1], &[1.0, 2.0], 1e-12).unwrap();
 }
 
 #[test]
@@ -1021,10 +1021,11 @@ fn log_sum_exp_keeps_tiny_terms_and_has_limiting_weights_at_infinity() {
         &[f64::INFINITY, 0.0, f64::INFINITY],
     );
     assert_eq!(grad, vec![0.5, 0.0, 0.5]);
+    // A single entry is the identity, with slope 1 even at the infinities.
     for x in [f64::INFINITY, f64::NEG_INFINITY] {
         let (value, grad) = value_and_gradient(|v| Var::log_sum_exp(v), &[x]);
         assert_eq!(value, x);
-        assert_eq!(grad, vec![if x > 0.0 { 1.0 } else { 0.0 }]);
+        assert_eq!(grad, vec![1.0]);
     }
     let (value, grad) = value_and_gradient(|v| Var::log_sum_exp(v), &[1.0, f64::NAN]);
     assert!(value.is_nan() && grad.iter().all(|g| g.is_nan()));
@@ -1075,10 +1076,13 @@ fn the_error_and_normal_functions_saturate_at_finite_extremes() {
             ("normal log cdf", Unary::NormalLogCdf, 0.0),
         ] {
             assert_eq!(on_tape(op, x), (expected, 0.0), "{name} at {x}");
-            assert_eq!(
-                on_tape(op, -x).1,
-                if name == "normal log cdf" { x } else { 0.0 }
-            );
+            let low = match name {
+                "erf" => (-1.0, 0.0),
+                "erfc" => (2.0, 0.0),
+                "normal cdf" => (0.0, 0.0),
+                _ => (f64::NEG_INFINITY, x),
+            };
+            assert_eq!(on_tape(op, -x), low, "{name} at {}", -x);
         }
     }
     // The inverse Mills ratio tends to -x; it must not overflow before then.
@@ -1124,4 +1128,117 @@ fn the_test_tolerance_helper_does_not_accept_lost_tails_or_infinities() {
     assert!(!close(-5e-324, 5e-324, 1e-15));
     assert!(close(1e-323, 5e-324, 1e-15));
     assert!(!close(2e-323, 5e-324, 1e-15));
+}
+
+#[test]
+fn check_gradient_fails_where_the_probes_cannot_resolve_the_slope() {
+    // Every probe of 1e16 + x rounds to 1e16, so the differences say
+    // nothing: neither a wrong partial (0) nor the right one (1) may pass.
+    fn offset<R: Real>(v: &[R], slope: f64) -> R {
+        R::from_parts(1e16 + v[0].value(), &v[..1], &[slope])
+    }
+    for slope in [0.0, 1.0] {
+        let error = check_gradient(|v| offset(v, slope), &[0.0], 1e-9).unwrap_err();
+        assert!(error.contains("cannot resolve"), "{error}");
+    }
+}
+
+#[test]
+fn powi_keeps_a_derivative_whose_intermediate_power_underflows() {
+    // d/dx x^-1023 at 2 is -1023 * 2^-1024, a normal f64, but 2^-1024 alone
+    // is formed as 1 / 2^1024, which overflows.
+    let (value, grad) = value_and_gradient(|v| v[0].powi(-1023), &[2.0]);
+    assert_eq!(value, 2f64.powi(-1023));
+    check(
+        "d/dx x^-1023",
+        2.0,
+        grad[0],
+        -5.6906263931321675e-306,
+        1e-15,
+    );
+    // The sign of the base derivative above 2^53 (fixed in numerics).
+    let b = 9007199254740994.0;
+    let (_, grad) = value_and_gradient(|v| v[0].powf(Var::from_f64(b)), &[-1.0]);
+    assert_eq!(grad[0], -b);
+    // Ordinary cases still match n x^(n - 1) to the bit.
+    for (x, n) in [(1.7f64, 3), (-2.5, 4), (0.3, -2), (10.0, 7)] {
+        let (_, grad) = value_and_gradient(|v| v[0].powi(n), &[x]);
+        assert_eq!(grad[0].to_bits(), (f64::from(n) * x.powi(n - 1)).to_bits());
+    }
+}
+
+#[test]
+fn ln_gamma_has_no_slope_outside_its_domain() {
+    for x in [-0.5, 0.0, -3.0] {
+        let (value, grad) = value_and_gradient(|v| v[0].ln_gamma(), &[x]);
+        assert_eq!(value, f64::INFINITY);
+        assert!(grad[0].is_nan(), "{x}: {}", grad[0]);
+    }
+}
+
+#[test]
+fn the_slope_of_ln_phi_is_right_to_the_last_bit_past_its_cutoff() {
+    // mpmath at 50 or more digits. Past -1e8, -x alone is one ulp low, and
+    // the erfcx quotient was one ulp low just above -1e8.
+    for (x, expected) in [
+        (-100000000.00000001, 100000000.00000003),
+        (-100000000.0, 100000000.00000001),
+        (-99999999.0, 99999999.00000001),
+        (-300000000.0, 300000000.0),
+        (-300.5, 300.5033277133208),
+        (-1234.5, 1234.5008100434893),
+        (-54321.0, 54321.00001840909),
+    ] {
+        assert_eq!(numerics::std_normal_log_cdf_derivative(x), expected, "{x}");
+    }
+}
+
+#[test]
+fn log_sum_exp_keeps_many_small_terms_beside_two_large_ones() {
+    // ln(2 e^(-ln 2) + 1e6 e^-40), with -ln 2 rounded: 4.248377445750703e-12
+    // from mpmath. Added one at a time to 1, each e^-40 term rounds away.
+    // The answer is a difference of terms near ln 2, so a few ulp of ln 2
+    // is the accuracy available.
+    let mut xs = vec![-std::f64::consts::LN_2; 2];
+    xs.extend(std::iter::repeat_n(-40.0, 1_000_000));
+    let value = f64::log_sum_exp(&xs);
+    assert!(
+        (value - 4.248377445750703e-12).abs() <= 4.0 * f64::EPSILON,
+        "{value}"
+    );
+    let (tape_value, grad) = value_and_gradient(|v| Var::log_sum_exp(v), &xs);
+    assert_eq!(tape_value, value);
+    // The two large entries share nearly all the weight; each small one has
+    // e^(-40 + ln 2) / 2 of it.
+    let small = (-40.0 + std::f64::consts::LN_2).exp() / 2.0;
+    assert!(
+        close(grad[0], 0.5, 1e-11) && close(grad[1], 0.5, 1e-11),
+        "{grad:?}"
+    );
+    assert!(grad[2..].iter().all(|&w| close(w, small, 1e-11)));
+    // All entries -inf: the weights are shared equally, the limit along
+    // equal approach and the identity's slope for one entry.
+    let (_, grad) = value_and_gradient(
+        |v| Var::log_sum_exp(v),
+        &[f64::NEG_INFINITY, f64::NEG_INFINITY],
+    );
+    assert_eq!(grad, vec![0.5, 0.5]);
+}
+
+#[test]
+fn from_parts_iter_does_not_reserve_for_a_long_run_of_constants() {
+    let mut tape = Tape::new();
+    let mut grad = [0.0];
+    tape.gradient(&[1.0], &mut grad, |v| {
+        let constant = Var::from_f64(2.0);
+        let parts =
+            std::iter::once((v[0], 3.0)).chain(std::iter::repeat_n((constant, 1.0), 1_000_000));
+        Var::from_parts_iter(0.0, parts)
+    });
+    assert_eq!(grad, [3.0]);
+    let [_, (_, parents), (_, partials), _] = tape.buffers();
+    assert!(
+        parents < 10_000 && partials < 10_000,
+        "{parents} {partials}"
+    );
 }

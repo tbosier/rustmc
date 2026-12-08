@@ -1013,10 +1013,16 @@ pub(crate) fn std_normal_log_cdf_derivative(x: f64) -> f64 {
     }
     let z = x * std::f64::consts::FRAC_1_SQRT_2;
     if x < 0.0 && z.abs() > ERF_THRESHOLD {
-        if x < -1e8 {
-            // φ/Φ = -x - 1/x + O(x^-3): -x to the last bit from here, and
-            // the quotient below would overflow near -f64::MAX.
-            return -x;
+        if x < -300.0 {
+            // The asymptotic series φ/Φ = -x - 1/x + 2/x^3 - 10/x^5 + ...:
+            // the first omitted term, 74/x^7, is below 1e-15 of an ulp of
+            // -x from here. The same float arithmetic, run in Python, matched
+            // mpmath to the bit at 3000 random points from -300 to -3e10.
+            // The quotient below would overflow near -f64::MAX and is an ulp
+            // off near -1e8.
+            let r = 1.0 / x;
+            let r2 = r * r;
+            return -x - (r - r * r2 * (2.0 - 10.0 * r2));
         }
         return SQRT_2_OVER_PI / erfcx_nonnegative(-z);
     }
@@ -1029,9 +1035,10 @@ pub(crate) fn std_normal_log_cdf_derivative(x: f64) -> f64 {
 /// `exp(x - max) / sum`.
 ///
 /// The maximum's own term is exactly 1, so the value is
-/// `max + ln_1p(rest)` with `rest` the other terms: `ln(1 + rest)` would round
-/// away a small `rest` that is the whole answer (`[0, -40]` gives
-/// 4.248354255291589e-18, not 0).
+/// `max + ln_1p(rest)` with `rest` the other terms, summed with compensation:
+/// `ln(1 + rest)` would round away a small `rest` that is the whole answer
+/// (`[0, -40]` gives 4.248354255291589e-18, not 0), and so would adding many
+/// small terms one at a time to a large one.
 ///
 /// Empty or all `-inf` gives `(-inf, -inf, 0)`. Any `+inf` gives
 /// `(+inf, +inf, k)` with `k` the number of infinite entries, so the limiting
@@ -1055,11 +1062,21 @@ pub(crate) fn log_sum_exp_parts(values: impl Iterator<Item = f64> + Clone) -> (f
         let count = values.filter(|&v| v == f64::INFINITY).count();
         return (max, max, count as f64);
     }
-    let rest: f64 = values
-        .enumerate()
-        .filter(|&(i, _)| Some(i) != argmax)
-        .map(|(_, v)| (v - max).exp())
-        .sum();
+    // Neumaier's compensated sum: added one at a time to a term near 1, a
+    // million terms of 1e-17 would each round away although together they
+    // are 1e-11.
+    let (mut sum, mut compensation) = (0.0f64, 0.0f64);
+    for (_, v) in values.enumerate().filter(|&(i, _)| Some(i) != argmax) {
+        let term = (v - max).exp();
+        let next = sum + term;
+        compensation += if sum.abs() >= term.abs() {
+            (sum - next) + term
+        } else {
+            (term - next) + sum
+        };
+        sum = next;
+    }
+    let rest = sum + compensation;
     (max + rest.ln_1p(), max, 1.0 + rest)
 }
 
