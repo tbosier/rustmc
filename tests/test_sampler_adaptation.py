@@ -159,11 +159,12 @@ def test_metric_option_is_validated_and_forwarded():
 
 
 def test_gradient_based_metrics_are_forwarded_by_every_entry_point():
-    # On the equicorrelated target a diagonal metric cannot remove the shared
-    # direction and the low-rank correction can, so a dropped "low_rank"
-    # shows up as the diagonal's cost. Each new name must also give a
-    # trajectory unlike every existing metric's, so neither can be routed to
-    # one of them.
+    # Each new name must give a trajectory unlike every existing metric's, so
+    # neither can be routed to one of them; an option dropped on the way
+    # falls back to "auto", which the inequalities catch. On the
+    # equicorrelated target a diagonal metric cannot remove the shared
+    # direction and the low-rank correction can, so "low_rank" must also cost
+    # well under "diag".
     options = dict(chains=1, draws=200, warmup=300, seed=2, show_progress=False)
     builder, data = correlated_vector_model(8)
     for name, run in sampling_paths(builder, data, options).items():
@@ -188,18 +189,28 @@ def conjugate_regression(n=8, rows=300):
 
 @pytest.mark.parametrize("metric", ["fisher_diag", "low_rank"])
 def test_gradient_based_metrics_recover_an_exact_posterior(metric):
+    # Each marginal mean and standard deviation, and the correlations between
+    # the coefficients, against the closed-form posterior.
     builder, data, mean, sd = conjugate_regression()
+    X = data["X"]
+    exact = np.linalg.inv(X.T @ X + np.eye(len(mean)))
+    exact_correlation = exact / np.outer(sd, sd)
     fit = builder.compile().sample(data, chains=4, draws=1000, warmup=500, seed=11,
                                    metric=metric, show_progress=False)
     rows = [row for row in fit.diagnostics() if row["name"].startswith("b")]
     assert len(rows) == len(mean)
     samples = fit.get_samples()
+    columns = []
     for k, row in enumerate(rows):
         draws = np.asarray(samples[row["name"]])
+        columns.append(draws.ravel())
         assert row["r_hat"] < 1.01 and row["ess_bulk"] > 400, row
         # The posterior mean within 4.5 MCSE, and the sd within 5%.
         assert abs(row["mean"] - mean[k]) < 4.5 * row["mcse_mean"], (k, row, mean[k])
         assert abs(draws.std() / sd[k] - 1) < 0.05, (k, draws.std(), sd[k])
+    # With a bulk ESS over 400 a correlation's standard error is under 0.05.
+    error = np.abs(np.corrcoef(columns) - exact_correlation).max()
+    assert error < 0.1, (error, np.abs(exact_correlation - np.eye(len(mean))).max())
     assert sum(fit.divergences()) == 0
 
 
@@ -223,7 +234,10 @@ def test_low_rank_draws_repeat_for_a_seed_and_any_thread_count():
 def test_low_rank_energies_stay_valid_at_tiny_scales(sampler):
     # Posterior scales of 1e-24 drive the correction's eigenvalues far below
     # 1; clamped too low, the kinetic energy cancelled to below zero and the
-    # saved fit refused to load.
+    # saved fit refused to load. This checks the stored energies only, not
+    # how well the chain mixes: a parameter this small next to one of unit
+    # scale can leave the larger one stuck under every metric (see
+    # docs/statistical-validation.md).
     b = r.ModelBuilder()
     b.normal_prior("a", 0.0, 1e-24)
     b.normal_prior("c", 0.0, 1e-24)
@@ -231,6 +245,18 @@ def test_low_rank_energies_stay_valid_at_tiny_scales(sampler):
                              sampler=sampler, max_tree_depth=7, show_progress=False,
                              init=[[1e-24, -1e-24]])
     r.FitResult.from_json(fit.to_json())
+
+
+@pytest.mark.parametrize("metric", ["fisher_diag", "low_rank"])
+def test_gradient_based_metrics_are_exact_far_from_the_origin(metric):
+    # Near 1e15 positions are 0.125 apart; a running mean of the draws kept
+    # there rounded the variance to 3.96 (fisher_diag) and 4.05 (low_rank).
+    b = r.ModelBuilder()
+    b.normal_prior("x", 1e15, 2.0)
+    out = b.compile()._experimental_nuts({}, chains=1, draws=10, warmup=100, seed=1,
+                                         metric=metric, init=[[1e15]])
+    (block,) = out["chains"][0]["inverse_metric"]
+    np.testing.assert_allclose(block["values"], [4.0], rtol=1e-9)
 
 
 @pytest.mark.parametrize("start", [2.0, 0.0, 0.25])

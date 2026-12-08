@@ -99,6 +99,10 @@ const EIGENVALUE_BOUNDS: (f64, f64) = (1e-10, 1e10);
 /// gets no correction; the coordinate basis, used once there are at least
 /// `d / 2` draws, drops nothing.
 const BASIS_TOLERANCE: f64 = 1e-12;
+/// Largest accepted eigenpair residual per row, relative to the largest
+/// eigenvalue and the order: a backward-stable decomposition leaves a few
+/// multiples of the machine epsilon (2.2e-16).
+const EIGEN_RESIDUAL: f64 = 1e-10;
 /// No numeric parallelism: the result must not depend on the thread count.
 const SERIAL: Parallelism<'static> = Parallelism::None;
 
@@ -121,12 +125,20 @@ pub(crate) fn initial_metric(gradient: &[f64]) -> MassMatrix {
 }
 
 /// Running mean and sum of squared deviations of the draws and gradients,
-/// coordinate by coordinate (Welford).
+/// coordinate by coordinate (Welford), taken relative to the first draw and
+/// gradient. A posterior far from the origin is narrow next to its
+/// location: at 1e15 positions are 0.125 apart, and a running mean kept
+/// there rounds the variance, while the differences from the first draw
+/// are exact.
 #[derive(Debug, Clone)]
 struct DrawGradMoments {
     count: usize,
+    draw_origin: Vec<f64>,
+    /// Mean of `draw - draw_origin`.
     draw_mean: Vec<f64>,
     draw_m2: Vec<f64>,
+    grad_origin: Vec<f64>,
+    /// Mean of `grad - grad_origin`.
     grad_mean: Vec<f64>,
     grad_m2: Vec<f64>,
 }
@@ -135,26 +147,55 @@ impl DrawGradMoments {
     fn new(dim: usize) -> Self {
         Self {
             count: 0,
+            draw_origin: vec![0.0; dim],
             draw_mean: vec![0.0; dim],
             draw_m2: vec![0.0; dim],
+            grad_origin: vec![0.0; dim],
             grad_mean: vec![0.0; dim],
             grad_m2: vec![0.0; dim],
         }
     }
 
     fn update(&mut self, draw: &[f64], grad: &[f64]) {
+        if self.count == 0 {
+            self.draw_origin.copy_from_slice(draw);
+            self.grad_origin.copy_from_slice(grad);
+        }
         self.count += 1;
         let n = self.count as f64;
-        welford(&mut self.draw_mean, &mut self.draw_m2, draw, n);
-        welford(&mut self.grad_mean, &mut self.grad_m2, grad, n);
+        welford(
+            &mut self.draw_mean,
+            &mut self.draw_m2,
+            draw,
+            &self.draw_origin,
+            n,
+        );
+        welford(
+            &mut self.grad_mean,
+            &mut self.grad_m2,
+            grad,
+            &self.grad_origin,
+            n,
+        );
+    }
+
+    /// `draw[i]` minus the window's mean draw, at coordinate `i`.
+    fn centered_draw(&self, draw: &[f64], i: usize) -> f64 {
+        (draw[i] - self.draw_origin[i]) - self.draw_mean[i]
+    }
+
+    /// `grad[i]` minus the window's mean gradient, at coordinate `i`.
+    fn centered_grad(&self, grad: &[f64], i: usize) -> f64 {
+        (grad[i] - self.grad_origin[i]) - self.grad_mean[i]
     }
 }
 
-fn welford(mean: &mut [f64], m2: &mut [f64], x: &[f64], n: f64) {
-    for ((mean, m2), &x) in mean.iter_mut().zip(m2.iter_mut()).zip(x) {
-        let delta = x - *mean;
+fn welford(mean: &mut [f64], m2: &mut [f64], x: &[f64], origin: &[f64], n: f64) {
+    for (((mean, m2), &x), &origin) in mean.iter_mut().zip(m2.iter_mut()).zip(x).zip(origin) {
+        let shifted = x - origin;
+        let delta = shifted - *mean;
         *mean += delta / n;
-        *m2 += delta * (x - *mean);
+        *m2 += delta * (shifted - *mean);
     }
 }
 
@@ -172,8 +213,8 @@ fn fisher_variances(draw_m2: &[f64], grad_m2: &[f64], current: &mut [f64]) {
 /// What the estimate is made from.
 enum Estimator {
     Diagonal {
-        foreground: DrawGradMoments,
-        background: DrawGradMoments,
+        foreground: Box<DrawGradMoments>,
+        background: Box<DrawGradMoments>,
     },
     LowRank {
         settings: LowRankSettings,
@@ -217,7 +258,7 @@ impl Estimator {
                 background,
             } => {
                 let dim = background.draw_mean.len();
-                *foreground = std::mem::replace(background, DrawGradMoments::new(dim));
+                *foreground = std::mem::replace(background, Box::new(DrawGradMoments::new(dim)));
             }
             Self::LowRank {
                 points,
@@ -231,8 +272,8 @@ impl Estimator {
     }
 
     /// The metric the foreground estimates, starting from the variances of
-    /// `current`; `None` when it holds too few draws or the estimate is not
-    /// finite, which keeps the current metric.
+    /// `current`; `None` when it holds too few draws, which keeps the
+    /// current metric.
     fn estimate(&self, current: &[f64]) -> Option<LowRankMetric> {
         match self {
             Self::Diagonal { foreground, .. } => {
@@ -249,7 +290,12 @@ impl Estimator {
                 if points.len() < MIN_DRAWS {
                     return None;
                 }
-                estimate_low_rank(points.iter(), points.len(), current, settings)
+                Some(estimate_low_rank(
+                    points.iter(),
+                    points.len(),
+                    current,
+                    settings,
+                ))
             }
         }
     }
@@ -288,8 +334,8 @@ impl GradientAdaptation {
             ),
             _ => (
                 Estimator::Diagonal {
-                    foreground: DrawGradMoments::new(dim),
-                    background: DrawGradMoments::new(dim),
+                    foreground: Box::new(DrawGradMoments::new(dim)),
+                    background: Box::new(DrawGradMoments::new(dim)),
                 },
                 1,
             ),
@@ -370,7 +416,7 @@ fn estimate_low_rank<'a>(
     n: usize,
     current: &[f64],
     settings: &LowRankSettings,
-) -> Option<LowRankMetric> {
+) -> LowRankMetric {
     let gram = current.len() > 2 * n;
     estimate_low_rank_by(points, n, current, settings, gram)
 }
@@ -378,14 +424,18 @@ fn estimate_low_rank<'a>(
 /// [`estimate_low_rank`] in the basis of the Gram matrix's eigenvectors
 /// when `gram`, and of the coordinate axes otherwise. The two give the same
 /// metric up to rounding unless `BASIS_TOLERANCE` drops a direction, and the
-/// cheaper one depends on `d` against `2n`.
+/// cheaper one depends on `d` against `2n`. When the correction cannot be
+/// computed (a product overflows, or an eigendecomposition fails its
+/// check), the metric is the new diagonal alone, which is always finite,
+/// so a failure neither discards the diagonal estimate nor leaves the
+/// update due on every following draw.
 fn estimate_low_rank_by<'a>(
     points: impl Iterator<Item = &'a (Vec<f64>, Vec<f64>)> + Clone,
     n: usize,
     current: &[f64],
     settings: &LowRankSettings,
     gram: bool,
-) -> Option<LowRankMetric> {
+) -> LowRankMetric {
     let dim = current.len();
     let mut moments = DrawGradMoments::new(dim);
     for (draw, grad) in points.clone() {
@@ -393,15 +443,32 @@ fn estimate_low_rank_by<'a>(
     }
     let mut variances = current.to_vec();
     fisher_variances(&moments.draw_m2, &moments.grad_m2, &mut variances);
+    let (vectors, values) =
+        low_rank_correction(points, n, &variances, &moments, settings, gram).unwrap_or_default();
+    LowRankMetric::new(&variances, vectors, values)
+}
+
+/// The directions (`rank x d`, row-major) and eigenvalues of the low-rank
+/// correction to the diagonal `variances`; `None` when it cannot be
+/// computed.
+fn low_rank_correction<'a>(
+    points: impl Iterator<Item = &'a (Vec<f64>, Vec<f64>)>,
+    n: usize,
+    variances: &[f64],
+    moments: &DrawGradMoments,
+    settings: &LowRankSettings,
+    gram: bool,
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let dim = variances.len();
     let sigma: Vec<f64> = variances.iter().map(|v| v.sqrt()).collect();
 
     // Z = [X G], d x 2n: centered draws over sigma, centered gradients
     // times sigma.
     let mut z = Mat::<f64>::zeros(dim, 2 * n);
     for (t, (draw, grad)) in points.enumerate() {
-        for i in 0..dim {
-            z.write(i, t, (draw[i] - moments.draw_mean[i]) / sigma[i]);
-            z.write(i, n + t, (grad[i] - moments.grad_mean[i]) * sigma[i]);
+        for (i, &s) in sigma.iter().enumerate() {
+            z.write(i, t, moments.centered_draw(draw, i) / s);
+            z.write(i, n + t, moments.centered_grad(grad, i) * s);
         }
     }
     // An orthonormal basis Q of a subspace holding the span of Z, and the
@@ -417,7 +484,7 @@ fn estimate_low_rank_by<'a>(
         let (s, v) = symmetric_eigen(gram.as_ref())?;
         let largest = s.iter().copied().fold(0.0f64, f64::max);
         if largest <= 0.0 {
-            return Some(LowRankMetric::new(&variances, Vec::new(), Vec::new()));
+            return None;
         }
         let kept: Vec<usize> = (0..s.len())
             .filter(|&j| s[j] > BASIS_TOLERANCE * largest)
@@ -433,23 +500,22 @@ fn estimate_low_rank_by<'a>(
     let mut cx = product(px, px.transpose());
     let mut cg = product(pg, pg.transpose());
     // I + P P^T / gamma, written as (gamma I + P P^T) / t with t the
-    // largest diagonal entry of either: scaling both by the same factor
-    // leaves their geometric mean unchanged, and this keeps the entries at
-    // most 1 whatever the ridge and the data's scale.
-    for i in 0..m {
-        cx.write(i, i, cx.read(i, i) + settings.gamma);
-        cg.write(i, i, cg.read(i, i) + settings.gamma);
-    }
+    // largest of the ridge and the diagonal entries of either product.
+    // Scaling both by the same factor leaves their geometric mean
+    // unchanged, and dividing before the ridge is added keeps every entry
+    // at most 2 whatever the ridge and the data's scale.
     let largest = (0..m)
         .map(|i| cx.read(i, i).max(cg.read(i, i)))
-        .fold(0.0f64, f64::max);
+        .fold(settings.gamma, f64::max);
     if !(largest.is_finite() && largest > 0.0) {
         return None;
     }
+    let ridge = settings.gamma / largest;
     for j in 0..m {
         for i in 0..m {
-            cx.write(i, j, cx.read(i, j) / largest);
-            cg.write(i, j, cg.read(i, j) / largest);
+            let added = if i == j { ridge } else { 0.0 };
+            cx.write(i, j, cx.read(i, j) / largest + added);
+            cg.write(i, j, cg.read(i, j) / largest + added);
         }
     }
     let mean = spd_geometric_mean(cx.as_ref(), cg.as_ref())?;
@@ -509,7 +575,7 @@ fn estimate_low_rank_by<'a>(
     if vectors.iter().chain(&values).any(|x| !x.is_finite()) {
         return None;
     }
-    Some(LowRankMetric::new(&variances, vectors, values))
+    Some((vectors, values))
 }
 
 /// `lhs * rhs`, without parallelism.
@@ -589,13 +655,40 @@ fn symmetric_eigen(matrix: MatRef<'_, f64>) -> Option<(Vec<f64>, Mat<f64>)> {
         SERIAL,
         PodStack::new(&mut buffer),
     );
-    if diagonal.iter().any(|x| !x.is_finite()) {
+    accept_eigenpairs(matrix, diagonal, &offdiagonal, tridiagonal_vectors)
+}
+
+/// The eigenpairs the QR iteration returned for `matrix`, sorted ascending,
+/// or `None` when they cannot be trusted. faer's iteration stops after a
+/// fixed number of sweeps without saying whether it converged; it zeroes
+/// each off-diagonal entry as it splits there, so one left nonzero means it
+/// stopped early. The residual `|A V - V diag(s)|`, relative to the largest
+/// eigenvalue, catches any other failure, including in the back-transform.
+fn accept_eigenpairs(
+    matrix: MatRef<'_, f64>,
+    diagonal: Vec<f64>,
+    offdiagonal: &[f64],
+    vectors: Mat<f64>,
+) -> Option<(Vec<f64>, Mat<f64>)> {
+    let n = diagonal.len();
+    if diagonal.iter().any(|x| !x.is_finite()) || offdiagonal.iter().any(|&x| x != 0.0) {
         return None;
+    }
+    let scale = diagonal.iter().fold(0.0f64, |acc, x| acc.max(x.abs()));
+    let applied = product(matrix, vectors.as_ref());
+    let limit = EIGEN_RESIDUAL * n as f64 * scale;
+    for (j, &value) in diagonal.iter().enumerate() {
+        for i in 0..n {
+            let residual = (applied.read(i, j) - vectors.read(i, j) * value).abs();
+            if residual.is_nan() || residual > limit {
+                return None;
+            }
+        }
     }
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| diagonal[a].total_cmp(&diagonal[b]));
     let values = order.iter().map(|&j| diagonal[j]).collect();
-    let u = Mat::<f64>::from_fn(n, n, |i, j| tridiagonal_vectors.read(i, order[j]));
+    let u = Mat::<f64>::from_fn(n, n, |i, j| vectors.read(i, order[j]));
     Some((values, u))
 }
 
@@ -758,8 +851,7 @@ mod tests {
             points.len(),
             &vec![1.0; d],
             &LowRankSettings::default(),
-        )
-        .unwrap();
+        );
         // The two spikes must be found; noise directions may be kept too.
         assert!(metric.rank() >= 2, "rank {}", metric.rank());
         // Orthonormal directions.
@@ -796,8 +888,7 @@ mod tests {
                 max_rank: Some(1),
                 ..LowRankSettings::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(capped.rank(), 1);
         let strongest = metric
             .values
@@ -805,6 +896,19 @@ mod tests {
             .map(|v| v.ln().abs())
             .fold(0.0f64, f64::max);
         assert!((capped.values[0].ln().abs() - strongest).abs() < 1e-9);
+        let index = (0..metric.rank())
+            .max_by(|&a, &b| {
+                let (a, b) = (metric.values[a].ln().abs(), metric.values[b].ln().abs());
+                a.total_cmp(&b)
+            })
+            .unwrap();
+        let alignment: f64 = (0..d)
+            .map(|i| capped.vectors[i] * metric.vectors[index * d + i])
+            .sum();
+        assert!(
+            (alignment.abs() - 1.0).abs() < 1e-9,
+            "alignment {alignment}"
+        );
     }
 
     /// Condition number of `estimate^-1/2 target estimate^-1/2`.
@@ -832,8 +936,7 @@ mod tests {
         let (lower, _) = spiked_lower();
         let points = gaussian_points(&lower, &[0.0; 30], 12, 8);
         let settings = LowRankSettings::default();
-        let estimate =
-            |gram| estimate_low_rank_by(points.iter(), 12, &[1.0; 30], &settings, gram).unwrap();
+        let estimate = |gram| estimate_low_rank_by(points.iter(), 12, &[1.0; 30], &settings, gram);
         let (by_gram, by_axes) = (estimate(true), estimate(false));
         assert!(by_gram.rank() > 0);
         assert_eq!(by_gram.rank(), by_axes.rank());
@@ -930,6 +1033,77 @@ mod tests {
         // The diagonal updates after every draw up to iteration 850 once it
         // has three draws.
         assert_eq!(updates, 849);
+    }
+
+    #[test]
+    fn an_unconverged_eigendecomposition_is_rejected() {
+        // What faer's QR iteration leaves when it stops at its sweep limit:
+        // an off-diagonal entry not yet zero, and pairs that are not
+        // eigenpairs. They are finite, so a check on finiteness alone
+        // accepted them.
+        let matrix = Mat::<f64>::from_fn(2, 2, |i, j| if i == j { 2.0 } else { 1.0 });
+        let identity = Mat::<f64>::identity(2, 2);
+        let stopped = accept_eigenpairs(matrix.as_ref(), vec![2.0, 2.0], &[1.0], identity.clone());
+        assert!(stopped.is_none());
+        // The same pairs with the off-diagonal cleared still fail the
+        // residual.
+        assert!(accept_eigenpairs(matrix.as_ref(), vec![2.0, 2.0], &[0.0], identity).is_none());
+        // The true pairs pass.
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let vectors = Mat::<f64>::from_fn(2, 2, |i, j| if i == 1 && j == 0 { -h } else { h });
+        let (values, _) =
+            accept_eigenpairs(matrix.as_ref(), vec![1.0, 3.0], &[0.0], vectors).unwrap();
+        assert_eq!(values, vec![1.0, 3.0]);
+    }
+
+    #[test]
+    fn the_fisher_diagonal_is_exact_far_from_the_origin() {
+        // Positions near 1e15 are 0.125 apart, and the gradient of
+        // N(1e15, 2^2) is exact at each of them, so var(x) / var(g) is 16
+        // exactly; a running mean taken at 1e15 rounds it away.
+        let mean = 1e15;
+        let offsets = [-2.5, 1.0, 3.125, -0.75, 0.5, -1.875, 2.25, 0.0, -3.0, 1.5];
+        let points: Vec<(Vec<f64>, Vec<f64>)> = offsets
+            .iter()
+            .map(|&o| {
+                let x: f64 = mean + o;
+                (vec![x], vec![-(x - mean) / 4.0])
+            })
+            .collect();
+        let mut moments = DrawGradMoments::new(1);
+        for (x, g) in &points {
+            moments.update(x, g);
+        }
+        let mut variances = [1.0];
+        fisher_variances(&moments.draw_m2, &moments.grad_m2, &mut variances);
+        assert!((variances[0] / 4.0 - 1.0).abs() < 1e-12, "{}", variances[0]);
+        let metric = estimate_low_rank(
+            points.iter(),
+            points.len(),
+            &[1.0],
+            &LowRankSettings::default(),
+        );
+        assert!((metric.scale[0].powi(2) / 4.0 - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_huge_ridge_does_not_overflow() {
+        // Sums of squares near 8e306 and a valid ridge of 1.75e308 overflowed
+        // when added before scaling, and the whole update was dropped. The
+        // two matrices are equal, so the correction is empty and the
+        // diagonal estimate, 4, must still be installed.
+        let points: Vec<(Vec<f64>, Vec<f64>)> = [-4e153, 0.0, 4e153]
+            .iter()
+            .map(|&x: &f64| (vec![x], vec![-x / 4.0]))
+            .collect();
+        let settings = LowRankSettings {
+            gamma: 1.75e308,
+            ..LowRankSettings::default()
+        };
+        assert!(settings.validate().is_ok());
+        let metric = estimate_low_rank(points.iter(), 3, &[1.0], &settings);
+        assert_eq!(metric.rank(), 0);
+        assert!((metric.scale[0].powi(2) / 4.0 - 1.0).abs() < 1e-12);
     }
 
     #[test]

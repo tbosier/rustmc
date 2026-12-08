@@ -287,19 +287,28 @@ impl LowRankMetric {
         }
     }
 
-    /// `p^T Sigma p / 2 = (|p'|^2 + sum_j (lambda_j - 1) (u_j^T p')^2) / 2`.
+    /// `p^T Sigma p / 2 = (|r|^2 + sum_j lambda_j c_j^2) / 2` with `p' = S p`
+    /// split into its coordinates `c_j = u_j^T p'` along the directions and
+    /// the residual `r = p' - sum_j c_j u_j`. Every term is a square times a
+    /// positive number, so the result cannot be negative in floating point;
+    /// `|p'|^2 + sum_j (lambda_j - 1) c_j^2`, equal in exact arithmetic,
+    /// cancelled to below zero for `lambda_j` near zero in high dimensions.
     fn kinetic_energy(&self, momentum: &[f64], scratch: &mut [f64]) -> f64 {
         let d = self.dim();
-        let scaled = &mut scratch[..d];
-        for ((value, &p), &s) in scaled.iter_mut().zip(momentum).zip(&self.scale) {
+        let residual = &mut scratch[..d];
+        for ((value, &p), &s) in residual.iter_mut().zip(momentum).zip(&self.scale) {
             *value = p * s;
         }
-        let mut twice = dot(scaled, scaled);
+        let mut along = 0.0f64;
         for (j, &lambda) in self.values.iter().enumerate() {
-            let projection = dot(self.vector(j), scaled);
-            twice += (lambda - 1.0) * projection * projection;
+            let u = self.vector(j);
+            let coordinate = dot(u, residual);
+            for (r, &u_i) in residual.iter_mut().zip(u) {
+                *r -= coordinate * u_i;
+            }
+            along += lambda * coordinate * coordinate;
         }
-        0.5 * twice
+        0.5 * (dot(residual, residual) + along)
     }
 
     /// `Sigma` written out, row-major `d x d`; for reporting only.
@@ -637,7 +646,11 @@ impl MassMatrix {
     }
 
     /// Experimental, for `benchmarks/adaptation_attribution.py`: the inverse
-    /// metric block by block, a dense block as its covariance `L L^T`.
+    /// metric block by block, a dense block as its covariance `L L^T`. A
+    /// gradient-based metric reports one block over every coordinate: a
+    /// diagonal one of `d` variances under `FisherDiagonal`, or under
+    /// `LowRank` while its correction has no directions, and otherwise a
+    /// dense `d x d` covariance.
     #[doc(hidden)]
     pub fn inverse_metric_blocks(&self) -> Vec<InverseMetricBlock> {
         if let Some(metric) = &self.low_rank {
@@ -1583,6 +1596,29 @@ mod tests {
             low_rank: Some(metric),
         };
         (mass, cov)
+    }
+
+    #[test]
+    fn low_rank_kinetic_energy_is_never_negative() {
+        // A rank-one correction with the smallest eigenvalue the estimator
+        // keeps, 1e-10, along the uniform direction in 2.3 million
+        // dimensions, normalized twice as the estimator does, with momentum
+        // along that direction. The exact energy is lambda d / 2; adding
+        // (lambda - 1) (u^T p)^2 to |p|^2 cancelled to below zero.
+        let d = 2_300_000;
+        let mut u = vec![1.0; d];
+        for _ in 0..2 {
+            let norm = dot(&u, &u).sqrt();
+            u.iter_mut().for_each(|x| *x /= norm);
+        }
+        let lambda = 1e-10;
+        let metric = LowRankMetric::new(&vec![1.0; d], u, vec![lambda]);
+        let p = vec![1.0; d];
+        let mut scratch = vec![0.0; d];
+        let energy = metric.kinetic_energy(&p, &mut scratch);
+        let exact = 0.5 * lambda * d as f64;
+        assert!(energy >= 0.0, "kinetic energy {energy}");
+        assert!((energy / exact - 1.0).abs() < 1e-3, "{energy} vs {exact}");
     }
 
     #[test]
