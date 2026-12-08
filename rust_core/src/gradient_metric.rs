@@ -1092,6 +1092,28 @@ mod tests {
     }
 
     #[test]
+    fn standard_normals_need_no_correction() {
+        // For N(0, I) the gradient is minus the draw, so C_x = C_g, their
+        // geometric mean with C_g^-1 is the identity, and no direction may
+        // be kept, whatever the window's length against the dimension.
+        let mut rng = ChaCha8Rng::seed_from_u64(11);
+        for d in [5usize, 20, 50] {
+            for n in [3usize, 10, 24, 25, 26, 60, 120] {
+                let points: Vec<(Vec<f64>, Vec<f64>)> = (0..n)
+                    .map(|_| {
+                        let x: Vec<f64> = (0..d).map(|_| StandardNormal.sample(&mut rng)).collect();
+                        let g = x.iter().map(|v| -v).collect();
+                        (x, g)
+                    })
+                    .collect();
+                let metric =
+                    estimate_low_rank(points.iter(), n, &vec![1.0; d], &LowRankSettings::default());
+                assert_eq!(metric.rank(), 0, "d {d}, n {n}: values {:?}", metric.values);
+            }
+        }
+    }
+
+    #[test]
     fn a_huge_ridge_does_not_overflow() {
         // Sums of squares near 8e306 and a valid ridge of 1.75e308 overflowed
         // when added before scaling, and the whole update was dropped. The

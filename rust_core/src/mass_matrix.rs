@@ -1619,6 +1619,17 @@ mod tests {
         let exact = 0.5 * lambda * d as f64;
         assert!(energy >= 0.0, "kinetic energy {energy}");
         assert!((energy / exact - 1.0).abs() < 1e-3, "{energy} vs {exact}");
+        // The velocity is not this accurate here: the exact value is lambda
+        // in every coordinate, but the rounding of a 2.3-million-term dot
+        // product and of the direction's norm (near d times the machine
+        // epsilon, 2.5e-10) is larger than lambda, and on this fixture it
+        // came out up to 55% off. That costs acceptance, not exactness: the
+        // leapfrog with any odd velocity map is still a volume-preserving
+        // involution, and the acceptance step needs only the energy, which
+        // matches the momentum distribution.
+        let mut velocity = vec![0.0; d];
+        metric.velocity_into(&p, &mut velocity, &mut scratch);
+        assert!(velocity.iter().all(|v| v.is_finite()));
     }
 
     #[test]
