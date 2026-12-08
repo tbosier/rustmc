@@ -6,6 +6,7 @@
 use super::*;
 use crate::ad::{self, Real};
 
+mod discrete;
 mod reference_values;
 mod sampling;
 

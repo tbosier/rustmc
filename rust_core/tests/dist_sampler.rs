@@ -22,7 +22,9 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rustmc_core::ad::{self, Real, Tape};
 use rustmc_core::diagnostics::compute_diagnostics;
-use rustmc_core::modeling::dist::{Exponential, Gamma, InverseGamma, Normal};
+use rustmc_core::modeling::dist::{
+    Beta, Binomial, BinomialLogit, Exponential, Gamma, InverseGamma, Normal, Poisson, PoissonLog,
+};
 use rustmc_core::sampler::SampleResult;
 use rustmc_core::target::{sample_target, LogDensity};
 use std::cell::RefCell;
@@ -378,6 +380,178 @@ fn nuts_on_right_censored_exponential_data_matches_the_exact_gamma_posterior() {
     let quantities = model.quantities();
     let fit = fit(model, 3103);
     let failures = gate("censored exponential", &fit, &quantities);
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Gamma-Poisson: four rates, each with its own counts.
+// ---------------------------------------------------------------------------
+
+const GAMMA_SHAPE: f64 = 2.5;
+const GAMMA_RATE: f64 = 0.5;
+
+/// `lambda_j ~ Gamma(2.5, 0.5)`, `y_jm ~ Poisson(lambda_j)`, sampled on
+/// `theta_j = ln lambda_j`. The prior is one vectorized `Gamma::lpdf` over
+/// the slice of rates (Jacobian `sum(theta)`); units 0 and 1 use
+/// `Poisson::lpmf` on the rate, units 2 and 3 `PoissonLog::lpmf` on the log
+/// rate. The posterior of `lambda_j` is `Gamma(2.5 + sum_m y_jm, 0.5 + m_j)`.
+struct GammaPoisson {
+    counts: Vec<Vec<u64>>,
+}
+
+impl GammaPoisson {
+    fn new() -> Self {
+        let mut rng = ChaCha8Rng::seed_from_u64(34);
+        let truth = [0.4, 3.0, 12.0, 60.0];
+        let sizes = [6, 3, 10, 2];
+        let counts = truth
+            .iter()
+            .zip(sizes)
+            .map(|(&rate, m)| {
+                (0..m)
+                    .map(|_| Poisson::sample(rate, &mut rng).unwrap())
+                    .collect()
+            })
+            .collect();
+        GammaPoisson { counts }
+    }
+
+    fn quantities(&self) -> Vec<Exact> {
+        let mut out = Vec::new();
+        let names = [
+            ["ln lambda[0]", "lambda[0]"],
+            ["ln lambda[1]", "lambda[1]"],
+            ["ln lambda[2]", "lambda[2]"],
+            ["ln lambda[3]", "lambda[3]"],
+        ];
+        for (j, y) in self.counts.iter().enumerate() {
+            let a = GAMMA_SHAPE + y.iter().sum::<u64>() as f64;
+            let b = GAMMA_RATE + y.len() as f64;
+            let (psi, psi1) = digamma_trigamma(a);
+            out.push(Exact {
+                name: names[j][0],
+                of: Box::new(move |d: &[f64]| d[j]),
+                mean: psi - b.ln(),
+                variance: psi1,
+            });
+            out.push(Exact {
+                name: names[j][1],
+                of: Box::new(move |d: &[f64]| d[j].exp()),
+                mean: a / b,
+                variance: a / (b * b),
+            });
+        }
+        out
+    }
+}
+
+impl Density for GammaPoisson {
+    fn dimension(&self) -> usize {
+        self.counts.len()
+    }
+
+    fn log_density<R: Real>(&self, theta: &[R]) -> R {
+        let rates: Vec<R> = theta.iter().map(|t| t.exp()).collect();
+        let mut lp = Gamma::lpdf(&rates, GAMMA_SHAPE, GAMMA_RATE) + ad::sum(theta);
+        lp += Poisson::lpmf(&self.counts[0], rates[0]);
+        lp += Poisson::lpmf(&self.counts[1], rates[1]);
+        lp += PoissonLog::lpmf(&self.counts[2], theta[2]);
+        lp += PoissonLog::lpmf(&self.counts[3], theta[3]);
+        lp
+    }
+}
+
+#[test]
+fn nuts_on_gamma_poisson_rates_matches_the_exact_gamma_posteriors() {
+    let model = GammaPoisson::new();
+    let quantities = model.quantities();
+    let fit = fit(model, 3104);
+    let failures = gate("gamma-Poisson", &fit, &quantities);
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Beta-binomial: four success probabilities.
+// ---------------------------------------------------------------------------
+
+const BETA_A: f64 = 1.5;
+const BETA_B: f64 = 2.5;
+
+/// `p_j ~ Beta(1.5, 2.5)`, `k_j ~ Binomial(n_j, p_j)`, sampled on
+/// `theta_j = logit p_j` with Jacobian `ln p_j + ln(1 - p_j)`. The prior is
+/// one vectorized `Beta::lpdf` over the slice of probabilities; units 0 and
+/// 1 use `Binomial::lpmf` (counts and trials as slices, the probabilities a
+/// slice of variables), units 2 and 3 `BinomialLogit::lpmf` on `theta`. The
+/// posterior of `p_j` is `Beta(1.5 + k_j, 2.5 + n_j - k_j)`, so `logit p_j`
+/// has mean `ψ(a) - ψ(b)` and variance `ψ'(a) + ψ'(b)`.
+struct BetaBinomialModel {
+    successes: Vec<u32>,
+    trials: Vec<u32>,
+}
+
+impl BetaBinomialModel {
+    fn new() -> Self {
+        BetaBinomialModel {
+            successes: vec![0, 7, 33, 150],
+            trials: vec![4, 10, 40, 600],
+        }
+    }
+
+    fn quantities(&self) -> Vec<Exact> {
+        let names = [
+            ["logit p[0]", "p[0]"],
+            ["logit p[1]", "p[1]"],
+            ["logit p[2]", "p[2]"],
+            ["logit p[3]", "p[3]"],
+        ];
+        let mut out = Vec::new();
+        for j in 0..4 {
+            let a = BETA_A + self.successes[j] as f64;
+            let b = BETA_B + (self.trials[j] - self.successes[j]) as f64;
+            let (psi_a, psi1_a) = digamma_trigamma(a);
+            let (psi_b, psi1_b) = digamma_trigamma(b);
+            out.push(Exact {
+                name: names[j][0],
+                of: Box::new(move |d: &[f64]| d[j]),
+                mean: psi_a - psi_b,
+                variance: psi1_a + psi1_b,
+            });
+            let mean = a / (a + b);
+            out.push(Exact {
+                name: names[j][1],
+                of: Box::new(move |d: &[f64]| 1.0 / (1.0 + (-d[j]).exp())),
+                mean,
+                variance: mean * (1.0 - mean) / (a + b + 1.0),
+            });
+        }
+        out
+    }
+}
+
+impl Density for BetaBinomialModel {
+    fn dimension(&self) -> usize {
+        4
+    }
+
+    fn log_density<R: Real>(&self, theta: &[R]) -> R {
+        let p: Vec<R> = theta.iter().map(|t| t.sigmoid()).collect();
+        let jacobian: Vec<R> = theta
+            .iter()
+            .map(|t| t.log_sigmoid() + (-*t).log_sigmoid())
+            .collect();
+        Beta::lpdf(&p, BETA_A, BETA_B)
+            + ad::sum(&jacobian)
+            + Binomial::lpmf(&self.successes[..2], &self.trials[..2], &p[..2])
+            + BinomialLogit::lpmf(&self.successes[2..], &self.trials[2..], &theta[2..])
+    }
+}
+
+#[test]
+fn nuts_on_beta_binomial_probabilities_matches_the_exact_beta_posteriors() {
+    let model = BetaBinomialModel::new();
+    let quantities = model.quantities();
+    let fit = fit(model, 3105);
+    let failures = gate("beta-binomial", &fit, &quantities);
     assert!(failures.is_empty(), "{failures:?}");
 }
 

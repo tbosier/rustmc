@@ -183,6 +183,38 @@ pub(crate) fn ln_poisson_raw(x: f64, lambda: f64) -> f64 {
     -stirling_error(x) - bd0(x, lambda) - 0.5 * (std::f64::consts::TAU * x).ln()
 }
 
+/// `ln(C(n, x) p^x q^(n - x))` for real `0 <= x <= n` and `q = 1 - p`
+/// given separately (R's `dbinom_raw`), in Loader's saddle-point form.
+pub(crate) fn ln_binomial_raw(x: f64, n: f64, p: f64, q: f64) -> f64 {
+    if p == 0.0 {
+        return if x == 0.0 { 0.0 } else { f64::NEG_INFINITY };
+    }
+    if q == 0.0 {
+        return if x == n { 0.0 } else { f64::NEG_INFINITY };
+    }
+    if x == 0.0 {
+        if n == 0.0 {
+            return 0.0;
+        }
+        return if p < 0.1 {
+            -bd0(n, n * q) - n * p
+        } else {
+            n * q.ln()
+        };
+    }
+    if x == n {
+        return if q < 0.1 {
+            -bd0(n, n * p) - n * q
+        } else {
+            n * p.ln()
+        };
+    }
+    if x < 0.0 || x > n {
+        return f64::NEG_INFINITY;
+    }
+    ln_binomial_split(x, n - x, p, q)
+}
+
 /// The saddle-point form of `ln(C(x + y, x) p^x q^y)` for real `x > 0`,
 /// `y > 0` and `p`, `q` positive with `p + q = 1`, with the two counts
 /// given separately. Forming `y` as `n - x` loses it when it is much

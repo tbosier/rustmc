@@ -51,6 +51,18 @@
 //! | [`Beta`] | shapes `alpha`, `beta` | yes | no |
 //! | [`Uniform`] | `lower`, `upper` | yes | yes |
 //!
+//! | Discrete | Parameters | `lpmf` | `lcdf`, `lccdf` |
+//! |---|---|---|---|
+//! | [`Bernoulli`] | probability `p` | yes | yes |
+//! | [`BernoulliLogit`] | log odds `eta` | yes | yes |
+//! | [`Binomial`] | trials `n` (counts), `p` | yes | no |
+//! | [`BinomialLogit`] | trials `n` (counts), `eta` | yes | no |
+//! | [`Poisson`] | rate `lambda` | yes | no |
+//! | [`PoissonLog`] | log rate `eta` | yes | no |
+//! | [`NegativeBinomial`] | mean `mu`, size `phi` | yes | no |
+//! | [`BetaBinomial`] | trials `n` (counts), `alpha`, `beta` | yes | no |
+//! | [`Geometric`] | `p` (failures before a success) | yes | yes |
+//!
 //! Every one has `sample`. The distribution functions marked "no" need the
 //! incomplete gamma or beta function, which the crate does not have yet.
 //!
@@ -70,6 +82,11 @@
 //! of `exp(-z)` by `exp(-z)` (1.2e-14 at z = -6). The gamma, inverse-gamma
 //! and beta densities use Loader's saddle-point form (as R does), so their
 //! values at shapes of 1e6 stay within the bounds above.
+//!
+//! The discrete log masses are within 1e-14 too (binomial at a million
+//! trials, Poisson at a million counts, negative binomial with size 1e12),
+//! except the beta-binomial with trials and both shapes near 1e5, where the
+//! value is within 2e-13.
 //!
 //! # Arguments and broadcasting
 //!
@@ -136,11 +153,13 @@
 
 mod arg;
 mod continuous;
+mod discrete;
 mod positive;
 pub(crate) mod special;
 
 pub use arg::{Arg, Const, Counts, Same};
 pub use continuous::*;
+pub use discrete::*;
 pub use positive::*;
 
 #[doc(hidden)]
