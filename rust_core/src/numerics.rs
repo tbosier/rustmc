@@ -656,8 +656,10 @@ pub(crate) fn digamma(mut x: f64) -> f64 {
 /// Recurrence `ψ₁(x) = ψ₁(x + 1) + 1/x²` up to x >= 12, then the asymptotic
 /// series through the x^-15 term, whose first omitted term is below 4e-17
 /// relative at 12. Negative non-integers reflect through
-/// `ψ₁(1 - x) + ψ₁(x) = π² / sin²(πx)`. Poles and `-inf` give NaN, as
-/// [`digamma`] does; `+inf` gives 0.
+/// `ψ₁(1 - x) + ψ₁(x) = π² / sin²(πx)`, with `sin²(πx)` taken as
+/// `sin²(πr)` for `r = x - round(x)`, which is exact: forming `π x` first
+/// would round away the distance to the pole (62% low next to -1). Poles and
+/// `-inf` give NaN, as [`digamma`] does; `+inf` gives 0.
 pub(crate) fn trigamma(mut x: f64) -> f64 {
     if x.is_nan() || x == f64::NEG_INFINITY {
         return f64::NAN;
@@ -669,7 +671,7 @@ pub(crate) fn trigamma(mut x: f64) -> f64 {
         if x == x.floor() {
             return f64::NAN;
         }
-        let s = (std::f64::consts::PI * x).sin();
+        let s = (std::f64::consts::PI * (x - x.round())).sin();
         let pi2 = std::f64::consts::PI * std::f64::consts::PI;
         return pi2 / (s * s) - trigamma(1.0 - x);
     }
@@ -817,33 +819,61 @@ pub(crate) fn erfcx_nonnegative(x: f64) -> f64 {
     (FRAC_1_SQRT_PI - correction) / x
 }
 
-/// `exp(-x^2)` without the rounding of `x * x` reaching the result.
+/// `scale * exp(-x^2)` without the rounding of `x * x` reaching the result,
+/// for a finite positive `scale` of order 1.
 ///
 /// `x * x` rounds with an absolute error of up to `x^2 * 2^-53`, which the
 /// exponential turns into a relative error of the same size: 3e-14 at x = 17.
 /// Cody's split takes `x_hi = trunc(16 x) / 16`, whose square is exact, and
 /// the small remainder `(x - x_hi)(x + x_hi)` separately.
+///
+/// Where the result is subnormal, `scale` goes in before the last multiply,
+/// so the result rounds into the subnormal range once: `exp(-x^2)` rounded
+/// on its own first can lose the last representable value (the derivative of
+/// `erf` at 27.299 is the smallest subnormal, not 0).
 #[inline]
-pub(crate) fn exp_neg_square(x: f64) -> f64 {
+pub(crate) fn exp_neg_square_times(x: f64, scale: f64) -> f64 {
     let x = x.abs();
-    if !x.is_finite() {
-        return if x.is_nan() { f64::NAN } else { 0.0 };
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x > 28.0 {
+        // exp(-784) is below the smallest subnormal; and `16 x` below
+        // could overflow.
+        return 0.0;
     }
     let hi = (x * 16.0).trunc() / 16.0;
     let del = (x - hi) * (x + hi);
-    (-hi * hi).exp() * (-del).exp()
+    split_exp_times(hi * hi, del, scale)
 }
 
-/// `exp(-x^2 / 2)`, split as [`exp_neg_square`] is.
+/// `scale * exp(-x^2 / 2)`, split as [`exp_neg_square_times`] is.
 #[inline]
-pub(crate) fn exp_neg_half_square(x: f64) -> f64 {
+pub(crate) fn exp_neg_half_square_times(x: f64, scale: f64) -> f64 {
     let x = x.abs();
-    if !x.is_finite() {
-        return if x.is_nan() { f64::NAN } else { 0.0 };
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x > 39.0 {
+        // exp(-760.5) is below the smallest subnormal.
+        return 0.0;
     }
     let hi = (x * 16.0).trunc() / 16.0;
     let del = (x - hi) * (x + hi);
-    (-0.5 * hi * hi).exp() * (-0.5 * del).exp()
+    split_exp_times(0.5 * hi * hi, 0.5 * del, scale)
+}
+
+/// `scale * exp(-big) * exp(-small)` for an exact `big`. Past `big = 700`
+/// the factor `exp(-big)` would be near or below the subnormal range, so it
+/// is split again as `exp(-(big - 700)) * exp(-700)` (both factors normal,
+/// `big - 700` exact) and taken last.
+#[inline]
+fn split_exp_times(big: f64, small: f64, scale: f64) -> f64 {
+    if big <= 700.0 {
+        (-big).exp() * (-small).exp() * scale
+    } else {
+        scale * (-small).exp() * (-(big - 700.0)).exp() * (-700.0f64).exp()
+    }
 }
 
 /// The error function.
@@ -855,7 +885,7 @@ pub(crate) fn erf(x: f64) -> f64 {
     if y.is_nan() {
         return f64::NAN;
     }
-    let complement = exp_neg_square(y) * erfcx_nonnegative(y);
+    let complement = exp_neg_square_times(y, erfcx_nonnegative(y));
     let result = (0.5 - complement) + 0.5;
     if x < 0.0 {
         -result
@@ -874,7 +904,7 @@ pub(crate) fn erfc(x: f64) -> f64 {
     if y.is_nan() {
         return f64::NAN;
     }
-    let tail = exp_neg_square(y) * erfcx_nonnegative(y);
+    let tail = exp_neg_square_times(y, erfcx_nonnegative(y));
     if x < 0.0 {
         2.0 - tail
     } else {
@@ -885,13 +915,13 @@ pub(crate) fn erfc(x: f64) -> f64 {
 /// `2 / sqrt(pi) exp(-x^2)`, the derivative of [`erf`].
 #[inline]
 pub(crate) fn erf_derivative(x: f64) -> f64 {
-    std::f64::consts::FRAC_2_SQRT_PI * exp_neg_square(x)
+    exp_neg_square_times(x, std::f64::consts::FRAC_2_SQRT_PI)
 }
 
 /// The standard normal density.
 #[inline]
 pub(crate) fn std_normal_pdf(x: f64) -> f64 {
-    FRAC_1_SQRT_2PI * exp_neg_half_square(x)
+    exp_neg_half_square_times(x, FRAC_1_SQRT_2PI)
 }
 
 /// `0.5 erfc(|x| / sqrt(2))`, the standard normal tail beyond `|x|`, for
@@ -904,7 +934,10 @@ pub(crate) fn std_normal_pdf(x: f64) -> f64 {
 #[inline]
 fn std_normal_tail(x: f64) -> f64 {
     let y = x.abs();
-    0.5 * exp_neg_half_square(y) * erfcx_nonnegative(y * std::f64::consts::FRAC_1_SQRT_2)
+    exp_neg_half_square_times(
+        y,
+        0.5 * erfcx_nonnegative(y * std::f64::consts::FRAC_1_SQRT_2),
+    )
 }
 
 /// The standard normal distribution function Φ(x), accurate to a few ulp
@@ -963,8 +996,10 @@ pub(crate) fn std_normal_log_cdf_derivative(x: f64) -> f64 {
     }
     let z = x * std::f64::consts::FRAC_1_SQRT_2;
     if x < 0.0 && z.abs() > ERF_THRESHOLD {
-        if x == f64::NEG_INFINITY {
-            return f64::INFINITY;
+        if x < -1e8 {
+            // φ/Φ = -x - 1/x + O(x^-3): -x to the last bit from here, and
+            // the quotient below would overflow near -f64::MAX.
+            return -x;
         }
         return SQRT_2_OVER_PI / erfcx_nonnegative(-z);
     }
@@ -976,23 +1011,39 @@ pub(crate) fn std_normal_log_cdf_derivative(x: f64) -> f64 {
 /// `sum(exp(x - max))`, from which the softmax weights are
 /// `exp(x - max) / sum`.
 ///
-/// Empty or all `-inf` gives `-inf`; any `+inf` gives `+inf`; any NaN gives
-/// NaN. In those cases the maximum and sum are not meaningful.
+/// The maximum's own term is exactly 1, so the value is
+/// `max + ln_1p(rest)` with `rest` the other terms: `ln(1 + rest)` would round
+/// away a small `rest` that is the whole answer (`[0, -40]` gives
+/// 4.248354255291589e-18, not 0).
+///
+/// Empty or all `-inf` gives `(-inf, -inf, 0)`. Any `+inf` gives
+/// `(+inf, +inf, k)` with `k` the number of infinite entries, so the limiting
+/// weights are `1 / k` on those and 0 elsewhere. Any NaN gives NaN throughout.
 pub(crate) fn log_sum_exp_parts(values: impl Iterator<Item = f64> + Clone) -> (f64, f64, f64) {
     let mut max = f64::NEG_INFINITY;
-    for v in values.clone() {
+    let mut argmax = None;
+    for (i, v) in values.clone().enumerate() {
         if v.is_nan() {
             return (f64::NAN, f64::NAN, f64::NAN);
         }
-        if v > max {
+        if v > max || argmax.is_none() {
             max = v;
+            argmax = Some(i);
         }
     }
-    if !max.is_finite() {
-        return (max, max, f64::NAN);
+    if max == f64::NEG_INFINITY {
+        return (max, max, 0.0);
     }
-    let sum: f64 = values.map(|v| (v - max).exp()).sum();
-    (max + sum.ln(), max, sum)
+    if max == f64::INFINITY {
+        let count = values.filter(|&v| v == f64::INFINITY).count();
+        return (max, max, count as f64);
+    }
+    let rest: f64 = values
+        .enumerate()
+        .filter(|&(i, _)| Some(i) != argmax)
+        .map(|(_, v)| (v - max).exp())
+        .sum();
+    (max + rest.ln_1p(), max, 1.0 + rest)
 }
 
 #[cfg(test)]
