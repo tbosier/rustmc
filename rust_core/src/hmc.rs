@@ -285,9 +285,9 @@ pub(crate) fn run_chain_with_evaluator(
 /// and gradient there, its metric, step size and warmup adapter, and the
 /// integrator's buffers.
 ///
-/// [`run_chain_with_evaluator`] drives one of these for a whole chain. Its
-/// transitions can also be run one at a time by a caller that interleaves
-/// them with other work.
+/// [`run_chain_with_evaluator`] drives one of these for a whole chain; the
+/// compound sampler in [`crate::kernels`] drives one per HMC block, a
+/// transition at a time, against the block's conditional target.
 pub(crate) struct HmcChain {
     mass: MassMatrix,
     adapter: WarmupAdapter,
@@ -367,6 +367,22 @@ impl HmcChain {
     /// one.
     pub(crate) fn step_size(&self) -> f64 {
         self.step_size
+    }
+
+    /// Move the chain to `q` and evaluate the target there, for a caller
+    /// whose target has changed since the last transition. Returns the log
+    /// density at `q` as the evaluator reports it.
+    pub(crate) fn move_to(
+        &mut self,
+        graph: &Graph,
+        evaluator: &mut impl GradientEvaluator,
+        q: &[f64],
+    ) -> f64 {
+        self.q.copy_from_slice(q);
+        evaluator.compute(graph, &self.q);
+        self.logp_current = evaluator.log_density();
+        self.grad_current.copy_from_slice(evaluator.gradient());
+        self.logp_current
     }
 
     /// Run transition `iter` (warmup while `iter < num_warmup`), adapting
