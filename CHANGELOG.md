@@ -6,6 +6,55 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+A forecast made without a seed now derives its seed from the fit's own seed. Before,
+every forecasting fit defaulted to `seed=43`, so two fits of one model drew the same
+forecast noise unless the caller passed a seed.
+
+### Breaking changes
+
+- **Forecasts made without a seed draw differently.** `forecast()` on
+  `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
+  `BayesianLocalLinearTrendFit`, `BayesianARFit`, `BayesianHurdleLogNormalFit`,
+  `BayesianHierarchicalMeanFit`, `BayesianRegressionFit`, `StructuralFit` and
+  `DynamicGLMFit` now defaults to `seed=None`, which uses the new
+  `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
+  by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
+  gives identical draws. An explicit seed draws exactly what it drew in 0.16.0, so
+  pass `seed=43` to reproduce a forecast made then without one.
+- `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
+  own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
+  `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
+  a seed, cells still use `forecast_cell_seed(seed, id, "forecast")`. Draws still do
+  not depend on `threads` or `chunk_size`.
+- `forecast_scenarios()` without a seed takes the fit's `default_forecast_seed` as
+  the base for its per-scenario seeds instead of 43. `ForecastSession.forecast()`
+  passes through to its fit, so it changes the same way.
+- A `StructuralFit` is saved as version 2 of the `rustmc.structural` artifact, which
+  records the fit seed and which 0.16.0 and earlier cannot load. Version 1 artifacts
+  still load. They have no seed, so their forecasts without a seed keep the old
+  default of 43, and they are saved again as version 1.
+- A `DynamicGLMFit` artifact saved by 0.16.0 already records its fit seed, so once
+  loaded it forecasts without a seed under the new rule, not with 43.
+- Rust struct literals of `structural::StructuralPosterior` need the new `seed`
+  field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
+  version 1 artifact).
+
+Graph-model prediction is unchanged: `FitResult.predict()`,
+`FitResult.posterior_predictive()`, `BatchResult.predict()` and
+`to_arviz(include_ppc=True)` still default to seed 42 whatever seed the fit used,
+because a graph fit and its artifact do not record that seed. `backtest()` still
+forecasts each fold with a seed derived from its own `seed` and the origin. Prior
+prediction, `naive_forecast()` and `ScenarioForecast.mixture()` keep their fixed
+defaults, since they have no fit seed to derive from.
+
+### Added
+
+- `default_forecast_seed`, a read-only property on every forecasting fit listed above:
+  the seed `forecast()` uses when none is passed.
+- `rustmc_core::seeding::default_forecast_seed` and its domain constant
+  `DEFAULT_FORECAST_SEED_DOMAIN` (`"FCST_DFT"`). Its values are pinned by tests and
+  fixed across releases.
+
 ## [0.16.0] - 2026-11-06
 
 ### Performance

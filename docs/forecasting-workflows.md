@@ -280,6 +280,9 @@ native model inputs validate shape only.
 
 `forecast_scenarios(session, {"base": base_design, "promotion": promotion_design},
 probabilities={"base": .7, "promotion": .3})` retains each conditional forecast.
+Scenario `label` is forecast with `forecast_cell_seed(seed, label, "forecast")`; without
+`seed`, the base is the fit's `default_forecast_seed`, so the scenarios of one fit are
+reproducible and fits with different seeds start from different bases.
 Its `.mixture(draws=1000, seed=...)` samples whole paths, preserving time dependence.
 Scenario weights describe a user-specified distribution independent of posterior
 parameters; they are not inferred. Direct native fits accept unnamed scenario arrays.

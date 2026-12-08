@@ -173,6 +173,50 @@ pool trends or seasonal shapes and is not a stochastic local-level model. A comm
 within-program observation variance and shared group/program variances are assumed;
 variance priors can materially influence singleton programs and weakly populated groups.
 
+## Forecast seeds
+
+Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix the
+draws: the same fit, horizon, inputs and seed give the same draws on one build and
+platform, and an explicit seed draws what it drew in 0.16.0.
+
+Without a seed, a fit forecasts with `fit.default_forecast_seed`, an integer derived
+from the seed the fit was sampled with:
+
+```python
+fit = model.fit(y, seed=7)
+first = fit.forecast(steps=12)
+again = fit.forecast(steps=12)  # identical draws: the default is fixed per fit
+same = fit.forecast(steps=12, seed=fit.default_forecast_seed)  # identical again
+other = model.fit(y, seed=8).forecast(steps=12)  # different noise, not only different parameters
+```
+
+The derivation is `rustmc_core::seeding::default_forecast_seed`. It re-keys the fit
+seed through a domain of its own, so the streams a default forecast draws from have no
+simple relation to the ones the fit's sampler drew from (the tests check a range of
+seeds and chains for collisions), and its values are fixed across releases. The rule
+covers `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
+`BayesianLocalLinearTrendFit`, `BayesianARFit`, `BayesianHurdleLogNormalFit`,
+`BayesianHierarchicalMeanFit`, `BayesianRegressionFit`, `StructuralFit` and
+`DynamicGLMFit`, and `ForecastSession.forecast()` and `forecast_scenarios()`, which
+use the fit's default when you pass no seed. A batch cell uses its own fit's default;
+see [independent batches](forecast-batches.md).
+
+Through 0.16.0 every forecasting fit defaulted to `seed=43`. Pass `seed=43` to
+reproduce a forecast made then without a seed. A `DynamicGLMFit` artifact saved by
+0.16.0 already records its fit seed, so once loaded its default forecast follows the
+new rule. A `StructuralFit` loaded from a version 1 artifact, which does not record
+its seed, still defaults to 43.
+
+Some calls keep their own seed defaults. `backtest()` fits and forecasts each fold with
+seeds derived from its own `seed` argument and the origin, unless `fit_kwargs` or
+`forecast_kwargs` sets one. Prior prediction (`StructuralModel.prior_predict()`,
+`BayesianDynamicGLM.prior_predictive()`, `sample_prior_predictive()`),
+`naive_forecast()` and `ScenarioForecast.mixture()` have no fit seed to derive from
+and keep their fixed defaults. Graph-model prediction is not
+covered: `FitResult.predict()`, `posterior_predictive()` and `to_arviz(include_ppc=True)`
+still default to `seed=42` whatever seed the fit was sampled with, so pass a seed to
+them when you compare fits.
+
 ## Bayesian local-level forecasting
 
 `BayesianLocalLevel` estimates the two unknown noise variances in the scalar model

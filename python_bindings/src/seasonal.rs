@@ -194,6 +194,9 @@ pub(crate) struct PyBayesianSeasonalLocalLevelFit {
 }
 
 impl ForecastFit for PyBayesianSeasonalLocalLevelFit {
+    fn fit_seed(&self) -> u64 {
+        self.config.seed
+    }
     fn sampler(&self) -> &'static str {
         "conjugate Gibbs/FFBS"
     }
@@ -312,13 +315,21 @@ impl PyBayesianSeasonalLocalLevelFit {
         crate::generic_results::merge_chain_draw_axes(&self.posterior(py)?)
     }
 
-    #[pyo3(signature = (steps, seed=43))]
+    /// The seed `forecast` draws with when no seed is passed, derived from
+    /// the seed this fit was sampled with.
+    #[getter]
+    fn default_forecast_seed(&self) -> u64 {
+        ForecastFit::default_forecast_seed(self)
+    }
+
+    #[pyo3(signature = (steps, seed=None))]
     fn forecast(
         &self,
         py: Python<'_>,
         steps: usize,
-        seed: u64,
+        seed: Option<u64>,
     ) -> PyResult<PyBayesianSeasonalForecast> {
+        let seed = forecast_seed(seed, Some(self.fit_seed()));
         let inner = py
             .allow_threads(|| self.posterior.forecast(steps, seed))
             .map_err(bayesian_forecast_error)?;

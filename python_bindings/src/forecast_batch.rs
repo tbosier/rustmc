@@ -681,14 +681,21 @@ impl PyForecastBatchFit {
                 .collect()
         }))
     }
-    #[pyo3(signature = (steps, *, exog=None, seed=43, threads=1, chunk_size=64, errors="raise"))]
+    /// Forecast every successful cell. With `seed`, cell `id` draws with
+    /// `forecast_cell_seed(seed, id, "forecast")`. Without one, each cell
+    /// draws with its own fit's `default_forecast_seed`, derived from the
+    /// cell's fit seed, so `batch.forecast(steps)[id]` is
+    /// `batch[id].forecast(steps)`. Either way a cell's seed depends only on
+    /// its ID and the seeds, never on `threads`, `chunk_size` or the other
+    /// cells.
+    #[pyo3(signature = (steps, *, exog=None, seed=None, threads=1, chunk_size=64, errors="raise"))]
     #[allow(clippy::too_many_arguments)]
     fn forecast(
         &self,
         py: Python<'_>,
         steps: usize,
         exog: Option<&Bound<'_, PyAny>>,
-        seed: u64,
+        seed: Option<u64>,
         threads: usize,
         chunk_size: usize,
         errors: &str,
@@ -711,10 +718,13 @@ impl PyForecastBatchFit {
             .zip(&self.results)
             .zip(&designs)
             .map(|((id, result), design)| {
-                (
-                    id.clone(),
-                    (result, design, stable_cell_seed(seed, id, "forecast")),
-                )
+                let cell_seed = match (seed, result) {
+                    (Some(seed), _) => stable_cell_seed(seed, id, "forecast"),
+                    (None, Ok(fit)) => fit.as_fit().default_forecast_seed(),
+                    // A failed cell reports its fit error and draws nothing.
+                    (None, Err(_)) => 0,
+                };
+                (id.clone(), (result, design, cell_seed))
             })
             .collect::<Vec<_>>();
         check_total_retention(
@@ -726,7 +736,8 @@ impl PyForecastBatchFit {
         let results = py.allow_threads(|| {
             run_cells(
                 &cells,
-                seed,
+                // Unused: every cell's seed was fixed above.
+                seed.unwrap_or(0),
                 threads,
                 chunk_size,
                 errors,

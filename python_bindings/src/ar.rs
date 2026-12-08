@@ -221,6 +221,9 @@ pub(crate) struct PyBayesianArFit {
 }
 
 impl ForecastFit for PyBayesianArFit {
+    fn fit_seed(&self) -> u64 {
+        self.config.seed
+    }
     fn sampler(&self) -> &'static str {
         "exact conjugate independent draws"
     }
@@ -314,8 +317,21 @@ impl PyBayesianArFit {
         self.posterior(py)
     }
 
-    #[pyo3(signature = (steps, seed=43))]
-    fn forecast(&self, py: Python<'_>, steps: usize, seed: u64) -> PyResult<PyBayesianArForecast> {
+    /// The seed `forecast` draws with when no seed is passed, derived from
+    /// the seed this fit was sampled with.
+    #[getter]
+    fn default_forecast_seed(&self) -> u64 {
+        ForecastFit::default_forecast_seed(self)
+    }
+
+    #[pyo3(signature = (steps, seed=None))]
+    fn forecast(
+        &self,
+        py: Python<'_>,
+        steps: usize,
+        seed: Option<u64>,
+    ) -> PyResult<PyBayesianArForecast> {
+        let seed = forecast_seed(seed, Some(self.fit_seed()));
         let forecast = py
             .allow_threads(|| self.posterior.forecast(steps, seed))
             .map_err(bayesian_forecast_error)?;

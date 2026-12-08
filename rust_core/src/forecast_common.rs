@@ -1038,14 +1038,15 @@ mod tests {
         // chain, so distinct domains give every stage its own stream for any
         // caller seed and chain index.
         use crate::seeding::{
-            POSTERIOR_PREDICT_SEED_DOMAIN, PRIOR_PREDICT_SEED_DOMAIN, SAMPLER_FIT_SEED_DOMAIN,
-            SAMPLER_INIT_SEED_DOMAIN,
+            DEFAULT_FORECAST_SEED_DOMAIN, POSTERIOR_PREDICT_SEED_DOMAIN, PRIOR_PREDICT_SEED_DOMAIN,
+            SAMPLER_FIT_SEED_DOMAIN, SAMPLER_INIT_SEED_DOMAIN,
         };
         let domains = [
             SAMPLER_FIT_SEED_DOMAIN,
             SAMPLER_INIT_SEED_DOMAIN,
             POSTERIOR_PREDICT_SEED_DOMAIN,
             PRIOR_PREDICT_SEED_DOMAIN,
+            DEFAULT_FORECAST_SEED_DOMAIN,
             START_SEED_DOMAIN,
             LOCAL_LEVEL_FIT_SEED_DOMAIN,
             LOCAL_LEVEL_FORECAST_SEED_DOMAIN,
@@ -1082,6 +1083,62 @@ mod tests {
                 .map(|&domain| chain_seed(42, chain, domain))
                 .collect();
             assert_eq!(keys.len(), domains.len(), "chain {chain}");
+        }
+    }
+
+    #[test]
+    fn default_forecasts_avoid_the_streams_their_fits_sampled_from() {
+        // A forecast made without a seed keys chain `c` of the model's forecast
+        // stage from `default_forecast_seed(fit_seed)`. None of those keys may
+        // be a key the fit's sampler, starting points or any other stage drew
+        // from for the same fit seed.
+        use crate::seeding::default_forecast_seed;
+        let fit_stages = [
+            LOCAL_LEVEL_FIT_SEED_DOMAIN,
+            TREND_FIT_SEED_DOMAIN,
+            SEASONAL_FIT_SEED_DOMAIN,
+            AR_FIT_SEED_DOMAIN,
+            REGRESSION_FIT_SEED_DOMAIN,
+            STRUCTURAL_FIT_SEED_DOMAIN,
+            STRUCTURAL_PRIOR_SEED_DOMAIN,
+            HURDLE_FIT_SEED_DOMAIN,
+            HIERARCHICAL_FIT_SEED_DOMAIN,
+            DYNAMIC_GLM_FIT_SEED_DOMAIN,
+            DYNAMIC_GLM_PRIOR_SEED_DOMAIN,
+            RUNOFF_FIT_SEED_DOMAIN,
+            crate::seeding::SAMPLER_FIT_SEED_DOMAIN,
+            crate::seeding::SAMPLER_INIT_SEED_DOMAIN,
+        ];
+        let forecast_stages = [
+            LOCAL_LEVEL_FORECAST_SEED_DOMAIN,
+            TREND_FORECAST_SEED_DOMAIN,
+            SEASONAL_FORECAST_SEED_DOMAIN,
+            AR_FORECAST_SEED_DOMAIN,
+            REGRESSION_FORECAST_SEED_DOMAIN,
+            STRUCTURAL_FORECAST_SEED_DOMAIN,
+            HURDLE_FORECAST_SEED_DOMAIN,
+            HIERARCHICAL_FORECAST_SEED_DOMAIN,
+            DYNAMIC_GLM_FORECAST_SEED_DOMAIN,
+            crate::seeding::POSTERIOR_PREDICT_SEED_DOMAIN,
+        ];
+        for fit_seed in [0u64, 1, 42, 43, 1 << 40, u64::MAX] {
+            let default = default_forecast_seed(fit_seed);
+            let mut fitted = std::collections::HashSet::new();
+            for chain in 0..8 {
+                for &domain in &fit_stages {
+                    let key = chain_seed(fit_seed, chain, domain);
+                    fitted.insert(key);
+                    fitted.insert(chain_seed(key, 0, START_SEED_DOMAIN));
+                }
+            }
+            for chain in 0..8 {
+                for &domain in &forecast_stages {
+                    let key = chain_seed(default, chain, domain);
+                    assert!(!fitted.contains(&key), "seed {fit_seed} chain {chain}");
+                    // Nor is it the stream an explicit `seed=fit_seed` would use.
+                    assert_ne!(key, chain_seed(fit_seed, chain, domain));
+                }
+            }
         }
     }
 
