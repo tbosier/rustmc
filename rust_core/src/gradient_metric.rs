@@ -27,7 +27,10 @@
 //! `C_g^-1`, `C_g^-1/2 (C_g^1/2 C_x C_g^1/2)^1/2 C_g^-1/2`, the matrix `S` with
 //! `S C_g S = C_x`. Its eigenvectors whose eigenvalue lies outside
 //! `[1 / c, c]` give the correction: the inverse metric is
-//! `D (I + U (Lambda - I) U^T) D` with `D = diag(sigma)`.
+//! `D (I + U (Lambda - I) U^T) D` with `D = diag(sigma)`. When the correction
+//! cannot be computed (a product overflows, or an eigendecomposition fails
+//! its convergence or residual check), the update installs the diagonal
+//! alone, where nuts-rs keeps the old metric and retries on the next draw.
 //!
 //! # Schedule
 //!
@@ -395,10 +398,12 @@ impl GradientAdaptation {
             return None;
         }
         let current = mass.diagonal_variances();
-        // A failed estimate leaves `last_update` where it was, so the
-        // interval stays due and the next draw tries again, as nuts-rs
-        // does; after a failed window switch with the interval not yet
-        // due, the next try waits for the interval.
+        // The estimate is `None` only while the foreground holds fewer than
+        // `MIN_DRAWS` draws. That leaves `last_update` where it was, so the
+        // interval stays due and the next draw tries again; after such a
+        // window switch with the interval not yet due, the next try waits
+        // for the interval. A correction that cannot be computed still
+        // gives an estimate, the new diagonal alone.
         let metric = self.estimator.estimate(&current)?;
         self.last_update = iter;
         *mass = MassMatrix::from_low_rank(metric);

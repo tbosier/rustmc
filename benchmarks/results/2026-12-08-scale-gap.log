@@ -1,0 +1,27 @@
+# 2026-12-08, commit 12e2100 on feat/low-rank-metric, extension built by scripts/dev_pytest.sh; arm64 Mac, 18 logical CPUs.
+# Two normals, a with sd as given and c with sd 1; 4 chains, 500 warmup, 1000 draws, seed 7;
+# a starts at 0 and c at -1, -0.5, 0.5 and 1. The script below was saved to a file and run with PYTHONPATH=$PWD/.pybuild:
+#   """Where does a tiny-scale parameter next to a unit-scale one stop mixing?"""
+#   import rustmc as r
+#   
+#   for sd in (1e-4, 1e-8, 1e-12, 1e-16, 1e-20, 1e-24):
+#       out = []
+#       for metric in ("diag", "auto", "fisher_diag", "low_rank"):
+#           b = r.ModelBuilder()
+#           b.normal_prior("a", 0.0, sd)
+#           b.normal_prior("c", 0.0, 1.0)
+#           fit = b.compile().sample({}, chains=4, draws=1000, warmup=500, seed=7, metric=metric,
+#                                    show_progress=False,
+#                                    init=[[0.0, -1.0], [0.0, -0.5], [0.0, 0.5], [0.0, 1.0]])
+#           rows = {row["name"]: row for row in fit.diagnostics()}
+#           a, c = rows["a"], rows["c"]
+#           out.append(f"{metric} c ess {c['ess_bulk']:.0f} rhat {c['r_hat']:.3g} "
+#                      f"a ess {a['ess_bulk']:.0f} div {sum(fit.divergences())}")
+#       print(f"sd {sd:g}: " + " | ".join(out))
+
+sd 0.0001: diag c ess 281 rhat 1.03 a ess 4175 div 0 | auto c ess 281 rhat 1.03 a ess 4175 div 0 | fisher_diag c ess 4421 rhat 1 a ess 4191 div 0 | low_rank c ess 4380 rhat 1 a ess 4415 div 0
+sd 1e-08: diag c ess 4 rhat 4.35 a ess 3478 div 0 | auto c ess 4 rhat 4.35 a ess 3478 div 0 | fisher_diag c ess 4222 rhat 1 a ess 4374 div 0 | low_rank c ess 3959 rhat 1 a ess 4429 div 0
+sd 1e-12: diag c ess 5 rhat 3.13 a ess 4047 div 0 | auto c ess 5 rhat 3.13 a ess 4047 div 0 | fisher_diag c ess 478 rhat 1 a ess 3423 div 0 | low_rank c ess 4288 rhat 1 a ess 3987 div 0
+sd 1e-16: diag c ess 4 rhat 3.51 a ess 2536 div 0 | auto c ess 4 rhat 3.51 a ess 2536 div 0 | fisher_diag c ess 4 rhat 4.17 a ess 3529 div 0 | low_rank c ess 707 rhat 1.01 a ess 3575 div 0
+sd 1e-20: diag c ess 4 rhat 2.4e+14 a ess 1674 div 0 | auto c ess 4 rhat 2.4e+14 a ess 1674 div 0 | fisher_diag c ess 4 rhat 4.26 a ess 3240 div 0 | low_rank c ess 4 rhat 4 a ess 3367 div 0
+sd 1e-24: diag c ess 4 rhat 2.4e+14 a ess 2611 div 0 | auto c ess 4 rhat 2.4e+14 a ess 2611 div 0 | fisher_diag c ess 4 rhat 3.61 a ess 3595 div 0 | low_rank c ess 4 rhat 3.35 a ess 3118 div 0
