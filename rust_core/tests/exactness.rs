@@ -130,13 +130,14 @@ fn nuts_with_the_fisher_diagonal_metric_passes_the_gate() {
     gate_under(MetricKind::FisherDiagonal, |target| !is_rho_095(target));
 }
 
-/// Reproducer for a negative result: on the AR(1) Gaussian with correlation
-/// 0.95, no diagonal metric removes the correlation, and at the shipped
-/// 1000 draws the Fisher diagonal's smallest bulk ESS falls under the
-/// gate's floor of 400 (355 on the custom path and 278 on the graph path at
-/// the gate seeds), where Stan's diagonal metric reached 543 to 713 on the
-/// graph path at seeds 2211 to 2213. The moments pass; the ESS floor does
-/// not. `LowRank` passes this case with a smallest bulk ESS above 8000.
+/// A negative result, kept out of the regular run: on the AR(1) Gaussian
+/// with correlation 0.95, no diagonal metric removes the correlation, and
+/// at the shipped 1000 draws the Fisher diagonal's smallest bulk ESS sits
+/// at the gate's floor of 400. Over 200 seeds it fell under the floor in
+/// 59 fits on the custom path and 57 on the graph path. At the gate seeds
+/// it reached 402 and 447 and passes, so this test passing says nothing
+/// about the rate. `LowRank` passes this case with a smallest bulk ESS
+/// above 8000 at the gate seeds.
 #[test]
 #[ignore = "negative result: the Fisher diagonal is at the ESS floor on the rho 0.95 Gaussian"]
 fn nuts_with_the_fisher_diagonal_metric_on_the_rho_095_gaussian() {
@@ -202,6 +203,41 @@ fn hmc_matches_the_exact_moments_of_a_correlated_fifty_dimensional_gaussian() {
     let outcome = check("HMC, 50 correlated Gaussian coordinates", &fit, &target);
     println!("{}", outcome.summary());
     outcome.assert_passed();
+}
+
+/// How often static HMC passes the gate on the rho 0.8 target under the
+/// diagonal and the two gradient-based metrics, over seeds 2202 to 2221, so
+/// that one seed's pass or fail under a metric is not read as a finding.
+///
+/// ```text
+/// cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture \
+///     static_hmc_over_seeds_on_the_rho_08_gaussian
+/// ```
+#[test]
+#[ignore = "measurement: prints each fit's summary; run by hand"]
+fn static_hmc_over_seeds_on_the_rho_08_gaussian() {
+    let target = GaussianTarget::correlated(50, 0.8);
+    for metric in [
+        MetricKind::Diagonal,
+        MetricKind::FisherDiagonal,
+        MetricKind::LowRank(LowRankSettings::default()),
+    ] {
+        let mut passed = 0;
+        for seed in 2202..2222 {
+            let config = SamplerConfig {
+                metric,
+                ..with_sampler(seed, SamplerType::Hmc)
+            };
+            let outcome = check(
+                &format!("{metric:?}, seed {seed}"),
+                &fit_with(&target, Path::Custom, config),
+                &target,
+            );
+            passed += usize::from(outcome.passed());
+            println!("{}", outcome.summary());
+        }
+        println!("SUMMARY {metric:?}: {passed} of 20 fits pass the gate");
+    }
 }
 
 /// What the auto metric buys on the ill-conditioned target's graph path,
