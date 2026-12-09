@@ -17,9 +17,12 @@ versioning while the public API is stabilized.
   computed from it, such as its exponential or a total that includes it. The dynamic
   GLM's negative-binomial log mass with dispersion below about 6e-307 is now finite
   where the rest of its formula is (with dispersion 1e-310 and a log mean of -1000
-  another term still overflows, and it stays `-inf`). `ln_gamma` still returns infinity from about 2.556e305, a little before its
-  value leaves the range at about 2.560e305, on purpose: callers subtract values of
-  that size, and a finite result there would be wrong by far more than the answer.
+  another term still overflows, and it stays `-inf`). `ln_gamma` still returns
+  infinity from about 2.556e305, a little before its value leaves the range at about
+  2.560e305, on purpose: the Beta and Student-t densities subtract values of that size,
+  and a finite result there would be wrong by far more than the answer. The cost, as in
+  0.16.0, is that densities that use it directly are `-inf` there: a Gamma log density
+  with shape 2.558e305 at `raw = 0` is `-inf` where its value is about -1.796e308.
 - `numerics::digamma` lost the distance to the pole for negative arguments next to an
   integer (38% low next to -1); its reflection now uses `tan(π(x - round(x)))`, which
   is exact. Other negative arguments move too, by an amount that grows with `|x|`: up
@@ -33,10 +36,13 @@ versioning while the public API is stabilized.
   which flipped the sign of the derivative for a negative base (`+b` instead of `-b`
   at `a = -1`, `b = 2^53 + 2`, and the reverse at `b = -2^53`). Exponents of 2^53 or
   more in magnitude now use `b (a^b / a)`. For a positive base this can move the
-  derivative by hundreds of ulp, toward the right value: at `a = 1 + 2^-44`,
-  `b = 2^53 + 2` the old value was 404 ulp off and the new one is 1 ulp off. Where
-  `a^b` underflows to 0 for a negative base, the derivative is 0 even if it is a
-  normal number, as it was before. Smaller exponents are unchanged to the bit.
+  derivative by hundreds of ulp, mostly toward the right value: at `a = 1 + 2^-44`,
+  `b = 2^53 + 2` the old value was 404 ulp off and the new one is 1 ulp off. Not
+  always: at `b = 2^53` itself, where `b - 1` is exact, `a = 1 + 2^-51` moves from the
+  correctly rounded value to one ulp above it. Where `a^b` underflows, `a^b / a` is
+  far off, as `a^(b - 1)` was before: the derivative is 0 for a negative base even if
+  it is a normal number, and at `a = 1 - 745 * 2^-53`, `b = 2^53` it is 4.45e-308
+  where the true value is 2.54e-308. Smaller exponents are unchanged to the bit.
 
 ## [0.16.0] - 2026-11-06
 
