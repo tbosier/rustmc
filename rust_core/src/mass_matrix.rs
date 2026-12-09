@@ -79,8 +79,9 @@ pub enum MetricKind {
     /// top. Kept eigenvalues are clamped to `[1e-10, 1e10]`.
     /// Re-estimating it, every 20 draws and at each window switch, takes a
     /// few symmetric eigendecompositions of size `min(d, 2n)` for a window of
-    /// `n` draws, and warmup keeps the window's draws and gradients in
-    /// memory. Same schedule as `FisherDiagonal`.
+    /// `n` draws, and one of twice that size when the geometric mean needs
+    /// its accurate form, and warmup keeps the window's draws and gradients
+    /// in memory. Same schedule as `FisherDiagonal`.
     LowRank(LowRankSettings),
 }
 
@@ -298,9 +299,11 @@ impl LowRankMetric {
     /// in `c_j`, about the machine epsilon times `|p'|`, is multiplied by
     /// `lambda_j`, and the residual keeps an error of that size in every
     /// direction. With eigenvalues 1e10 and 2e-10 the result can be far from
-    /// `Sigma p` in relative terms. Every operation is symmetric in the sign
-    /// of `p`, so the result is an odd function of `p`, which is what the
-    /// leapfrog's reversibility needs.
+    /// `Sigma p` in relative terms. That is not forced by the condition
+    /// number: another order of operations can avoid it for particular
+    /// inputs, and this one does not try. Every operation is symmetric in
+    /// the sign of `p`, so the result is an odd function of `p`, which is
+    /// what the leapfrog's reversibility needs.
     fn velocity_into(&self, momentum: &[f64], out: &mut [f64], scratch: &mut [f64]) {
         let d = self.dim();
         let residual = &mut scratch[..d];

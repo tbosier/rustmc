@@ -185,23 +185,32 @@ def test_gradient_based_metrics_are_forwarded_by_every_entry_point():
 def test_gradient_based_metrics_are_forwarded_with_static_hmc():
     # Static HMC takes the same number of steps whatever the metric, so this
     # compares the draws: each new name must give draws unlike every
-    # existing metric's at every entry point.
-    def draws(fit):
-        return np.concatenate([np.ravel(v) for v in fit.get_samples().values()]).tobytes()
+    # existing metric's at every entry point. The two new names could still
+    # be swapped, so where the result reports it this also uses the adapted
+    # step size: on this target `low_rank` removes the shared direction and
+    # adapts a step of 0.82 to 0.87, and `fisher_diag` one of 0.20 to 0.22
+    # (seeds 2 to 5). Batch results do not report a step size, so a swap of
+    # the two under HMC alone would pass on the batch paths.
+    def summary(fit):
+        draws = np.concatenate([np.ravel(v) for v in fit.get_samples().values()]).tobytes()
+        return draws, fit.step_sizes()[0] if hasattr(fit, "step_sizes") else None
 
     def differ_in_every_fit(a, b):
-        return len(a) == len(b) and all(x != y for x, y in zip(a, b))
+        return len(a) == len(b) and all(x[0] != y[0] for x, y in zip(a, b))
 
     options = dict(chains=1, draws=50, warmup=200, seed=2, show_progress=False, sampler="hmc",
                    num_leapfrog_steps=10)
     builder, data = correlated_vector_model(8)
-    for name, run in sampling_paths(builder, data, options, summary=draws).items():
+    for name, run in sampling_paths(builder, data, options, summary=summary).items():
         existing = {metric: run(metric) for metric in ("auto", "diag", "dense")}
         low_rank, fisher = run("low_rank"), run("fisher_diag")
         for metric, fits in existing.items():
             assert differ_in_every_fit(low_rank, fits), (name, metric)
             assert differ_in_every_fit(fisher, fits), (name, metric)
         assert differ_in_every_fit(low_rank, fisher), name
+        steps = [step for _, step in low_rank], [step for _, step in fisher]
+        if None not in steps[0] + steps[1]:
+            assert min(steps[0]) > 2 * max(steps[1]), (name, steps)
 
 
 def conjugate_regression(n=8, rows=300):
@@ -299,8 +308,9 @@ def test_low_rank_adds_no_correction_for_independent_normals(dim, sd, start, war
     # geometric mean taken through b^1/2 a b^1/2 gave eigenvalues of 0.19
     # and 63 in the first two cases; in the last two, where the spread in
     # the other directions is below the rounding of the products, a ridge
-    # without a floor gave 15.2 and 0.079. This checks the installed metric,
-    # so an update that gave up on the correction would pass too.
+    # without a floor gave corrections of 12.6 and 0.079. This checks the
+    # installed metric, so an update that gave up on the correction would
+    # pass too.
     b = r.ModelBuilder()
     b.vector_normal_prior("x", dim, 0.0, sd)
     init = None if start is None else [[start] * dim]
@@ -309,6 +319,26 @@ def test_low_rank_adds_no_correction_for_independent_normals(dim, sd, start, war
     (block,) = out["chains"][0]["inverse_metric"]
     assert not block["dense"]
     np.testing.assert_allclose(block["values"], np.full(dim, sd * sd), rtol=1e-9)
+
+
+@pytest.mark.parametrize("sds, init, warmup", [
+    ([1.0, 1.0], [[1.0, 1e10]], 50), ([1.0, 1.1e-10], None, 24)])
+def test_low_rank_adds_no_correction_when_one_coordinate_spreads_far_more(sds, init, warmup):
+    # Independent normals again, but with one coordinate's spread in the
+    # window 1e10 times the other's along the axes, in both the draws and
+    # the gradients. The geometric mean of two products graded like that is
+    # inaccurate. With a floor on each diagonal entry (f55f97f) it installed
+    # a correction of 1152 in the first case and a variance of 10.6 for the
+    # unit coordinate in the second; the floor as a multiple of the identity
+    # swamps the small coordinate instead.
+    b = r.ModelBuilder()
+    for i, sd in enumerate(sds):
+        b.normal_prior(f"x{i}", 0.0, sd)
+    out = b.compile()._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=0,
+                                         metric="low_rank", init=init)
+    (block,) = out["chains"][0]["inverse_metric"]
+    assert not block["dense"]
+    np.testing.assert_allclose(block["values"], np.square(sds), rtol=1e-9)
 
 
 @pytest.mark.parametrize("start", [2.0, 0.0, 0.25])
