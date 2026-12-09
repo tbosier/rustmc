@@ -1148,6 +1148,40 @@ fn check_gradient_fails_where_the_probes_cannot_resolve_the_slope() {
 }
 
 #[test]
+fn check_gradient_does_not_compare_against_an_estimate_that_never_settled() {
+    // x sqrt(|x|) has slope 0 at 0 but infinite curvature there, so no
+    // extrapolation is stable. An earlier version compared the gradient
+    // with the least bad estimate anyway, passing 0.000363 and failing 0.
+    fn root<R: Real>(v: &[R], slope: f64) -> R {
+        let x = v[0].value();
+        R::from_parts(x * x.abs().sqrt(), &v[..1], &[slope])
+    }
+    for slope in [0.000363, 0.0] {
+        let error = check_gradient(|v| root(v, slope), &[0.0], 1e-6).unwrap_err();
+        assert!(error.contains("did not converge"), "{error}");
+    }
+    // Every step crosses sqrt's domain at 1e-8: the message says so, not
+    // that the values were too noisy.
+    let error = check_gradient(|v| v[0].sqrt(), &[1e-8], 1e-6).unwrap_err();
+    assert!(error.contains("not finite"), "{error}");
+}
+
+#[test]
+fn check_gradient_keeps_a_fine_estimate_over_a_coarse_one_that_skipped_a_feature() {
+    // 100 + 1e-8 sin(20 pi x) at 0: the first steps land on zeros of the
+    // sine and read as flat. An earlier version widened the band around the
+    // fine-step anchor by its rounding noise (about 9e-7), which let the
+    // coarse estimate of exactly 0 in and win.
+    fn sine<R: Real>(v: &[R], slope: f64) -> R {
+        let w = 20.0 * std::f64::consts::PI;
+        R::from_parts(100.0 + 1e-8 * (w * v[0].value()).sin(), &v[..1], &[slope])
+    }
+    assert!(check_gradient(|v| sine(v, 0.0), &[0.0], 1e-9).is_err());
+    let slope = 1e-8 * 20.0 * std::f64::consts::PI;
+    check_gradient(|v| sine(v, slope), &[0.0], 1e-9).unwrap();
+}
+
+#[test]
 fn check_gradient_is_not_thrown_by_a_large_constant() {
     // Every central difference of 10_000_000 + x is exactly 1. An earlier
     // version took the rounding noise of the values for an unresolved slope

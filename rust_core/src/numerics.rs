@@ -1018,9 +1018,12 @@ pub(crate) fn std_normal_log_cdf_derivative(x: f64) -> f64 {
             // of -x from here. (Stopping before 74/x^7 left 0.006 ulp near
             // -300, enough to round -303.672 the wrong way.) The same float
             // arithmetic, run in Python, matched mpmath to the bit at 9000
-            // points: 6000 from -1000 to -300 and 3000 out to -3e10. The
-            // quotient below would overflow near -f64::MAX and is an ulp off
-            // near -1e8.
+            // points: 6000 from -1000 to -300 and 3000 out to -3e10. It is
+            // not correctly rounded everywhere: at -367.53 the value is 4e-9
+            // of an ulp above a rounding midpoint, the evaluation lands on
+            // the midpoint and rounds one ulp low (the shorter series
+            // happened to land above it). The quotient below
+            // would overflow near -f64::MAX and is an ulp off near -1e8.
             let r = 1.0 / x;
             let r2 = r * r;
             return -x - (r - r * r2 * (2.0 - r2 * (10.0 - 74.0 * r2)));

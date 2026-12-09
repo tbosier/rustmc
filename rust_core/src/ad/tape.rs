@@ -539,7 +539,10 @@ impl<'t> Real for Var<'t> {
         // as the reciprocal of a positive one, which can overflow) while the
         // derivative does not: at x = 2, n = -1023 it is a normal number.
         // x^n can do the same (at n = -1024 both come out 0), so the power is
-        // formed again with `powf`, which does not take the reciprocal.
+        // formed again with `powf`, which does not take the reciprocal. That
+        // still gives 0 when x^(n-1) is below the smallest subnormal although
+        // n x^(n-1) is not: at x = 2^215, n = -4 the derivative -2^-1073 comes
+        // out 0.
         let rescue = (power == 0.0 || power.is_infinite()) && x != 0.0;
         let d = if n == 0 {
             0.0

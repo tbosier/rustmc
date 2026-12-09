@@ -97,6 +97,9 @@ pub trait Real:
     /// path. For `Var` it is consumed while the tape is borrowed, so the
     /// iterator must not itself record anything on the tape: computing a
     /// partial from `x.value()` is fine, calling `x.exp()` inside it panics.
+    /// (The pairs up to and including the first one on a tape are read before
+    /// the borrow, so recording while producing those happens to work; do
+    /// not rely on it.)
     ///
     /// The provided implementation collects the pairs and calls
     /// [`from_parts`](Self::from_parts), so another `Real` type needs only
@@ -172,9 +175,11 @@ pub trait Real:
     /// of entries tied at the maximum, so tiny terms are kept (`[0, -40]`
     /// gives 4.2e-18, not 0) even when there are many of them. With `k > 1`
     /// tied maxima the value carries the rounding of `ln k`, half an ulp of
-    /// it. A term below about `exp(-745)` of the maximum underflows and is
-    /// dropped, which only matters for a result below about `n * 2e-308`
-    /// with `n` such terms. Its gradient is the softmax weights.
+    /// it, so raising an entry until it ties the maximum can lower the result
+    /// by an ulp (`[-1e-18, 0, -1]` gives 0.8619948040582511, `[0, 0, -1]`
+    /// 0.861994804058251). A term below about `exp(-745)` of the maximum
+    /// underflows and is dropped, which only matters for a result below about
+    /// `n * 2e-308` with `n` such terms. Its gradient is the softmax weights.
     ///
     /// At the infinities the weights have no single limit, so these are
     /// conventions: with every entry `-inf` the value is `-inf` and the

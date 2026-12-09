@@ -190,11 +190,17 @@ pub fn dot_rr<R: Real>(a: &[R], b: &[R]) -> R {
 /// about `1.9e-7 * max(1, |x_i|)`. `x exp(-(x / 1e-9)^2)` at 0 looks flat at
 /// every step, so a gradient of 0 there passes although the slope is 1.
 ///
+/// If no extrapolation settles (`x sqrt(|x|)` at 0, whose curvature is
+/// infinite there, or `sqrt` at 1e-6, where only the last few steps stay in
+/// its domain), the coordinate fails as not converged, whatever the
+/// gradient, rather than being compared with a best guess. If every step's
+/// difference is NaN or infinite (`sqrt` at 1e-8, where every step crosses
+/// 0), it fails saying so. Points within a step of a singularity that
+/// return NaN for only the largest steps lose just those steps.
+///
 /// Returns `Err` describing every failing coordinate, or if the value at `x`
 /// or an estimate is not finite. A kink at `x` (`abs` at 0) has no
-/// derivative to estimate; points within a step of a singularity can return
-/// NaN for the largest steps, which only removes those steps from the
-/// extrapolation.
+/// derivative to estimate.
 ///
 /// ```
 /// use rustmc_core::ad::{self, Real};
@@ -229,16 +235,27 @@ where
             let noise = 2.0 * f64::EPSILON * up.abs().max(down.abs()) / step;
             ((up - down) / step, noise)
         };
-        let Some((estimate, extrapolation_error)) =
-            ridders(central, 0.1 * x[i].abs().max(1.0), tol)
-        else {
-            failures.push(format!(
-                "coordinate {i}: finite differences cannot resolve the slope here: at every \
-                 step the difference is within the rounding noise of the values, and that \
-                 noise exceeds the tolerance {tol:e}; gradient {}",
-                grad[i]
-            ));
-            continue;
+        let (estimate, extrapolation_error) = match ridders(central, 0.1 * x[i].abs().max(1.0), tol)
+        {
+            Ok(found) => found,
+            Err(reason) => {
+                let why = match reason {
+                    Unresolved::NotFinite => "the differences were not finite at any step \
+                         (the step crossed the function's domain?)"
+                        .to_string(),
+                    Unresolved::Noise => format!(
+                        "finite differences cannot resolve the slope here: at every step the \
+                         difference is within the rounding noise of the values, and that noise \
+                         exceeds the tolerance {tol:e}"
+                    ),
+                    Unresolved::NotConverged => "finite differences did not converge: no \
+                         extrapolation agreed with its neighbors (a kink or a singularity at \
+                         the point?)"
+                        .to_string(),
+                };
+                failures.push(format!("coordinate {i}: {why}; gradient {}", grad[i]));
+                continue;
+            }
         };
         let scale = estimate.abs().max(1.0);
         let error = (grad[i] - estimate).abs() / scale;
@@ -273,29 +290,38 @@ where
 
 /// Ridders' extrapolation of central differences (after Numerical Recipes'
 /// `dfridr`): a Neville tableau over steps `h0, h0 / 2, h0 / 4, ...`,
-/// returning an estimate and its error, or `None` when no step can resolve
-/// the slope.
+/// returning an estimate and its error, or why no estimate can be trusted.
 ///
 /// `central(h)` returns the difference at step `h` and its rounding noise
 /// (a couple of ulps of the values, over the step). The noise decides two things:
 ///
 /// - If at every step the difference is within its noise and that noise
 ///   exceeds `tol`, the values say nothing about the slope (`1e16 + x`
-///   rounds every probe to the same value), and the result is `None`.
+///   rounds every probe to the same value), and the result is
+///   [`Unresolved::Noise`]. If no step gives a finite difference at all, it
+///   is [`Unresolved::NotFinite`].
 /// - An entry is stable when its extrapolation error is within a tenth of
 ///   `tol`, or within a few times its own row's noise. Coarse steps that
 ///   both jump over a narrow feature agree exactly and look stable, but at
-///   the wrong value, so the stable entry at the finest step is the anchor,
-///   stable entries farther from it than half of `tol` or eight times the
-///   anchor row's noise, whichever is larger, are dropped, and the best of
-///   the rest wins. "Best" ranks by the larger of the extrapolation error
-///   and twice the row's noise, so a noisy fine step that agreed with its
-///   neighbor by chance does not win over a clean coarser one.
+///   the wrong value, so the stable entry at the finest step is the anchor.
+///   A stable entry is kept if it is within half of `tol` of the anchor, or
+///   within the two entries' own uncertainties of each other (a clean
+///   coarse estimate that jumped over a feature has a small uncertainty, so
+///   it cannot use the anchor's noise to get in), and the best of those
+///   wins. "Best" ranks by the larger of the extrapolation error and twice
+///   the row's noise, so a noisy fine step that agreed with its neighbor by
+///   chance does not win over a clean coarser one.
+/// - With no stable entry at all, nothing has converged, and the result is
+///   [`Unresolved::NotConverged`] rather than a best guess.
 ///
 /// Unlike `dfridr` it does not stop at the first sign of divergence: the
 /// starting step ignores the function's scale, so the first rows may be
 /// useless. Every row is run, at 40 evaluations per coordinate.
-fn ridders(mut central: impl FnMut(f64) -> (f64, f64), h0: f64, tol: f64) -> Option<(f64, f64)> {
+fn ridders(
+    mut central: impl FnMut(f64) -> (f64, f64),
+    h0: f64,
+    tol: f64,
+) -> Result<(f64, f64), Unresolved> {
     const STEPS: usize = 20;
     const SHRINK: f64 = 2.0;
     const SHRINK2: f64 = SHRINK * SHRINK;
@@ -322,13 +348,16 @@ fn ridders(mut central: impl FnMut(f64) -> (f64, f64), h0: f64, tol: f64) -> Opt
             }
         }
     }
+    if (0..STEPS).all(|i| !table[0][i].is_finite()) {
+        return Err(Unresolved::NotFinite);
+    }
     let blind = (0..STEPS).all(|i| {
         let (d, n) = (table[0][i], noise[i]);
         // A non-finite difference is no information either.
         !d.is_finite() || (d.abs() <= n && n > tol * scale(d))
     });
     if blind {
-        return None;
+        return Err(Unresolved::Noise);
     }
     let rank = |&(i, _, error): &(usize, f64, f64)| error.max(2.0 * noise[i]);
     let best = |candidates: &mut dyn Iterator<Item = &(usize, f64, f64)>| {
@@ -341,16 +370,25 @@ fn ridders(mut central: impl FnMut(f64) -> (f64, f64), h0: f64, tol: f64) -> Opt
         error <= (0.1 * tol * scale(estimate)).max(4.0 * noise[i])
     };
     let Some(finest) = entries.iter().filter(stable).map(|e| e.0).max() else {
-        return Some(best(&mut entries.iter()));
+        return Err(Unresolved::NotConverged);
     };
-    let (anchor, _) = best(&mut entries.iter().filter(stable).filter(|e| e.0 == finest));
-    let band = (0.5 * tol * scale(anchor)).max(8.0 * noise[finest]);
-    Some(best(
-        &mut entries
-            .iter()
-            .filter(stable)
-            .filter(|e| (e.1 - anchor).abs() <= band),
-    ))
+    let (anchor, anchor_rank) = best(&mut entries.iter().filter(stable).filter(|e| e.0 == finest));
+    let agrees = |e: &&(usize, f64, f64)| {
+        let band = (0.5 * tol * scale(anchor)).max(anchor_rank + rank(e));
+        (e.1 - anchor).abs() <= band
+    };
+    Ok(best(&mut entries.iter().filter(stable).filter(agrees)))
+}
+
+/// Why [`ridders`] could not give an estimate.
+enum Unresolved {
+    /// No step gave a finite difference.
+    NotFinite,
+    /// Every difference was within the values' rounding noise, which
+    /// exceeded the tolerance.
+    Noise,
+    /// No extrapolation was stable.
+    NotConverged,
 }
 
 #[cfg(test)]
