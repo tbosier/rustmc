@@ -1013,15 +1013,17 @@ pub(crate) fn std_normal_log_cdf_derivative(x: f64) -> f64 {
     let z = x * std::f64::consts::FRAC_1_SQRT_2;
     if x < 0.0 && z.abs() > ERF_THRESHOLD {
         if x < -300.0 {
-            // The asymptotic series φ/Φ = -x - 1/x + 2/x^3 - 10/x^5 + ...:
-            // the first omitted term, 74/x^7, is below 1e-15 of an ulp of
-            // -x from here. The same float arithmetic, run in Python, matched
-            // mpmath to the bit at 3000 random points from -300 to -3e10.
-            // The quotient below would overflow near -f64::MAX and is an ulp
-            // off near -1e8.
+            // The asymptotic series φ/Φ = -x - 1/x + 2/x^3 - 10/x^5 + 74/x^7
+            // - ...: the first omitted term, 706/x^9, is below 1e-6 of an ulp
+            // of -x from here. (Stopping before 74/x^7 left 0.006 ulp near
+            // -300, enough to round -303.672 the wrong way.) The same float
+            // arithmetic, run in Python, matched mpmath to the bit at 9000
+            // points: 6000 from -1000 to -300 and 3000 out to -3e10. The
+            // quotient below would overflow near -f64::MAX and is an ulp off
+            // near -1e8.
             let r = 1.0 / x;
             let r2 = r * r;
-            return -x - (r - r * r2 * (2.0 - 10.0 * r2));
+            return -x - (r - r * r2 * (2.0 - r2 * (10.0 - 74.0 * r2)));
         }
         return SQRT_2_OVER_PI / erfcx_nonnegative(-z);
     }
@@ -1033,26 +1035,28 @@ pub(crate) fn std_normal_log_cdf_derivative(x: f64) -> f64 {
 /// `sum(exp(x - max))`, from which the softmax weights are
 /// `exp(x - max) / sum`.
 ///
-/// The maximum's own term is exactly 1, so the value is
-/// `max + ln_1p(rest)` with `rest` the other terms, summed with compensation:
-/// `ln(1 + rest)` would round away a small `rest` that is the whole answer
-/// (`[0, -40]` gives 4.248354255291589e-18, not 0), and so would adding many
-/// small terms one at a time to a large one.
+/// Each of the `k` entries equal to the maximum contributes exactly 1, so the
+/// value is `max + ln(k) + ln_1p(rest / k)` with `rest` the smaller terms,
+/// summed with compensation: `ln(k + rest)` would round away a small `rest`
+/// that is the whole answer (`[0, -40]` gives 4.248354255291589e-18, not 0),
+/// and so would adding many small terms one at a time to a large one, or the
+/// small terms to the 1 of a tied maximum.
+///
+/// A term below about `exp(-745)` of the maximum underflows to 0 and is
+/// dropped. That only matters when the result is itself tiny, below about
+/// `n * 2e-308` in magnitude for `n` dropped terms: `[0, -746, -746, -746]`
+/// gives 0, not the smallest subnormal.
 ///
 /// Empty or all `-inf` gives `(-inf, -inf, 0)`. Any `+inf` gives
 /// `(+inf, +inf, k)` with `k` the number of infinite entries, so the limiting
 /// weights are `1 / k` on those and 0 elsewhere. Any NaN gives NaN throughout.
 pub(crate) fn log_sum_exp_parts(values: impl Iterator<Item = f64> + Clone) -> (f64, f64, f64) {
     let mut max = f64::NEG_INFINITY;
-    let mut argmax = None;
-    for (i, v) in values.clone().enumerate() {
+    for v in values.clone() {
         if v.is_nan() {
             return (f64::NAN, f64::NAN, f64::NAN);
         }
-        if v > max || argmax.is_none() {
-            max = v;
-            argmax = Some(i);
-        }
+        max = max.max(v);
     }
     if max == f64::NEG_INFINITY {
         return (max, max, 0.0);
@@ -1064,8 +1068,12 @@ pub(crate) fn log_sum_exp_parts(values: impl Iterator<Item = f64> + Clone) -> (f
     // Neumaier's compensated sum: added one at a time to a term near 1, a
     // million terms of 1e-17 would each round away although together they
     // are 1e-11.
-    let (mut sum, mut compensation) = (0.0f64, 0.0f64);
-    for (_, v) in values.enumerate().filter(|&(i, _)| Some(i) != argmax) {
+    let (mut ties, mut sum, mut compensation) = (0.0f64, 0.0f64, 0.0f64);
+    for v in values {
+        if v == max {
+            ties += 1.0;
+            continue;
+        }
         let term = (v - max).exp();
         let next = sum + term;
         compensation += if sum.abs() >= term.abs() {
@@ -1076,7 +1084,13 @@ pub(crate) fn log_sum_exp_parts(values: impl Iterator<Item = f64> + Clone) -> (f
         sum = next;
     }
     let rest = sum + compensation;
-    (max + rest.ln_1p(), max, 1.0 + rest)
+    // ln(1) is 0, so a single maximum adds nothing to round.
+    let value = if ties == 1.0 {
+        max + rest.ln_1p()
+    } else {
+        max + ties.ln() + (rest / ties).ln_1p()
+    };
+    (value, max, ties + rest)
 }
 
 #[cfg(test)]

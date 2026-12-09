@@ -52,10 +52,6 @@ impl Arena {
 
 const TOO_LARGE: &str = "an ad tape holds at most 2^32 - 1 nodes and as many edges";
 
-/// The most edges `from_parts_iter` reserves ahead from its iterator's size
-/// hint; past this, the arrays grow as they are pushed.
-const MAX_RESERVE: usize = 4096;
-
 /// A node under construction with any number of parents. If recording stops
 /// before [`finish`](Self::finish) (a panic in the caller's iterator, or a
 /// `Var` from another tape), dropping it removes the edges already pushed,
@@ -415,7 +411,8 @@ impl<'t> Real for Var<'t> {
         };
         let tape = inputs[first].tape.expect("found above");
         let mut node = OpenNode::new(tape.arena.try_borrow_mut().expect(RECORDING_IN_ITER));
-        let remaining = inputs.len() - first;
+        // Constants record no edge, so they are not reserved for.
+        let remaining = inputs[first..].iter().filter(|x| x.tape.is_some()).count();
         node.arena.parents.reserve(remaining);
         node.arena.partials.reserve(remaining);
         for (x, &partial) in inputs[first..].iter().zip(&partials[first..]) {
@@ -450,11 +447,9 @@ impl<'t> Real for Var<'t> {
             }
         };
         let mut node = OpenNode::new(tape.arena.try_borrow_mut().expect(RECORDING_IN_ITER));
-        // The hint counts constants too, which record no edge; a capped
-        // reserve keeps a long run of them from growing the tape for good.
-        let remaining = parts.size_hint().0.min(MAX_RESERVE);
-        node.arena.parents.reserve(remaining + 1);
-        node.arena.partials.reserve(remaining + 1);
+        // No reserve from the size hint: it counts constants too, which record
+        // no edge, and reserving for them can double a reused tape's buffers
+        // for good. The arrays grow as edges are pushed.
         node.arena.push_edge(first.0, first.1);
         for (x, partial) in parts {
             if let Some(owner) = x.tape {
@@ -543,12 +538,13 @@ impl<'t> Real for Var<'t> {
         // x^(n-1) can leave the range on its own (a negative power is formed
         // as the reciprocal of a positive one, which can overflow) while the
         // derivative does not: at x = 2, n = -1023 it is a normal number.
-        // Then x^n / x, from the value already in range, is used instead.
-        let rescue = (power == 0.0 || power.is_infinite()) && x != 0.0 && value.is_finite();
+        // x^n can do the same (at n = -1024 both come out 0), so the power is
+        // formed again with `powf`, which does not take the reciprocal.
+        let rescue = (power == 0.0 || power.is_infinite()) && x != 0.0;
         let d = if n == 0 {
             0.0
         } else if rescue {
-            f64::from(n) * (value / x)
+            f64::from(n) * x.powf(f64::from(n) - 1.0)
         } else {
             f64::from(n) * power
         };

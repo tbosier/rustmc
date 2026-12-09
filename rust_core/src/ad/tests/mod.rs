@@ -1141,6 +1141,36 @@ fn check_gradient_fails_where_the_probes_cannot_resolve_the_slope() {
         let error = check_gradient(|v| offset(v, slope), &[0.0], 1e-9).unwrap_err();
         assert!(error.contains("cannot resolve"), "{error}");
     }
+    // A nearly flat function under a large constant: the slope (5.5e-89)
+    // is far below the rounding noise of 1e12 at every step.
+    let error = check_gradient(|v| (v[0] * 0.01).tanh() + 1e12, &[1e4], 1e-7).unwrap_err();
+    assert!(error.contains("cannot resolve"), "{error}");
+}
+
+#[test]
+fn check_gradient_is_not_thrown_by_a_large_constant() {
+    // Every central difference of 10_000_000 + x is exactly 1. An earlier
+    // version took the rounding noise of the values for an unresolved slope
+    // and failed this.
+    check_gradient(|v| v[0] + 10_000_000.0, &[10.0], 1e-9).unwrap();
+    check_gradient(|v| v[0] * v[0] + 1e10, &[10.0], 1e-9).unwrap();
+    // The narrow bump again, under a constant. An earlier version passed a
+    // gradient of 0 here and failed the right one: the noise filter dropped
+    // the fine steps and left the coarse ones that jump over the bump.
+    fn bump<R: Real>(v: &[R], slope: f64) -> R {
+        let x = v[0].value();
+        let s = x / 0.001;
+        R::from_parts(10000.0 + x * (-s * s).exp(), &v[..1], &[slope])
+    }
+    for tol in [1e-7, 1e-9] {
+        assert!(check_gradient(|v| bump(v, 0.0), &[0.0], tol).is_err());
+    }
+    check_gradient(|v| bump(v, 1.0), &[0.0], 1e-7).unwrap();
+    // At 1e-9 the right gradient still fails: resolving a bump 0.001 wide
+    // takes steps near 1e-4, where the rounding of 10000 is about 2e-8 of
+    // the slope. The message says so rather than calling it wrong.
+    let error = check_gradient(|v| bump(v, 1.0), &[0.0], 1e-9).unwrap_err();
+    assert!(error.contains("uncertainty"), "{error}");
 }
 
 #[test]
@@ -1156,6 +1186,14 @@ fn powi_keeps_a_derivative_whose_intermediate_power_underflows() {
         -5.6906263931321675e-306,
         1e-15,
     );
+    // One further, x^n itself comes out 0 from `powi` as well, although
+    // 2^-1024 is a subnormal; the derivative -1024 * 2^-1025 = -2^-1015 is
+    // still normal.
+    let (_, grad) = value_and_gradient(|v| v[0].powi(-1024), &[2.0]);
+    assert_eq!(grad[0], -2f64.powi(-1015));
+    // A derivative that really overflows stays infinite.
+    let (_, grad) = value_and_gradient(|v| v[0].powi(-1), &[1e-300]);
+    assert_eq!(grad[0], f64::NEG_INFINITY);
     // The sign of the base derivative above 2^53 (fixed in numerics).
     let b = 9007199254740994.0;
     let (_, grad) = value_and_gradient(|v| v[0].powf(Var::from_f64(b)), &[-1.0]);
@@ -1186,6 +1224,8 @@ fn the_slope_of_ln_phi_is_right_to_the_last_bit_past_its_cutoff() {
         (-99999999.0, 99999999.00000001),
         (-300000000.0, 300000000.0),
         (-300.5, 300.5033277133208),
+        // One ulp high when the series stopped at 10/x^5.
+        (-303.672, 303.67529295527123),
         (-1234.5, 1234.5008100434893),
         (-54321.0, 54321.00001840909),
     ] {
@@ -1226,6 +1266,25 @@ fn log_sum_exp_keeps_many_small_terms_beside_two_large_ones() {
 }
 
 #[test]
+fn log_sum_exp_adds_the_tail_to_tied_maxima_not_to_one_of_them() {
+    // Two entries of -ln 2 and a million of -52. An earlier version added
+    // the tail (2.6e-17 in all) to the 1 of one maximum, where it rounded
+    // away, and returned 0. Now the tail is divided among the ties:
+    // ln 2 + ln_1p(tail / 2) - ln 2. The reference for these inputs is
+    // 4.9293258835140045e-17; the other 2.3e-17 is the rounding of ln 2 in
+    // -ln 2 + ln(2.0), half an ulp of ln 2, which this does not recover.
+    let mut xs = vec![-std::f64::consts::LN_2; 2];
+    xs.extend(std::iter::repeat_n(-52.0, 1_000_000));
+    let tail = 1e6 * (-52.0 + std::f64::consts::LN_2).exp();
+    let value = f64::log_sum_exp(&xs);
+    assert!(close(value, tail / 2.0, 1e-9), "{value}");
+    let (tape_value, _) = value_and_gradient(|v| Var::log_sum_exp(v), &xs);
+    assert_eq!(tape_value, value);
+    // Ties alone: ln(3 e^1.5) = 1.5 + ln 3.
+    assert_eq!(f64::log_sum_exp(&[1.5, 1.5, 1.5]), 1.5 + 3f64.ln());
+}
+
+#[test]
 fn from_parts_iter_does_not_reserve_for_a_long_run_of_constants() {
     let mut tape = Tape::new();
     let mut grad = [0.0];
@@ -1241,4 +1300,19 @@ fn from_parts_iter_does_not_reserve_for_a_long_run_of_constants() {
         parents < 10_000 && partials < 10_000,
         "{parents} {partials}"
     );
+    // A reused tape with room for exactly the edges recorded: the one real
+    // edge fits, so the buffers must not be replaced. An earlier version
+    // reserved 4097 slots here, which doubled them.
+    let mut tape = Tape::with_capacity(8, 2);
+    let [_, before_parents, before_partials, _] = tape.buffers();
+    tape.gradient(&[1.0], &mut grad, |v| {
+        let constant = Var::from_f64(2.0);
+        let doubled = v[0] * 2.0;
+        let parts =
+            std::iter::once((doubled, 3.0)).chain(std::iter::repeat_n((constant, 1.0), 1_000_000));
+        Var::from_parts_iter(0.0, parts)
+    });
+    assert_eq!(grad, [6.0]);
+    let [_, parents, partials, _] = tape.buffers();
+    assert_eq!((parents, partials), (before_parents, before_partials));
 }

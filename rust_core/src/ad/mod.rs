@@ -165,15 +165,26 @@ pub fn dot_rr<R: Real>(a: &[R], b: &[R]) -> R {
 /// 0.05), so where the converged estimates disagree, the ones at the finest
 /// steps win.
 ///
-/// A coordinate passes when its estimate has converged, with an extrapolation
-/// error (floored at the rounding noise of the differences) within
-/// `tol * max(1, |estimate|)`, and when `|gradient - estimate|` is within the
-/// same bound: relative for derivatives above 1 in magnitude and absolute
-/// below, so a derivative far below 1 (a tail) is not checked to relative
-/// precision. Check those against an analytic derivative instead. A
-/// coordinate whose estimate never converges fails as unresolved, whatever
-/// the gradient: `1e16 + x` rounds every probe to the same value, so the
-/// differences say nothing about its slope.
+/// A coordinate passes when `|gradient - estimate|` is within
+/// `tol * max(1, |estimate|)`: relative for derivatives above 1 in magnitude
+/// and absolute below, so a derivative far below 1 (a tail) is not checked to
+/// relative precision. Check those against an analytic derivative instead.
+///
+/// The probes are only as good as the values' rounding, about
+/// `2 eps |f|` per difference, divided by the step. If at every step the
+/// difference is within that noise and the noise exceeds the tolerance, the
+/// coordinate fails as unresolved, whatever the gradient: `1e16 + x` rounds
+/// every probe to the same value, so the differences say nothing about its
+/// slope. A large constant added to a nearly flat function does the same
+/// (`1e12 + tanh(x / 100)` at 10000, at a tolerance of 1e-7); subtract the
+/// constant or loosen the tolerance. Where the noise is smaller but still
+/// above the tolerance, the estimate itself is uncertain by more than `tol`,
+/// and a right gradient can fail; the message then says the gradient is
+/// within the estimate's uncertainty.
+///
+/// Rounding inside `f` that its values do not show is invisible here:
+/// `(1e16 + x) - 1e16` is exactly 0 at every probe, so a gradient of 0
+/// passes although the slope of the formula is 1.
 ///
 /// Finite differences cannot see a feature narrower than the smallest step,
 /// about `1.9e-7 * max(1, |x_i|)`. `x exp(-(x / 1e-9)^2)` at 0 looks flat at
@@ -213,27 +224,36 @@ where
             let step_down = x[i] - point[i];
             point[i] = x[i];
             let step = step_up + step_down;
-            // Rounding the two values, an ulp or so each, is all a
-            // difference this small can resolve.
+            // The rounding noise of this difference: a couple of ulps of the
+            // larger value, over the step.
             let noise = 2.0 * f64::EPSILON * up.abs().max(down.abs()) / step;
             ((up - down) / step, noise)
         };
-        let (estimate, extrapolation_error) = ridders(central, 0.1 * x[i].abs().max(1.0), tol);
-        let scale = estimate.abs().max(1.0);
-        // Written so a NaN error counts as unresolved.
-        let resolved = extrapolation_error <= tol * scale;
-        if !resolved {
+        let Some((estimate, extrapolation_error)) =
+            ridders(central, 0.1 * x[i].abs().max(1.0), tol)
+        else {
             failures.push(format!(
-                "coordinate {i}: finite differences cannot resolve the slope here \
-                 (best estimate {estimate}, extrapolation error {extrapolation_error:e}, \
-                 tolerance {tol:e}); gradient {}",
+                "coordinate {i}: finite differences cannot resolve the slope here: at every \
+                 step the difference is within the rounding noise of the values, and that \
+                 noise exceeds the tolerance {tol:e}; gradient {}",
                 grad[i]
             ));
             continue;
-        }
+        };
+        let scale = estimate.abs().max(1.0);
         let error = (grad[i] - estimate).abs() / scale;
         let passed = estimate.is_finite() && error <= tol;
-        if !passed {
+        // Written so a NaN comparison counts as outside.
+        let within_uncertainty = (grad[i] - estimate).abs() <= extrapolation_error;
+        if !passed && within_uncertainty {
+            failures.push(format!(
+                "coordinate {i}: gradient {} is within the finite difference's own \
+                 uncertainty ({estimate} +/- {extrapolation_error:e}), which is wider than the \
+                 tolerance {tol:e}; rounding in the values limits how well the slope can be \
+                 checked here",
+                grad[i]
+            ));
+        } else if !passed {
             failures.push(format!(
                 "coordinate {i}: gradient {} against finite difference {estimate} \
                  (error {error:e}, tolerance {tol:e}, extrapolation error {extrapolation_error:e})",
@@ -253,74 +273,84 @@ where
 
 /// Ridders' extrapolation of central differences (after Numerical Recipes'
 /// `dfridr`): a Neville tableau over steps `h0, h0 / 2, h0 / 4, ...`,
-/// returning an estimate and its extrapolation error.
+/// returning an estimate and its error, or `None` when no step can resolve
+/// the slope.
 ///
-/// Unlike `dfridr` it does not stop at the first sign of divergence. The
-/// starting step is a guess that ignores the function's scale, so the first
-/// rows may be useless (a step across a pole, or far wider than the function's
-/// curvature allows), and stopping there would return them. Every row is run,
-/// at 40 evaluations per coordinate.
+/// `central(h)` returns the difference at step `h` and its rounding noise
+/// (a couple of ulps of the values, over the step). The noise decides two things:
 ///
-/// An entry's error is the larger of its extrapolation error and the
-/// rounding noise of the finer difference it came from (twice it, for the
-/// extrapolation's amplification), so two noisy differences at tiny steps
-/// that happen to agree are not taken for convergence. An estimate counts as
-/// converged when that error is within a tenth of `tol` (on the scale
-/// `check_gradient` compares at). Coarse steps that both jump
-/// over a narrow feature agree with each other exactly and so look
-/// converged, but they converge to the wrong value. So the converged
-/// estimate at the finest step is the anchor, converged estimates that
-/// disagree with it by more than half of `tol` are dropped, and the smallest
-/// error among the rest wins. With nothing converged, the smallest error in
-/// the whole tableau wins.
-fn ridders(mut central: impl FnMut(f64) -> (f64, f64), h0: f64, tol: f64) -> (f64, f64) {
+/// - If at every step the difference is within its noise and that noise
+///   exceeds `tol`, the values say nothing about the slope (`1e16 + x`
+///   rounds every probe to the same value), and the result is `None`.
+/// - An entry is stable when its extrapolation error is within a tenth of
+///   `tol`, or within a few times its own row's noise. Coarse steps that
+///   both jump over a narrow feature agree exactly and look stable, but at
+///   the wrong value, so the stable entry at the finest step is the anchor,
+///   stable entries farther from it than half of `tol` or eight times the
+///   anchor row's noise, whichever is larger, are dropped, and the best of
+///   the rest wins. "Best" ranks by the larger of the extrapolation error
+///   and twice the row's noise, so a noisy fine step that agreed with its
+///   neighbor by chance does not win over a clean coarser one.
+///
+/// Unlike `dfridr` it does not stop at the first sign of divergence: the
+/// starting step ignores the function's scale, so the first rows may be
+/// useless. Every row is run, at 40 evaluations per coordinate.
+fn ridders(mut central: impl FnMut(f64) -> (f64, f64), h0: f64, tol: f64) -> Option<(f64, f64)> {
     const STEPS: usize = 20;
     const SHRINK: f64 = 2.0;
     const SHRINK2: f64 = SHRINK * SHRINK;
     let scale = |estimate: f64| estimate.abs().max(1.0);
     // table[j][i]: order-j extrapolation ending at step h0 / 2^i.
     let mut table = [[f64::NAN; STEPS]; STEPS];
-    // (row, estimate, error) of every finite extrapolation.
+    let mut noise = [f64::NAN; STEPS];
+    // (row, estimate, extrapolation error) of every finite extrapolation.
     let mut entries = Vec::with_capacity(STEPS * STEPS / 2);
     let mut h = h0;
-    (table[0][0], _) = central(h);
+    (table[0][0], noise[0]) = central(h);
     for i in 1..STEPS {
         h /= SHRINK;
-        let noise;
-        (table[0][i], noise) = central(h);
+        (table[0][i], noise[i]) = central(h);
         let mut factor = SHRINK2;
         for j in 1..=i {
             table[j][i] = (table[j - 1][i] * factor - table[j - 1][i - 1]) / (factor - 1.0);
             factor *= SHRINK2;
             let error = (table[j][i] - table[j - 1][i])
                 .abs()
-                .max((table[j][i] - table[j - 1][i - 1]).abs())
-                .max(2.0 * noise);
+                .max((table[j][i] - table[j - 1][i - 1]).abs());
             if table[j][i].is_finite() && error.is_finite() {
                 entries.push((i, table[j][i], error));
             }
         }
     }
-    let smallest_error = |candidates: &mut dyn Iterator<Item = &(usize, f64, f64)>| {
+    let blind = (0..STEPS).all(|i| {
+        let (d, n) = (table[0][i], noise[i]);
+        // A non-finite difference is no information either.
+        !d.is_finite() || (d.abs() <= n && n > tol * scale(d))
+    });
+    if blind {
+        return None;
+    }
+    let rank = |&(i, _, error): &(usize, f64, f64)| error.max(2.0 * noise[i]);
+    let best = |candidates: &mut dyn Iterator<Item = &(usize, f64, f64)>| {
         candidates
-            .min_by(|a, b| a.2.total_cmp(&b.2))
-            .map_or((f64::NAN, f64::INFINITY), |&(_, estimate, error)| {
-                (estimate, error)
-            })
+            .min_by(|a, b| rank(a).total_cmp(&rank(b)))
+            .map_or((f64::NAN, f64::INFINITY), |e| (e.1, rank(e)))
     };
-    let converged =
-        |&&(_, estimate, error): &&(usize, f64, f64)| error <= 0.1 * tol * scale(estimate);
-    let Some(finest) = entries.iter().filter(converged).map(|e| e.0).max() else {
-        return smallest_error(&mut entries.iter());
+    let stable = |e: &&(usize, f64, f64)| {
+        let &(i, estimate, error) = *e;
+        error <= (0.1 * tol * scale(estimate)).max(4.0 * noise[i])
     };
-    let (anchor, _) =
-        smallest_error(&mut entries.iter().filter(converged).filter(|e| e.0 == finest));
-    smallest_error(
+    let Some(finest) = entries.iter().filter(stable).map(|e| e.0).max() else {
+        return Some(best(&mut entries.iter()));
+    };
+    let (anchor, _) = best(&mut entries.iter().filter(stable).filter(|e| e.0 == finest));
+    let band = (0.5 * tol * scale(anchor)).max(8.0 * noise[finest]);
+    Some(best(
         &mut entries
             .iter()
-            .filter(converged)
-            .filter(|e| (e.1 - anchor).abs() <= 0.5 * tol * scale(anchor)),
-    )
+            .filter(stable)
+            .filter(|e| (e.1 - anchor).abs() <= band),
+    ))
 }
 
 #[cfg(test)]

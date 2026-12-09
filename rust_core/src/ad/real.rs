@@ -168,9 +168,13 @@ pub trait Real:
     /// with derivative tending to `-x` there.
     fn std_normal_log_cdf(self) -> Self;
     /// `ln(sum(exp(x)))`, shifted by the maximum so it does not overflow,
-    /// with the other terms summed with compensation, so tiny terms are kept
-    /// (`[0, -40]` gives 4.2e-18, not 0) even when there are many of them.
-    /// Its gradient is the softmax weights.
+    /// with the smaller terms summed with compensation and added to the count
+    /// of entries tied at the maximum, so tiny terms are kept (`[0, -40]`
+    /// gives 4.2e-18, not 0) even when there are many of them. With `k > 1`
+    /// tied maxima the value carries the rounding of `ln k`, half an ulp of
+    /// it. A term below about `exp(-745)` of the maximum underflows and is
+    /// dropped, which only matters for a result below about `n * 2e-308`
+    /// with `n` such terms. Its gradient is the softmax weights.
     ///
     /// At the infinities the weights have no single limit, so these are
     /// conventions: with every entry `-inf` the value is `-inf` and the
