@@ -1,0 +1,80 @@
+# 2026-12-08; arm64 Mac, 18 logical CPUs; NumPy 1.26.4. Not rustmc code: a NumPy model of the low-rank
+# geometric mean with each kind of ridge floor, behind the choice of RIDGE_FLOOR in 16f0661.
+# The script, run as python floor_rank.py:
+#   """How many directions does a floor on the ridge add to the low-rank correction?
+#
+#   200 random windows of n = 3 draws in d = 8 dimensions at unit scale. The
+#   exact correction S (the geometric mean with S C_g S = C_x) moves at most
+#   2(n - 1) = 4 directions away from 1 when the same multiple of the identity
+#   is added to both products. For each kind of floor, this prints the largest
+#   |log| of S's fifth eigenvalue from the largest |log| over the 200 windows,
+#   and in how many windows it is past the default cutoff of 2 (|log| > log 2).
+#   The floor is large (1e-2 or 1e-4 of each entry) so the effect shows above
+#   rounding; it does not shrink with the floor.
+#
+#   - shared, Fisher-equal: Fisher-scaled products, whose diagonals are equal,
+#     so a shared floor and separate floors coincide.
+#   - separate, unequal / shared, unequal: unscaled products, whose diagonals
+#     differ, standing in for a Fisher variance held by its clamp.
+#   - identity: the floor as a multiple of the identity, as the code now uses.
+#   """
+#   import sys
+#
+#   import numpy as np
+#
+#
+#   def msqrt(a):
+#       e, q = np.linalg.eigh(a)
+#       return (q * np.sqrt(e)) @ q.T
+#
+#
+#   def gmean(a, b):
+#       bh = msqrt(b)
+#       bih = np.linalg.inv(bh)
+#       return bih @ msqrt(bh @ a @ bh) @ bih
+#
+#
+#   def fifth(s):
+#       e = np.sort(np.abs(np.log(np.linalg.eigvalsh((s + s.T) / 2))))[::-1]
+#       return float(e[4])
+#
+#
+#   for floor in (1e-2, 1e-4):
+#       rng = np.random.default_rng(1)
+#       d, n = 8, 3
+#       res = {"shared, Fisher-equal": [], "separate, unequal": [], "shared, unequal": [],
+#              "identity": []}
+#       for trial in range(200):
+#           X = rng.normal(size=(d, n))
+#           G = rng.normal(size=(d, n))
+#           X -= X.mean(1, keepdims=True)
+#           G -= G.mean(1, keepdims=True)
+#           cx, cg = X @ X.T, G @ G.T
+#           dx, dg = np.diag(cx), np.diag(cg)
+#           sig = np.sqrt(np.sqrt(dx / dg))
+#           fx = cx / np.outer(sig, sig)
+#           fg = cg * np.outer(sig, sig)
+#           sh = np.diag(floor * np.maximum(np.diag(fx), np.diag(fg)))
+#           res["shared, Fisher-equal"].append(fifth(gmean(fx + sh, fg + sh)))
+#           res["separate, unequal"].append(
+#               fifth(gmean(cx + np.diag(floor * dx), cg + np.diag(floor * dg))))
+#           sh2 = np.diag(floor * np.maximum(dx, dg))
+#           res["shared, unequal"].append(fifth(gmean(cx + sh2, cg + sh2)))
+#           top = max(dx.max(), dg.max())
+#           res["identity"].append(fifth(gmean(cx + floor * top * np.eye(d), cg + floor * top * np.eye(d))))
+#       print(f"floor {floor:g}, d = {d}, n = {n}, at most {2 * (n - 1)} directions in exact arithmetic")
+#       for k, v in res.items():
+#           print(f"  {k:22s} fifth |log eigenvalue| up to {max(v):.3g}; past the cutoff of 2 in "
+#                 f"{sum(x > np.log(2) for x in v)} of 200")
+#   sys.stdout.flush()
+
+floor 0.01, d = 8, n = 3, at most 4 directions in exact arithmetic
+  shared, Fisher-equal   fifth |log eigenvalue| up to 0.253; past the cutoff of 2 in 0 of 200
+  separate, unequal      fifth |log eigenvalue| up to 1.6; past the cutoff of 2 in 131 of 200
+  shared, unequal        fifth |log eigenvalue| up to 0.343; past the cutoff of 2 in 0 of 200
+  identity               fifth |log eigenvalue| up to 2.56e-12; past the cutoff of 2 in 0 of 200
+floor 0.0001, d = 8, n = 3, at most 4 directions in exact arithmetic
+  shared, Fisher-equal   fifth |log eigenvalue| up to 0.257; past the cutoff of 2 in 0 of 200
+  separate, unequal      fifth |log eigenvalue| up to 1.65; past the cutoff of 2 in 131 of 200
+  shared, unequal        fifth |log eigenvalue| up to 0.383; past the cutoff of 2 in 0 of 200
+  identity               fifth |log eigenvalue| up to 3.09e-08; past the cutoff of 2 in 0 of 200

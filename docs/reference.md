@@ -596,8 +596,12 @@ Notes:
   200 draws, vectors of 100 or more elements stay diagonal; use a longer warmup or
   `"dense"` for a large, strongly correlated vector. Scalar parameters are always
   diagonal under these three.
-- `metric="fisher_diag"` and `metric="low_rank"` estimate the metric from the draws and
-  the gradients of the log density at them, as nutpie does (Seyboldt, Carlson and
+- `metric="fisher_diag"` and `metric="low_rank"` are experimental and opt-in; the
+  default stays `"auto"`. On non-centered hierarchical models `"low_rank"` diverges more
+  than the existing metrics: in the recovery suite at eight seed offsets it left
+  divergences in 18 of 24 runs of three non-centered models, against 5 under
+  `"fisher_diag"` and 2 under `"diag"` and `"auto"`. They estimate the metric from the
+  draws and the gradients of the log density at them, as nutpie does (Seyboldt, Carlson and
   Carpenter, [arXiv:2603.18845](https://arxiv.org/abs/2603.18845)). `"fisher_diag"` is
   diagonal, with variance `sqrt(var(x) / var(grad))` per coordinate, clamped to between
   1e-20 and 1e20, which for an uncorrelated Gaussian is exact, up to rounding, after a
@@ -617,21 +621,24 @@ Notes:
   gradients in memory and decomposes symmetric matrices of size `min(d, 2n)`, or twice
   that when the geometric mean needs its slower, accurate form. Python uses nutpie's
   settings (cutoff 2, ridge 1e-5, no rank cap); Rust exposes them as `LowRankSettings`.
-  rustmc also raises the ridge on each diagonal entry of the window's covariance to at least
-  1e-10 of that entry, so a direction lost to rounding gets no correction. A
+  rustmc also raises the ridge to at least 1e-10 of the largest diagonal entry of the
+  window's covariance products, so a direction lost to rounding gets no correction, and
+  checks that the geometric mean `S` solves `S C_g S = C_x` entry by entry; an update
+  that fails installs the new diagonal alone. Neither is among nutpie's settings. A
   `"low_rank"` metric reported as a dense matrix is formed in 64-bit floating point;
   with correction eigenvalues far apart (the bounds allow 1e-10 to 1e10) it can be
   singular to working precision.
   What we measured is in `docs/statistical-validation.md`. On 100-dimensional correlated
-  Gaussians, `"low_rank"` drew 17.6 to 24.2 times the effective draws per leapfrog step
+  Gaussians, `"low_rank"` drew 16.9 to 24.4 times the effective draws per leapfrog step
   of `"diag"` and `"auto"`, seed by seed, on a spread spectrum, and far more on a spiked
   one, where those two failed. On a varying-intercept model with 100 groups its fits
   passed the benchmark's gate, as `"dense"`'s did and `"diag"`'s and `"auto"`'s did not,
-  at less wall time per unit of smallest ESS than `"diag"`, `"auto"` or `"dense"`. Where
+  at less wall time per unit of smallest ESS than `"dense"` in every fit and than
+  `"diag"` in 5 of 6 paired fits. Where
   there is nothing to correct it can cost more time: on 100 independent normals in a
   graph model it took half the leapfrog steps of `"auto"` per unit of smallest ESS, and
   2.0 to 2.8 times the wall time per fit (1.4 to 1.9 times per unit of smallest ESS).
-  It also diverged more: on two non-centered hierarchical models all 16 fits had
+  It also diverged more: on two non-centered hierarchical models 15 of 16 fits had
   divergences against 1 for `"diag"`, and 2 of 6 of the benchmark's eight-schools fits
   had one (`"diag"` none). Check the
   divergence count of a `"low_rank"` fit before using it. `"fisher_diag"` cost about
@@ -639,11 +646,12 @@ Notes:
   effective draws per leapfrog step on the spread spectrum. On the 0.95 correlated
   Gaussian it fell under the exactness gate's ESS floor in 114 of 400 fits (28.5%). Each adapted
   metric has a smallest variance it can hold (the Fisher variance is clamped at 1e-20,
-  and the correction reaches at most 1e-10 below that), and below it the step size
-  shrinks to the small scale: a unit-scale parameter next to one of standard deviation
-  1e-20 stopped mixing across chains under `"low_rank"` with no divergence (1e-16 under
-  `"fisher_diag"`, 1e-8 under `"diag"`, in one seeded study), so check R-hat and ESS for
-  every parameter when scales differ by many orders of magnitude.
+  and the correction reaches at most 1e-10 below that, less where its ridge floor
+  binds), and below it the step size shrinks to the small scale: next to a parameter of
+  standard deviation 1e-16, a unit-scale one mixed poorly under `"low_rank"` (bulk ESS
+  19, R-hat 1.19), and next to 1e-20 its chains stopped mixing, with no divergence
+  (1e-16 under `"fisher_diag"`, 1e-8 under `"diag"`, in one seeded study), so check
+  R-hat and ESS for every parameter when scales differ by many orders of magnitude.
 - Under `"auto"`, `"diag"` and `"dense"`, warmup uses a windowed schedule, Stan's
   from 500 iterations: an initial buffer of
   `min(75, 15%)` of warmup, doubling metric windows from 25 draws (fewer when warmup

@@ -1,0 +1,79 @@
+# 2026-12-08, commit 16f0661 on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# The low_rank studies in benchmarks/results (all but the static-HMC study and the identity sweeps),
+# run on an extract of the working tree that became
+# 16f0661 (only comments changed after) with the logging patch below, which writes one line per
+# geometric mean: its size, the residual of S b S = a scaled entry by entry by sqrt(a_ii) sqrt(a_jj)
+# (the quantity solves_mean_equation compares with MEAN_RESIDUAL = 1e-3), the same residual
+# scaled by the largest entry of a, and whether the check passed; and a line for each call of the
+# accurate (polar) route. The studies are the ones whose commands are in
+# docs/statistical-validation.md; the records of the ones that moved come from this run.
+# The patch script, run as python patch_log.py <extract>/rust_core/src/gradient_metric.rs <log>:
+#   """Instrument a copy of gradient_metric.rs: log each mean's route and residual.
+#
+#   Usage: patch_log.py <path to gradient_metric.rs> <log file> [ablate]
+#   Lines: "R m graded normwise accepted" per update; "P" when the accurate
+#   (polar) route runs. With "ablate", INNER_CONDITION becomes infinity.
+#   """
+#   import sys
+#
+#   path, log = sys.argv[1], sys.argv[2]
+#   ablate = len(sys.argv) > 3 and sys.argv[3] == 'ablate'
+#   s = open(path).read()
+#
+#
+#   def sub(old, new):
+#       global s
+#       assert s.count(old) == 1, old[:70]
+#       s = s.replace(old, new)
+#
+#
+#   helper = '''
+#   fn instrument_log(line: String) {
+#       use std::io::Write;
+#       if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("LOGPATH") {
+#           let _ = f.write_all(line.as_bytes());
+#       }
+#   }
+#   '''.replace('LOGPATH', log)
+#   sub('''fn solves_mean_equation(s: MatRef<'_, f64>, a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> bool {
+#       let sbs = product(product(s, b).as_ref(), s);
+#       let m = a.nrows();
+#   ''', helper + '''
+#   fn solves_mean_equation(s: MatRef<'_, f64>, a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> bool {
+#       let sbs = product(product(s, b).as_ref(), s);
+#       let m = a.nrows();
+#       {
+#           let mut worst = 0.0f64;
+#           let mut absolute = 0.0f64;
+#           let mut largest = 0.0f64;
+#           for j in 0..m {
+#               for i in 0..m {
+#                   let scale = a.read(i, i).sqrt() * a.read(j, j).sqrt();
+#                   let r = (sbs.read(i, j) - a.read(i, j)).abs();
+#                   worst = worst.max(r / scale);
+#                   absolute = absolute.max(r);
+#                   largest = largest.max(a.read(i, j).abs());
+#               }
+#           }
+#           instrument_log(format!("R {m} {worst:e} {:e} {}\\n", absolute / largest, worst <= MEAN_RESIDUAL));
+#       }
+#   ''')
+#   sub('''fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
+#   ''', '''fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
+#       instrument_log("P\\n".to_string());
+#   ''')
+#   if ablate:
+#       sub('const INNER_CONDITION: f64 = 1e10;', 'const INNER_CONDITION: f64 = f64::INFINITY;')
+#   open(path, 'w').write(s)
+
+exactness suite (RUSTMC_EXACTNESS_METRIC=low_rank, ignored tests included): 1553 updates, 640 by the polar route, largest graded residual 6.18e-08, largest normwise 1.01e-12, 0 rejected
+cost report (exactness_cost_report): 6727 updates, 2796 by the polar route, largest graded residual 5.41e-07, largest normwise 8.59e-12, 0 rejected
+false-alarm study (false_alarm_rate_over_seeds): 134292 updates, 55803 by the polar route, largest graded residual 6.66e-07, largest normwise 8.62e-12, 0 rejected
+exactness_power with fault injection: 71906 updates, 30033 by the polar route, largest graded residual 4.86e-07, largest normwise 1.46e-11, 0 rejected
+metric_cost_on_ill_conditioned_gaussians: 2216 updates, 1549 by the polar route, largest graded residual 1.44e-08, largest normwise 1.71e-11, 0 rejected
+metric_choice_on_the_ill_conditioned_graph_target: 336 updates, 192 by the polar route, largest graded residual 2.19e-11, largest normwise 4.04e-13, 0 rejected
+recovery suite, offsets 0 to 7: 22702 updates, 3995 by the polar route, largest graded residual 7.51e-10, largest normwise 1.78e-10, 0 rejected
+recovery settings study (cutoffs 10 and 100, rank cap 1): 13670 updates, 6729 by the polar route, largest graded residual 2.74e-10, largest normwise 7.63e-11, 0 rejected
+benchmarks/metric_comparison.py, low_rank only, 6 seeds: 4085 updates, 2149 by the polar route, largest graded residual 3.56e-07, largest normwise 1.45e-10, 0 rejected
+the scale-gap script (2026-12-08-scale-gap.log): 617 updates, 217 by the polar route, largest graded residual 4.44e-15, largest normwise 4.44e-15, 0 rejected
+total: 258104 updates, 104103 by the polar route, largest graded residual 6.66e-07, 0 rejected

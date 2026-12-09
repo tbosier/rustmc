@@ -1,21 +1,21 @@
 # rustmc warmup metrics on the head-to-head hierarchical models, benchmarks/metric_comparison.py, 2026-12-08
-# rustmc only (nutpie not installed). Commit f55f97f on feat/low-rank-metric (only doc edits uncommitted; the JSON says dirty); arm64 Mac, 18 logical CPUs, macOS 27.2.1. Started once the 1-minute load average fell below 3 (it was 2.96 at the start and 4.06 at the end).
+# rustmc only (nutpie not installed). Commit 16f0661 on feat/low-rank-metric (run on the working tree that became it, only comments changed after; the JSON names 033adbc, dirty); arm64 Mac, 18 logical CPUs, macOS 27.2.1. Started once the 1-minute load average fell below 3 (it was 2.79 at the start and 3.26 at the end).
 # 4 chains, 1000 warmup, 1000 draws, 1 thread, 6 fits per cell. Median [min, max]; div is the sum over the six fits; s is compiled.sample() wall time.
 # Command: PYTHONPATH=$PWD/.pybuild python -m benchmarks.metric_comparison --seeds 6 --output benchmarks/results/2026-12-08-metric-comparison.json
 
 rustmc 0.16.0 from ~/Documents/Projects/rustmc/.claude/worktrees/agent-a5c10715ada28dbb2/.pybuild/rustmc/__init__.py
-varying_intercept 500x20 threads=1     auto         min ESS 1270 [1028, 1472]        R-hat 1.003 [1.002, 1.004]       div    0  steps/minESS 166 [126, 174]         s 0.112 [0.0521, 0.132] pass 6/6
-varying_intercept 500x20 threads=1     diag         min ESS 478 [418.7, 891.6]       R-hat 1.005 [1.003, 1.007]       div    0  steps/minESS 299 [140, 326]         s 0.048 [0.0439, 0.0518] pass 6/6
-varying_intercept 500x20 threads=1     dense        min ESS 1333 [1253, 1417]        R-hat 1.004 [1.002, 1.006]       div    0  steps/minESS 167 [115, 190]         s 0.116 [0.0787, 0.128] pass 6/6
-varying_intercept 500x20 threads=1     fisher_diag  min ESS 379.5 [227.7, 780.2]     R-hat 1.01 [1.006, 1.029]        div    0  steps/minESS 190 [83.7, 326]        s 0.0268 [0.0246, 0.0285] pass 1/6
-varying_intercept 500x20 threads=1     low_rank     min ESS 1240 [1100, 1440]        R-hat 1.003 [1.003, 1.004]       div    0  steps/minESS 50.7 [42.6, 55.5]      s 0.0556 [0.0542, 0.0568] pass 6/6
-varying_intercept 5000x100 threads=1   auto         min ESS 198.6 [57.67, 259.6]     R-hat 1.021 [1.014, 1.057]       div    0  steps/minESS 918 [768, 3.41e+03]    s 0.201 [0.194, 0.234] pass 0/6
-varying_intercept 5000x100 threads=1   diag         min ESS 186.3 [57.67, 259.6]     R-hat 1.021 [1.02, 1.057]        div    0  steps/minESS 979 [768, 3.41e+03]    s 0.18 [0.172, 0.213]  pass 0/6
-varying_intercept 5000x100 threads=1   dense        min ESS 1506 [1254, 1615]        R-hat 1.003 [1.003, 1.005]       div    0  steps/minESS 234 [205, 287]         s 1.76 [1.64, 1.85]    pass 6/6
-varying_intercept 5000x100 threads=1   fisher_diag  min ESS 205.9 [181.3, 234.2]     R-hat 1.013 [1.009, 1.032]       div    0  steps/minESS 412 [382, 486]         s 0.0925 [0.0845, 0.0961] pass 0/6
-varying_intercept 5000x100 threads=1   low_rank     min ESS 1128 [882.6, 1343]       R-hat 1.005 [1.004, 1.006]       div    0  steps/minESS 63.8 [54.8, 81.7]      s 0.659 [0.644, 0.672] pass 6/6
-eight_schools 8x8 threads=1            auto         min ESS 2253 [1950, 2642]        R-hat 1.003 [1.001, 1.007]       div    3  steps/minESS 34.9 [31.8, 39]        s 0.0239 [0.0218, 0.0254] pass 3/6
-eight_schools 8x8 threads=1            diag         min ESS 2208 [1709, 2685]        R-hat 1.002 [1.002, 1.004]       div    0  steps/minESS 34 [28.7, 44.8]        s 0.0217 [0.0209, 0.0222] pass 6/6
-eight_schools 8x8 threads=1            dense        min ESS 2494 [2370, 2557]        R-hat 1.003 [1.001, 1.005]       div    2  steps/minESS 32.5 [28.8, 35.8]      s 0.0249 [0.0231, 0.0285] pass 4/6
-eight_schools 8x8 threads=1            fisher_diag  min ESS 2155 [1806, 2509]        R-hat 1.003 [1.002, 1.005]       div    4  steps/minESS 25.8 [22.2, 30.9]      s 0.0161 [0.016, 0.0164] pass 3/6
-eight_schools 8x8 threads=1            low_rank     min ESS 2123 [1610, 2493]        R-hat 1.003 [1.001, 1.004]       div    2  steps/minESS 29.1 [24.1, 38.1]      s 0.0246 [0.0241, 0.0249] pass 4/6
+varying_intercept 500x20 threads=1     auto         min ESS 1270 [1028, 1472]        R-hat 1.003 [1.002, 1.004]       div    0  steps/minESS 166 [126, 174]         s 0.108 [0.0508, 0.126] pass 6/6
+varying_intercept 500x20 threads=1     diag         min ESS 478 [418.7, 891.6]       R-hat 1.005 [1.003, 1.007]       div    0  steps/minESS 299 [140, 326]         s 0.0473 [0.0432, 0.051] pass 6/6
+varying_intercept 500x20 threads=1     dense        min ESS 1333 [1253, 1417]        R-hat 1.004 [1.002, 1.006]       div    0  steps/minESS 167 [115, 190]         s 0.111 [0.0763, 0.123] pass 6/6
+varying_intercept 500x20 threads=1     fisher_diag  min ESS 379.5 [227.7, 780.2]     R-hat 1.01 [1.006, 1.029]        div    0  steps/minESS 190 [83.7, 326]        s 0.0263 [0.0243, 0.0277] pass 1/6
+varying_intercept 500x20 threads=1     low_rank     min ESS 1168 [1085, 1440]        R-hat 1.003 [1.003, 1.004]       div    0  steps/minESS 53.7 [42.6, 58.7]      s 0.054 [0.0526, 0.0554] pass 6/6
+varying_intercept 5000x100 threads=1   auto         min ESS 198.6 [57.67, 259.6]     R-hat 1.021 [1.014, 1.057]       div    0  steps/minESS 918 [768, 3.41e+03]    s 0.193 [0.184, 0.226] pass 0/6
+varying_intercept 5000x100 threads=1   diag         min ESS 186.3 [57.67, 259.6]     R-hat 1.021 [1.02, 1.057]        div    0  steps/minESS 979 [768, 3.41e+03]    s 0.174 [0.164, 0.21]  pass 0/6
+varying_intercept 5000x100 threads=1   dense        min ESS 1506 [1254, 1615]        R-hat 1.003 [1.003, 1.005]       div    0  steps/minESS 234 [205, 287]         s 1.71 [1.58, 1.83]    pass 6/6
+varying_intercept 5000x100 threads=1   fisher_diag  min ESS 205.9 [181.3, 234.2]     R-hat 1.013 [1.009, 1.032]       div    0  steps/minESS 412 [382, 486]         s 0.0938 [0.0857, 0.0977] pass 0/6
+varying_intercept 5000x100 threads=1   low_rank     min ESS 1088 [882.6, 1312]       R-hat 1.005 [1.004, 1.006]       div    0  steps/minESS 65.8 [55.7, 81.7]      s 0.751 [0.672, 0.8]   pass 6/6
+eight_schools 8x8 threads=1            auto         min ESS 2253 [1950, 2642]        R-hat 1.003 [1.001, 1.007]       div    3  steps/minESS 34.9 [31.8, 39]        s 0.0259 [0.0242, 0.0286] pass 3/6
+eight_schools 8x8 threads=1            diag         min ESS 2208 [1709, 2685]        R-hat 1.002 [1.002, 1.004]       div    0  steps/minESS 34 [28.7, 44.8]        s 0.0248 [0.0222, 0.0265] pass 6/6
+eight_schools 8x8 threads=1            dense        min ESS 2494 [2370, 2557]        R-hat 1.003 [1.001, 1.005]       div    2  steps/minESS 32.5 [28.8, 35.8]      s 0.0258 [0.0241, 0.0301] pass 4/6
+eight_schools 8x8 threads=1            fisher_diag  min ESS 2155 [1806, 2509]        R-hat 1.003 [1.002, 1.005]       div    4  steps/minESS 25.8 [22.2, 30.9]      s 0.0167 [0.0166, 0.0169] pass 3/6
+eight_schools 8x8 threads=1            low_rank     min ESS 2123 [1610, 2493]        R-hat 1.003 [1.001, 1.004]       div    2  steps/minESS 29.1 [24.1, 38.1]      s 0.0254 [0.0248, 0.0258] pass 4/6

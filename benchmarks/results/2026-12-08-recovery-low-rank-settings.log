@@ -1,61 +1,15 @@
-# 2026-12-08, commit f55f97f on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
-# Run on the committed code of f55f97f, with only documentation edits uncommitted.
+# 2026-12-08, commit 16f0661 on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# Run on an extract of the working tree that became 16f0661 (only comments changed after), with a
+# line of logging added for each geometric mean (the patch is in 2026-12-08-low-rank-mean-residuals.log; the scale-gap
+# study and the benchmark gave the same output without it).
 # Command: for s in RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1; do for off in 0 1 2 3 4 5 6 7; do env $s RUSTMC_RECOVERY_METRIC=low_rank RUSTMC_RECOVERY_SEED_OFFSET=$off cargo test --release -p rustmc_core --test recovery_suite -- --nocapture --test-threads 1 noncentered_partial noncentered_hierarchical; done; done
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 0
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0019 (sigma_alpha), min bulk ESS 1124 (mu_alpha), min tail ESS 1655 (mu_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 107, target_accept 0.8: 4 divergences, max R-hat 1.0055 (sigma_alpha), min bulk ESS 634 (sigma_alpha), min tail ESS 1111 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6404986) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6552558) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 4 > 0
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-FAILED
-failures:
-failures:
-    noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.98s
-error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
-=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 1
-running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 1 divergences, max R-hat 1.0049 (mu_alpha), min bulk ESS 1138 (mu_alpha), min tail ESS 1656 (mu_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6405012) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 1 > 0
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-FAILED
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 133 divergences, max R-hat 1.0560 (sigma_alpha), min bulk ESS 51 (sigma_alpha), min tail ESS 14 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405111) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 133 > 0
-FAILED
-failures:
-failures:
-    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
-    noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.00s
-error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
-=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 2
-running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 1 divergences, max R-hat 1.0036 (z_11), min bulk ESS 1076 (mu_alpha), min tail ESS 1449 (z_11)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6405158) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 1 > 0
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-FAILED
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 10 divergences, max R-hat 1.0054 (sigma_alpha), min bulk ESS 582 (sigma_alpha), min tail ESS 641 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405182) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 10 > 0
-FAILED
-failures:
-failures:
-    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
-    noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.98s
-error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
-=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 3
-running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0018 (mu_alpha), min bulk ESS 1082 (mu_alpha), min tail ESS 1369 (mu_alpha)
-ok
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 8 divergences, max R-hat 1.0093 (sigma_alpha), min bulk ESS 606 (sigma_alpha), min tail ESS 1263 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405234) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 8 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 failures:
@@ -63,81 +17,129 @@ failures:
     noncentered_partial_pooling_panel_recovers_group_effects
 test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.02s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
-=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 4
+=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 1
 running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 1 divergences, max R-hat 1.0056 (mu_alpha), min bulk ESS 1027 (mu_alpha), min tail ESS 1577 (mu_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6405265) panicked at rust_core/tests/recovery_suite.rs:213:5:
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 1 divergences, max R-hat 1.0042 (z_11), min bulk ESS 1076 (mu_alpha), min tail ESS 1568 (mu_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6552584) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 1 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 18 divergences, max R-hat 1.0073 (sigma_alpha), min bulk ESS 607 (sigma_alpha), min tail ESS 610 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405289) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 18 > 0
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 133 divergences, max R-hat 1.0560 (sigma_alpha), min bulk ESS 51 (sigma_alpha), min tail ESS 14 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6552615) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 133 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.01s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.04s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
-=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 5
+=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 2
 running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0028 (sigma_alpha), min bulk ESS 1017 (mu_alpha), min tail ESS 1576 (mu_alpha)
-ok
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 4 divergences, max R-hat 1.0041 (sigma_alpha), min bulk ESS 653 (sigma_alpha), min tail ESS 992 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405337) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 4 > 0
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 1 divergences, max R-hat 1.0036 (z_11), min bulk ESS 1076 (mu_alpha), min tail ESS 1449 (z_11)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6552643) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 10 divergences, max R-hat 1.0054 (sigma_alpha), min bulk ESS 582 (sigma_alpha), min tail ESS 641 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6552694) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 10 > 0
 FAILED
 failures:
 failures:
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.98s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.02s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
-=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 6
+=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 3
 running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0026 (z_5), min bulk ESS 1113 (mu_alpha), min tail ESS 1337 (sigma_alpha)
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0023 (z_11), min bulk ESS 1022 (mu_alpha), min tail ESS 1340 (sigma_alpha)
 ok
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 8 divergences, max R-hat 1.0038 (sigma_alpha), min bulk ESS 556 (sigma_alpha), min tail ESS 750 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405460) panicked at rust_core/tests/recovery_suite.rs:213:5:
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 8 divergences, max R-hat 1.0093 (sigma_alpha), min bulk ESS 606 (sigma_alpha), min tail ESS 1263 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6552896) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 8 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 failures:
 failures:
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.05s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.13s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 4
+running 2 tests
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 1 divergences, max R-hat 1.0057 (mu_alpha), min bulk ESS 976 (mu_alpha), min tail ESS 1309 (mu_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6552921) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 1 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 24 divergences, max R-hat 1.0122 (sigma_alpha), min bulk ESS 446 (sigma_alpha), min tail ESS 411 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6553085) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 24 > 0
+FAILED
+failures:
+failures:
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.00s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 5
+running 2 tests
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0030 (sigma_alpha), min bulk ESS 1051 (mu_alpha), min tail ESS 1399 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 3 divergences, max R-hat 1.0061 (sigma_alpha), min bulk ESS 671 (sigma_alpha), min tail ESS 844 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6553373) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 3 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+failures:
+failures:
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.03s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 6
+running 2 tests
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0026 (z_5), min bulk ESS 1113 (mu_alpha), min tail ESS 1337 (sigma_alpha)
+ok
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 4 divergences, max R-hat 1.0047 (sigma_alpha), min bulk ESS 695 (sigma_alpha), min tail ESS 1445 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6553424) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 4 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+failures:
+failures:
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.01s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 offset 7
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 115, target_accept 0.8: 1 divergences, max R-hat 1.0062 (sigma_alpha), min bulk ESS 1000 (mu_alpha), min tail ESS 896 (mu_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6405495) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6553504) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 1 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 114, target_accept 0.8: 1 divergences, max R-hat 1.0024 (sigma_alpha), min bulk ESS 791 (sigma_alpha), min tail ESS 1347 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405515) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6553615) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 1 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.97s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.05s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 0
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0027 (mu_alpha), min bulk ESS 1238 (sigma_alpha), min tail ESS 1857 (mu_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 107, target_accept 0.8: 0 divergences, max R-hat 1.0120 (mu_alpha), min bulk ESS 396 (sigma_alpha), min tail ESS 216 (z_8)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6405561) panicked at rust_core/tests/recovery_suite.rs:219:5:
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6553712) panicked at rust_core/tests/recovery_suite.rs:219:5:
 some r_hat values exceeded 1.01: [("mu_alpha", 1.0119967516127815), ("sigma_alpha", 1.0082402833243778), ("z_0", 1.005837500480386), ("z_1", 1.0034743375008828), ("z_2", 1.004444221006195), ("z_3", 1.0044793626230217), ("z_4", 1.008344438209068), ("z_5", 1.0084518498875426), ("z_6", 1.0049209504120484), ("z_7", 1.0075899769915369), ("z_8", 1.0088754498344636), ("z_9", 1.0052769875467933), ("z_10", 1.006062812415575), ("z_11", 1.0045555977293366), ("beta", 1.0033874432458114), ("sigma", 1.0004275032416006)]
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 failures:
 failures:
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.00s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.03s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 1
 running 2 tests
@@ -145,179 +147,179 @@ test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 1
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 0 divergences, max R-hat 1.0095 (mu_alpha), min bulk ESS 666 (mu_alpha), min tail ESS 1029 (sigma_alpha)
 ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.03s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.07s
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 2
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0085 (sigma_alpha), min bulk ESS 942 (mu_alpha), min tail ESS 1092 (mu_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 0 divergences, max R-hat 1.0055 (mu_alpha), min bulk ESS 740 (sigma_alpha), min tail ESS 994 (mu_alpha)
 ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.03s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.07s
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 3
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0067 (sigma_alpha), min bulk ESS 980 (sigma_alpha), min tail ESS 1510 (mu_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0036 (mu_alpha), min bulk ESS 810 (mu_alpha), min tail ESS 1316 (mu_alpha)
 ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.21s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.07s
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 4
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0054 (mu_alpha), min bulk ESS 1069 (mu_alpha), min tail ESS 1412 (mu_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 0 divergences, max R-hat 1.0063 (sigma_alpha), min bulk ESS 777 (mu_alpha), min tail ESS 1063 (mu_alpha)
 ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.48s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.12s
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 5
 running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0071 (mu_alpha), min bulk ESS 958 (mu_alpha), min tail ESS 1113 (mu_alpha)
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0074 (mu_alpha), min bulk ESS 983 (mu_alpha), min tail ESS 1247 (mu_alpha)
 ok
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0073 (z_5), min bulk ESS 765 (mu_alpha), min tail ESS 1157 (z_5)
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 0 divergences, max R-hat 1.0058 (z_5), min bulk ESS 839 (sigma_alpha), min tail ESS 1211 (mu_alpha)
 ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.54s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.10s
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 6
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0044 (mu_alpha), min bulk ESS 963 (mu_alpha), min tail ESS 1283 (mu_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 0 divergences, max R-hat 1.0037 (mu_alpha), min bulk ESS 700 (sigma_alpha), min tail ESS 1236 (mu_alpha)
 ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.51s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.05s
 === low_rank RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 offset 7
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0042 (sigma_alpha), min bulk ESS 1084 (sigma_alpha), min tail ESS 1237 (sigma_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 114, target_accept 0.8: 0 divergences, max R-hat 1.0071 (sigma_alpha), min bulk ESS 764 (mu_alpha), min tail ESS 1150 (mu_alpha)
 ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.50s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.16s
 === low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 0
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 108, target_accept 0.8: 2 divergences, max R-hat 1.0039 (sigma_alpha), min bulk ESS 1121 (sigma_alpha), min tail ESS 1702 (sigma_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6406172) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6554337) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 2 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 107, target_accept 0.8: 7 divergences, max R-hat 1.0086 (sigma_alpha), min bulk ESS 625 (sigma_alpha), min tail ESS 1007 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406206) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554364) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 7 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.37s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.94s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 1
 running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 3 divergences, max R-hat 1.0072 (sigma_alpha), min bulk ESS 941 (sigma_alpha), min tail ESS 1344 (sigma_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6406237) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 3 > 0
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 109, target_accept 0.8: 2 divergences, max R-hat 1.0031 (sigma_alpha), min bulk ESS 950 (sigma_alpha), min tail ESS 1411 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6554418) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 2 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 108, target_accept 0.8: 7 divergences, max R-hat 1.0033 (sigma_alpha), min bulk ESS 797 (sigma_alpha), min tail ESS 1362 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406350) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554455) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 7 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 4.28s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.95s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 2
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 110, target_accept 0.8: 1 divergences, max R-hat 1.0055 (sigma_alpha), min bulk ESS 1010 (sigma_alpha), min tail ESS 1490 (sigma_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6406390) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6554485) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 1 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 109, target_accept 0.8: 17 divergences, max R-hat 1.0036 (mu_alpha), min bulk ESS 476 (sigma_alpha), min tail ESS 477 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406438) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554506) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 17 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.17s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.95s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 3
 running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 2 divergences, max R-hat 1.0016 (z_5), min bulk ESS 904 (sigma_alpha), min tail ESS 1534 (sigma_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6406507) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 2 > 0
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-FAILED
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 2 divergences, max R-hat 1.0047 (sigma_alpha), min bulk ESS 656 (sigma_alpha), min tail ESS 1429 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406544) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 2 > 0
-FAILED
-failures:
-failures:
-    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
-    noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.27s
-error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
-=== low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 4
-running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 3 divergences, max R-hat 1.0022 (sigma_alpha), min bulk ESS 980 (sigma_alpha), min tail ESS 1508 (sigma_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6406573) panicked at rust_core/tests/recovery_suite.rs:213:5:
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 111, target_accept 0.8: 3 divergences, max R-hat 1.0029 (sigma_alpha), min bulk ESS 831 (sigma_alpha), min tail ESS 1488 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6554582) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 3 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 8 divergences, max R-hat 1.0032 (sigma_alpha), min bulk ESS 564 (sigma_alpha), min tail ESS 558 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406625) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 8 > 0
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 110, target_accept 0.8: 2 divergences, max R-hat 1.0047 (sigma_alpha), min bulk ESS 656 (sigma_alpha), min tail ESS 1429 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554602) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 2 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 3.58s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.91s
+error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
+=== low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 4
+running 2 tests
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 112, target_accept 0.8: 4 divergences, max R-hat 1.0018 (z_2), min bulk ESS 1065 (sigma_alpha), min tail ESS 1913 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6554632) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 4 > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 111, target_accept 0.8: 7 divergences, max R-hat 1.0030 (sigma_alpha), min bulk ESS 529 (sigma_alpha), min tail ESS 614 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554671) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 7 > 0
+FAILED
+failures:
+failures:
+    noncentered_hierarchical_poisson_recovers_partial_pooling_counts
+    noncentered_partial_pooling_panel_recovers_group_effects
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.92s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 5
 running 2 tests
-test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 2 divergences, max R-hat 1.0020 (sigma_alpha), min bulk ESS 1115 (sigma_alpha), min tail ESS 1793 (sigma_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6406676) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 2 > 0
+test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 113, target_accept 0.8: 5 divergences, max R-hat 1.0042 (sigma_alpha), min bulk ESS 1065 (sigma_alpha), min tail ESS 1235 (sigma_alpha)
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6554713) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 5 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 30 divergences, max R-hat 1.0105 (sigma_alpha), min bulk ESS 393 (sigma_alpha), min tail ESS 206 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406728) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 30 > 0
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 112, target_accept 0.8: 9 divergences, max R-hat 1.0073 (sigma_alpha), min bulk ESS 790 (sigma_alpha), min tail ESS 958 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554733) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 9 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.22s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.96s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 6
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 114, target_accept 0.8: 1 divergences, max R-hat 1.0055 (sigma_alpha), min bulk ESS 1022 (sigma_alpha), min tail ESS 1561 (sigma_alpha)
-thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6406758) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_hierarchical_poisson_recovers_partial_pooling_counts' (6554761) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 1 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
-test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 5 divergences, max R-hat 1.0022 (sigma_alpha), min bulk ESS 723 (sigma_alpha), min tail ESS 1018 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406792) panicked at rust_core/tests/recovery_suite.rs:213:5:
-divergences 5 > 0
+test noncentered_partial_pooling_panel_recovers_group_effects ... seed 113, target_accept 0.8: 19 divergences, max R-hat 1.0078 (sigma_alpha), min bulk ESS 466 (sigma_alpha), min tail ESS 264 (sigma_alpha)
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554787) panicked at rust_core/tests/recovery_suite.rs:213:5:
+divergences 19 > 0
 FAILED
 failures:
 failures:
     noncentered_hierarchical_poisson_recovers_partial_pooling_counts
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.94s
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.91s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`
 === low_rank RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1 offset 7
 running 2 tests
 test noncentered_hierarchical_poisson_recovers_partial_pooling_counts ... seed 115, target_accept 0.8: 0 divergences, max R-hat 1.0014 (sigma_alpha), min bulk ESS 1048 (sigma_alpha), min tail ESS 1420 (sigma_alpha)
 ok
 test noncentered_partial_pooling_panel_recovers_group_effects ... seed 114, target_accept 0.8: 79 divergences, max R-hat 1.0267 (sigma_alpha), min bulk ESS 164 (sigma_alpha), min tail ESS 41 (sigma_alpha)
-thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6406855) panicked at rust_core/tests/recovery_suite.rs:213:5:
+thread 'noncentered_partial_pooling_panel_recovers_group_effects' (6554850) panicked at rust_core/tests/recovery_suite.rs:213:5:
 divergences 79 > 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 FAILED
 failures:
 failures:
     noncentered_partial_pooling_panel_recovers_group_effects
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.45s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.92s
 error: test failed, to rerun pass `-p rustmc_core --test recovery_suite`

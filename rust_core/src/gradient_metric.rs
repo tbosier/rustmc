@@ -138,8 +138,8 @@ const INNER_CONDITION: f64 = 1e10;
 /// adds directions outside the window's span and differs between the
 /// routes. In 200 random windows of 3 draws in 8 dimensions with unequal
 /// diagonals, the separate floors put a fifth direction past the cutoff
-/// in 131. With nutpie's gamma of 1e-5, the floor binds only when the
-/// largest entry is above 1e5.
+/// in 131 (`2026-12-08-low-rank-floor-rank.log`). With nutpie's gamma of
+/// 1e-5, the floor binds only when the largest entry is above 1e5.
 const RIDGE_FLOOR: f64 = 1e-10;
 /// Largest accepted residual of the geometric mean (see
 /// `solves_mean_equation`). Both routes round relative to the largest
@@ -150,8 +150,9 @@ const RIDGE_FLOOR: f64 = 1e-10;
 /// one started at 1e10, got a correction of 1152, with residuals of 2.4e7
 /// and 2.3e4 on this scale. `RIDGE_FLOOR` now swamps a coordinate that
 /// small, and no update in our runs has failed this check: over the
-/// 258,104 updates in a run of every `low_rank` study in
-/// `benchmarks/results` the largest residual was 6.7e-7
+/// 258,104 updates in a run of the `low_rank` studies in
+/// `benchmarks/results` (all but the static HMC study and the identity
+/// sweeps) the largest residual was 6.7e-7
 /// (`2026-12-08-low-rank-mean-residuals.log`). It stays as a safeguard.
 const MEAN_RESIDUAL: f64 = 1e-3;
 /// No numeric parallelism: the result must not depend on the thread count.

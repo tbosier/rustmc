@@ -1,5 +1,7 @@
-# 2026-12-08, commit f55f97f on feat/low-rank-metric, extension built by scripts/dev_pytest.sh; arm64 Mac, 18 logical CPUs.
-# Run on the committed code of f55f97f, with only documentation edits uncommitted.
+# 2026-12-08; arm64 Mac, 18 logical CPUs. The diag, auto and fisher_diag lines and the frozen-metric
+# probe are from commit f55f97f (extension built by scripts/dev_pytest.sh), whose code for them is the
+# same; the low_rank lines are from 16f0661, rerun with the extension scripts/dev_pytest.sh built from
+# the working tree that became it (only comments changed after).
 # Two normals, a with sd as given and c with sd 1; 4 chains, 500 warmup, 1000 draws, seed 7;
 # a starts at 0 and c at -1, -0.5, 0.5 and 1. The script, run as PYTHONPATH=$PWD/.pybuild python scale_gap.py:
 #   """Where does a tiny-scale parameter next to a unit-scale one stop mixing?
@@ -43,22 +45,22 @@ sd 1e-12
   diag: c ess 5 rhat 3.13 a ess 4047 div 0; step sizes 1.9e-10 2e-10 2.3e-10 2.3e-10; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   auto: c ess 5 rhat 3.13 a ess 4047 div 0; step sizes 1.9e-10 2e-10 2.3e-10 2.3e-10; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   fisher_diag: c ess 478 rhat 1 a ess 3423 div 0; step sizes 0.013 0.013 0.014 0.014; c per chain [-2.49, 2.38] [-2.94, 2.67] [-2.65, 2.91] [-2.35, 2.67]
-  low_rank: c ess 4288 rhat 1 a ess 3987 div 0; step sizes 1.1 1.1 1.2 1.1; c per chain [-3.25, 4.16] [-3.33, 3.24] [-3.02, 3.43] [-3.53, 3.37]
+  low_rank: c ess 4001 rhat 1 a ess 4020 div 0; step sizes 1.2 1.1 1.1 1.1; c per chain [-3.1, 4] [-3.52, 3.06] [-3.19, 4.59] [-3.55, 3.21]
 sd 1e-16
   diag: c ess 4 rhat 3.51 a ess 2536 div 0; step sizes 2e-14 2e-14 2.1e-14 2e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   auto: c ess 4 rhat 3.51 a ess 2536 div 0; step sizes 2e-14 2e-14 2.1e-14 2e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   fisher_diag: c ess 4 rhat 4.17 a ess 3529 div 0; step sizes 1.4e-06 1.3e-06 1.4e-06 1.3e-06; c per chain [-0.992, -0.965] [-0.513, -0.485] [0.465, 0.52] [0.994, 1.02]
-  low_rank: c ess 495 rhat 1.01 a ess 3683 div 0; step sizes 0.086 0.091 0.094 0.087; c per chain [-2.64, 2.58] [-2.55, 2.47] [-3.34, 3.83] [-2.56, 2.43]
+  low_rank: c ess 19 rhat 1.19 a ess 3755 div 0; step sizes 0.00042 0.00042 0.00042 0.0004; c per chain [-1.58, 2.76] [-3.67, 1.13] [-2.51, 2.36] [-2.66, 2.09]
 sd 1e-20
   diag: c ess 4 rhat 2.4e+14 a ess 1674 div 0; step sizes 2.4e-18 2.6e-18 2.7e-18 2.2e-18; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   auto: c ess 4 rhat 2.4e+14 a ess 1674 div 0; step sizes 2.4e-18 2.6e-18 2.7e-18 2.2e-18; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   fisher_diag: c ess 4 rhat 4.26 a ess 3240 div 0; step sizes 1.4e-10 1.3e-10 1.3e-10 1.3e-10; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
-  low_rank: c ess 4 rhat 3.22 a ess 3411 div 0; step sizes 1.4e-05 1.3e-05 1.3e-05 1.3e-05; c per chain [-1.07, -0.636] [-0.626, -0.248] [0.402, 0.665] [0.9, 1.13]
+  low_rank: c ess 4 rhat 3.35 a ess 3413 div 0; step sizes 4.4e-08 4.2e-08 4.2e-08 4.1e-08; c per chain [-1, -1] [-0.501, -0.499] [0.5, 0.502] [1, 1]
 sd 1e-24
   diag: c ess 4 rhat 2.4e+14 a ess 2611 div 0; step sizes 3.8e-22 3.1e-22 3e-22 3.2e-22; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   auto: c ess 4 rhat 2.4e+14 a ess 2611 div 0; step sizes 3.8e-22 3.1e-22 3e-22 3.2e-22; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   fisher_diag: c ess 4 rhat 3.61 a ess 3595 div 0; step sizes 1.4e-14 1.4e-14 1.3e-14 1.4e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
-  low_rank: c ess 4 rhat 4.06 a ess 3570 div 0; step sizes 1.4e-09 1.3e-09 1.4e-09 1.4e-09; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  low_rank: c ess 4 rhat 3.51 a ess 3377 div 0; step sizes 4.3e-12 4.3e-12 4.3e-12 4.2e-12; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
 
 # The sd 1e-20 fixture with the exact inverse metric frozen (_experimental_nuts with inverse_metrics
 # and step_sizes, which adapts neither). The script, run the same way:
