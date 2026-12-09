@@ -351,7 +351,11 @@ impl LowRankMetric {
         0.5 * (dot(residual, residual) + along)
     }
 
-    /// `Sigma` written out, row-major `d x d`; for reporting only.
+    /// `Sigma` written out, row-major `d x d`; for reporting only. Each
+    /// entry below the diagonal is computed once and copied above it, so the
+    /// result is exactly symmetric and reloads as a dense metric: computed
+    /// separately, `(lambda - 1) u_a u_b` and `(lambda - 1) u_b u_a` can
+    /// round differently.
     pub(crate) fn covariance(&self) -> Vec<f64> {
         let d = self.dim();
         let mut cov = vec![0.0; d * d];
@@ -361,14 +365,16 @@ impl LowRankMetric {
         for (j, &lambda) in self.values.iter().enumerate() {
             let u = self.vector(j);
             for a in 0..d {
-                for b in 0..d {
+                for b in 0..=a {
                     cov[a * d + b] += (lambda - 1.0) * u[a] * u[b];
                 }
             }
         }
         for a in 0..d {
-            for b in 0..d {
-                cov[a * d + b] *= self.scale[a] * self.scale[b];
+            for b in 0..=a {
+                let value = cov[a * d + b] * (self.scale[a] * self.scale[b]);
+                cov[a * d + b] = value;
+                cov[b * d + a] = value;
             }
         }
         cov
@@ -623,10 +629,18 @@ impl MassMatrix {
                 "a dense inverse metric needs {dim} x {dim} finite values"
             ));
         }
+        // Symmetric to rounding, judged against the entry's scale in the
+        // matrix, sqrt(c_ii) sqrt(c_jj), not against the entry alone: an
+        // off-diagonal entry near 0 in a covariance computed in floating
+        // point can differ from its mirror by far more than 1e-12 of
+        // itself. The factorization reads only the lower triangle.
         for i in 0..dim {
             for j in 0..i {
                 let (a, b) = (covariance[i * dim + j], covariance[j * dim + i]);
-                if (a - b).abs() > 1e-12 * a.abs().max(b.abs()).max(f64::MIN_POSITIVE) {
+                let scale =
+                    covariance[i * dim + i].abs().sqrt() * covariance[j * dim + j].abs().sqrt();
+                let tolerance = 1e-12 * a.abs().max(b.abs()).max(scale).max(f64::MIN_POSITIVE);
+                if (a - b).abs() > tolerance {
                     return Err("a dense inverse metric must be symmetric".into());
                 }
             }
@@ -1601,6 +1615,49 @@ mod tests {
             (actual - expected).abs() <= tolerance,
             "expected {expected} +/- {tolerance}, got {actual}"
         );
+    }
+
+    #[test]
+    fn a_dense_metric_symmetric_to_rounding_reloads() {
+        // The review's pair from a reported low-rank covariance: its two
+        // triangles differ by 4.6e-20, about 2e-12 of the entry but far
+        // below rounding on the diagonal's scale. It was rejected.
+        let (upper, lower) = (2.1677882344309797e-8, 2.167788234426376e-8);
+        assert!(MassMatrix::from_inverse_dense(&[0.5, upper, lower, 0.6], 2).is_ok());
+        // A real asymmetry on the diagonal's scale is still rejected.
+        let error = MassMatrix::from_inverse_dense(&[0.5, 0.1, 0.1 + 1e-9, 0.6], 2).unwrap_err();
+        assert!(error.contains("symmetric"), "{error}");
+    }
+
+    #[test]
+    fn a_reported_low_rank_covariance_is_exactly_symmetric() {
+        let mut rng = ChaCha8Rng::seed_from_u64(11);
+        let d = 40;
+        let mut vectors: Vec<Vec<f64>> = Vec::new();
+        for _ in 0..3 {
+            let mut v: Vec<f64> = (0..d).map(|_| StandardNormal.sample(&mut rng)).collect();
+            for w in &vectors {
+                let along: f64 = v.iter().zip(w).map(|(x, y)| x * y).sum();
+                for (x, y) in v.iter_mut().zip(w) {
+                    *x -= along * y;
+                }
+            }
+            let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            vectors.push(v.iter().map(|x| x / norm).collect());
+        }
+        let variances: Vec<f64> = (0..d).map(|i| 0.01 + i as f64 * 0.1).collect();
+        let metric = LowRankMetric::new(&variances, vectors.concat(), vec![7.0, 0.3, 0.004]);
+        let cov = metric.covariance();
+        for a in 0..d {
+            for b in 0..a {
+                assert_eq!(
+                    cov[a * d + b].to_bits(),
+                    cov[b * d + a].to_bits(),
+                    "({a}, {b})"
+                );
+            }
+        }
+        assert!(MassMatrix::from_inverse_dense(&cov, d).is_ok());
     }
 
     #[test]

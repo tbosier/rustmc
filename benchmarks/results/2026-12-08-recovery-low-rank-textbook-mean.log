@@ -2,8 +2,12 @@
 # An extract of the working tree that became 16f0661 (only comments changed after), with INNER_CONDITION set to f64::INFINITY in rust_core/src/gradient_metric.rs,
 # so spd_geometric_mean keeps the textbook form b^-1/2 (b^1/2 a b^1/2)^1/2 b^-1/2 unless the computed
 # smallest eigenvalue of its inner matrix is at or below zero, when it still takes the polar route.
-# The extract also logged each update's route and the residual check (the patch is in
-# 2026-12-08-low-rank-mean-residuals.log and adds logging only). Not shipped code.
+# The extract also logged each update's route and 16f0661's residual check, entry by entry,
+# with the patch at the end of this header, which adds logging only. Not shipped code.
+# Its "rejected" count is the logger's own verdict, from a running f64::max that skips a NaN
+# residual, which the check itself rejects, and it logs only updates that reached the check,
+# so it does not count updates that gave up earlier. The four tests the filter selects
+# (eight schools, the funnel, the Poisson model and the panel) are pooled in the counts.
 # Command: for off in 0 1 2 3 4 5 6 7; do RUSTMC_RECOVERY_METRIC=low_rank RUSTMC_RECOVERY_SEED_OFFSET=$off cargo test --release -p rustmc_core --test recovery_suite -- --nocapture --test-threads 1 noncentered; done
 # Updates per offset (geometric means computed, polar route taken, rejected by the residual check):
 #   offset 0: 1050 updates, 6 polar, 0 rejected
@@ -15,6 +19,64 @@
 #   offset 6: 1052 updates, 5 polar, 0 rejected
 #   offset 7: 1050 updates, 5 polar, 0 rejected
 #   total: 8403 updates, 47 by the polar route (0.56%), 0 rejected
+# The patch script (patch_log.py), run as python patch_log.py <extract>/rust_core/src/gradient_metric.rs <log> ablate:
+#   """Instrument a copy of gradient_metric.rs: log each mean's route and residual.
+#
+#   Usage: patch_log.py <path to gradient_metric.rs> <log file> [ablate]
+#   Lines: "R m graded normwise accepted" per update; "P" when the accurate
+#   (polar) route runs. With "ablate", INNER_CONDITION becomes infinity.
+#   """
+#   import sys
+#
+#   path, log = sys.argv[1], sys.argv[2]
+#   ablate = len(sys.argv) > 3 and sys.argv[3] == 'ablate'
+#   s = open(path).read()
+#
+#
+#   def sub(old, new):
+#       global s
+#       assert s.count(old) == 1, old[:70]
+#       s = s.replace(old, new)
+#
+#
+#   helper = '''
+#   fn instrument_log(line: String) {
+#       use std::io::Write;
+#       if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("LOGPATH") {
+#           let _ = f.write_all(line.as_bytes());
+#       }
+#   }
+#   '''.replace('LOGPATH', log)
+#   sub('''fn solves_mean_equation(s: MatRef<'_, f64>, a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> bool {
+#       let sbs = product(product(s, b).as_ref(), s);
+#       let m = a.nrows();
+#   ''', helper + '''
+#   fn solves_mean_equation(s: MatRef<'_, f64>, a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> bool {
+#       let sbs = product(product(s, b).as_ref(), s);
+#       let m = a.nrows();
+#       {
+#           let mut worst = 0.0f64;
+#           let mut absolute = 0.0f64;
+#           let mut largest = 0.0f64;
+#           for j in 0..m {
+#               for i in 0..m {
+#                   let scale = a.read(i, i).sqrt() * a.read(j, j).sqrt();
+#                   let r = (sbs.read(i, j) - a.read(i, j)).abs();
+#                   worst = worst.max(r / scale);
+#                   absolute = absolute.max(r);
+#                   largest = largest.max(a.read(i, j).abs());
+#               }
+#           }
+#           instrument_log(format!("R {m} {worst:e} {:e} {}\\n", absolute / largest, worst <= MEAN_RESIDUAL));
+#       }
+#   ''')
+#   sub('''fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
+#   ''', '''fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
+#       instrument_log("P\\n".to_string());
+#   ''')
+#   if ablate:
+#       sub('const INNER_CONDITION: f64 = 1e10;', 'const INNER_CONDITION: f64 = f64::INFINITY;')
+#   open(path, 'w').write(s)
 === metric low_rank offset 0
 running 4 tests
 test eight_schools_noncentered_is_healthy_and_recovers_the_hierarchical_mean ... seed 110, target_accept 0.8: 0 divergences, max R-hat 1.0019 (z_2), min bulk ESS 1920 (tau), min tail ESS 1943 (tau)

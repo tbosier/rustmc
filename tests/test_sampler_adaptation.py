@@ -186,14 +186,15 @@ def test_gradient_based_metrics_are_forwarded_with_static_hmc():
     # Static HMC takes the same number of steps whatever the metric, so this
     # compares the draws: each new name must give draws unlike every
     # existing metric's at every entry point. The two new names could still
-    # be swapped, so where the result reports it this also uses the adapted
-    # step size: on this target `low_rank` removes the shared direction and
-    # adapts a step of 0.82 to 0.87, and `fisher_diag` one of 0.20 to 0.22
-    # (seeds 2 to 5). Batch results do not report a step size, so a swap of
-    # the two under HMC alone would pass on the batch paths.
+    # be swapped, so this also uses the adapted step size: on this target
+    # `low_rank` removes the shared direction, and over the eight fits of
+    # the five paths it adapted steps of 0.80 to 0.87 against 0.16 to 0.23
+    # for `fisher_diag`. With the two names swapped, each path fails this
+    # check. A batch cell holds its fit in `.fit`.
     def summary(fit):
+        fit = getattr(fit, "fit", fit)
         draws = np.concatenate([np.ravel(v) for v in fit.get_samples().values()]).tobytes()
-        return draws, fit.step_sizes()[0] if hasattr(fit, "step_sizes") else None
+        return draws, fit.step_sizes()[0]
 
     def differ_in_every_fit(a, b):
         return len(a) == len(b) and all(x[0] != y[0] for x, y in zip(a, b))
@@ -209,8 +210,7 @@ def test_gradient_based_metrics_are_forwarded_with_static_hmc():
             assert differ_in_every_fit(fisher, fits), (name, metric)
         assert differ_in_every_fit(low_rank, fisher), name
         steps = [step for _, step in low_rank], [step for _, step in fisher]
-        if None not in steps[0] + steps[1]:
-            assert min(steps[0]) > 2 * max(steps[1]), (name, steps)
+        assert min(steps[0]) > 2 * max(steps[1]), (name, steps)
 
 
 def conjugate_regression(n=8, rows=300):
@@ -321,24 +321,31 @@ def test_low_rank_adds_no_correction_for_independent_normals(dim, sd, start, war
     np.testing.assert_allclose(block["values"], np.full(dim, sd * sd), rtol=1e-9)
 
 
-@pytest.mark.parametrize("sds, init, warmup", [
-    ([1.0, 1.0], [[1.0, 1e10]], 50), ([1.0, 1.1e-10], None, 24)])
-def test_low_rank_adds_no_correction_when_one_coordinate_spreads_far_more(sds, init, warmup):
+@pytest.mark.parametrize("sds, init", [([1.0, 1.0], [[1.0, 1e10]]), ([1.0, 1.1e-10], None)])
+def test_low_rank_adds_no_correction_when_one_coordinate_spreads_far_more(sds, init):
     # Independent normals again, but with one coordinate's spread in the
     # window 1e10 times the other's along the axes, in both the draws and
     # the gradients. The geometric mean of two products graded like that is
     # inaccurate. With a floor on each diagonal entry (f55f97f) it installed
     # a correction of 1152 in the first case and a variance of 10.6 for the
-    # unit coordinate in the second; the floor as a multiple of the identity
-    # swamps the small coordinate instead.
+    # unit coordinate in the second, at warmup 24; the floor as a multiple
+    # of the identity swamps the small coordinate instead. At warmup 24 the
+    # second case now gets the exact metric but a step size of 2.48 and
+    # diverges on every draw, a short-warmup failure of step adaptation, so
+    # this runs a warmup of 50 and checks the draws as well. `fisher_diag`
+    # passes the metric check here too, as it computes no correction.
     b = r.ModelBuilder()
     for i, sd in enumerate(sds):
         b.normal_prior(f"x{i}", 0.0, sd)
-    out = b.compile()._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=0,
+    out = b.compile()._experimental_nuts({}, chains=1, draws=200, warmup=50, seed=0,
                                          metric="low_rank", init=init)
-    (block,) = out["chains"][0]["inverse_metric"]
+    (chain,) = out["chains"]
+    (block,) = chain["inverse_metric"]
     assert not block["dense"]
     np.testing.assert_allclose(block["values"], np.square(sds), rtol=1e-9)
+    sampling = np.asarray(chain["is_warmup"]) == 0
+    assert sampling.sum() == 200
+    assert np.asarray(chain["divergent"])[sampling].sum() == 0
 
 
 @pytest.mark.parametrize("start", [2.0, 0.0, 0.25])

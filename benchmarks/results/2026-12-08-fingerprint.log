@@ -5,7 +5,12 @@
 # The two runs printed the same 72 lines (cmp found no difference). Graph models only; custom
 # targets are not reachable from Python. Rerun at f55f97f (extension from scripts/dev_pytest.sh):
 # the same 72 lines again, and at 16f0661 (extension built by scripts/dev_pytest.sh from the working tree
-# that became it; only comments changed after) the same again. The script, run as PYTHONPATH=<build> python fingerprint.py:
+# that became it; only comments changed after) the same again, and at the commit that added this version of
+# the file (parent 018e295; extension from scripts/dev_pytest.sh) the same again. The same script with the
+# metric loop set to ("fisher_diag", "low_rank") printed the same 48 lines on 018e295 (extension built
+# with maturin from an extract of 018e295 whose #[cfg(test)] modules were replaced, which the
+# extension does not compile) and on that commit; their lines are not kept here.
+# The script, run as PYTHONPATH=<build> python fingerprint.py:
 #   """Hash seeded draws and transition statistics under the existing metrics.
 #   
 #   Run once per build (PYTHONPATH chooses it) and diff the outputs. Each line

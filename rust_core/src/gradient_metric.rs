@@ -119,19 +119,23 @@ const EIGEN_RESIDUAL: f64 = 1e-10;
 /// within 3e-7 of the polar form's on a log scale at a condition number of
 /// 1e10, 0.04 at 1e14 and 0.27 at 1e16; the cutoff of 2 is 0.69 there.
 const INNER_CONDITION: f64 = 1e10;
-/// The smallest ridge, relative to the largest diagonal entry of either
-/// window product. Entry `(i, j)` of a computed product is off by up to
+/// The smallest ridge, relative to the larger Frobenius norm of the two
+/// window products. Entry `(i, j)` of a computed product is off by up to
 /// about `2n` machine epsilons times the square root of diagonal entries
-/// `i` and `j`, so for windows of up to a few thousand draws this is well
-/// above the rounding in the largest entries. It is a multiple of the
-/// identity, like `gamma`: the same in every orthonormal basis, so the
-/// coordinate and Gram routes still agree, and in exact arithmetic the
-/// correction still has at most `2n - 2` directions. It matters when a
+/// `i` and `j`, at most the norm, so for windows of up to a few thousand
+/// draws this is well above the rounding. It is a multiple of the
+/// identity, like `gamma`, and the norm is the same in every orthonormal
+/// basis, so the coordinate and Gram routes still agree, and in exact
+/// arithmetic the correction still has at most `2n - 2` directions. An
+/// earlier version took the largest diagonal entry instead, which depends
+/// on the basis: in `both_routes_floor_the_ridge_alike` the two routes
+/// kept different directions. It matters when a
 /// large spread is rotated across coordinates: a chain started at 1e8 in
 /// four isotropic coordinates got a correction of 12.6 without it. Its
 /// cost is a parameter whose spread is below it next to a much larger
 /// one: in `2026-12-08-scale-gap.log`, next to a parameter of standard
-/// deviation 1e-16, the unit-scale one got a bulk ESS of 19 (R-hat 1.19).
+/// deviation 1e-16, the unit-scale one got a bulk ESS of 66 (R-hat 1.02;
+/// 19 and 1.19 with the floor relative to the largest diagonal entry).
 /// A floor on each diagonal entry instead kept more there (bulk ESS 495
 /// with one per product at f55f97f, 58 with one shared by both products
 /// in development code), but it is not a multiple of the identity, so it
@@ -139,21 +143,21 @@ const INNER_CONDITION: f64 = 1e10;
 /// routes. In 200 random windows of 3 draws in 8 dimensions with unequal
 /// diagonals, the separate floors put a fifth direction past the cutoff
 /// in 131 (`2026-12-08-low-rank-floor-rank.log`). With nutpie's gamma of
-/// 1e-5, the floor binds only when the largest entry is above 1e5.
+/// 1e-5, the floor binds only when a norm is above 1e5.
 const RIDGE_FLOOR: f64 = 1e-10;
-/// Largest accepted residual of the geometric mean (see
-/// `solves_mean_equation`). Both routes round relative to the largest
-/// entries, so when the draws' and the gradients' products are graded
-/// alike, with one coordinate's spread far below another's, the mean can
-/// be far off in the small coordinates although the eigenpair checks pass.
-/// Under an earlier floor on each diagonal entry, two independent normals,
-/// one started at 1e10, got a correction of 1152, with residuals of 2.4e7
-/// and 2.3e4 on this scale. `RIDGE_FLOOR` now swamps a coordinate that
-/// small, and no update in our runs has failed this check: over the
-/// 258,104 updates in a run of the `low_rank` studies in
-/// `benchmarks/results` (all but the static HMC study and the identity
-/// sweeps) the largest residual was 6.7e-7
-/// (`2026-12-08-low-rank-mean-residuals.log`). It stays as a safeguard.
+/// Largest accepted residual of the geometric mean, relative to `a` in
+/// every direction (see `solves_mean_equation`). Both routes round
+/// relative to the largest entries, so when the draws' and the gradients'
+/// products are graded alike, with one direction's spread far below
+/// another's, the mean can be far off in the small directions although the
+/// eigenpair checks pass. Under an earlier floor on each diagonal entry,
+/// two independent normals, one started at 1e10, got a correction of 1152.
+/// `RIDGE_FLOOR` now swamps a direction that small, and no update in our
+/// runs has failed this check: over the 258,098 updates in a run of the
+/// `low_rank` studies in `benchmarks/results` (all but the static HMC
+/// study and the identity sweeps), none gave up before the check and the
+/// largest norm was 1.5e-6 (`2026-12-08-low-rank-mean-residuals.log`). It
+/// stays as a safeguard.
 const MEAN_RESIDUAL: f64 = 1e-3;
 /// No numeric parallelism: the result must not depend on the thread count.
 const SERIAL: Parallelism<'static> = Parallelism::None;
@@ -251,21 +255,24 @@ fn welford(mean: &mut [f64], m2: &mut [f64], x: &[f64], origin: &[f64], n: f64) 
     }
 }
 
-/// `sqrt(draw_m2 / grad_m2)` per coordinate, clamped; a coordinate whose
-/// ratio is not finite and positive keeps its value in `current`.
+/// `sqrt(draw_m2 / grad_m2)` per coordinate, clamped; a coordinate where
+/// either sum is not finite and positive keeps its value in `current`.
 fn fisher_variances(draw_m2: &[f64], grad_m2: &[f64], current: &mut [f64]) {
     for ((value, &dx), &dg) in current.iter_mut().zip(draw_m2).zip(grad_m2) {
-        // Two sums far apart can underflow or overflow the quotient though
-        // its square root is in range; then take the roots first.
+        if !(dx.is_finite() && dx > 0.0 && dg.is_finite() && dg > 0.0) {
+            continue;
+        }
         let quotient = dx / dg;
         let ratio = if quotient.is_normal() {
             quotient.sqrt()
         } else {
-            dx.sqrt() / dg.sqrt()
+            // Two sums far apart can underflow or overflow the quotient,
+            // and the quotient of their roots too. In logs neither does;
+            // the exponential can still go to 0 or infinity, which the
+            // clamp then brings to a bound.
+            (0.5 * (dx.ln() - dg.ln())).exp()
         };
-        if ratio.is_finite() && ratio > 0.0 {
-            *value = ratio.clamp(VARIANCE_BOUNDS.0, VARIANCE_BOUNDS.1);
-        }
+        *value = ratio.clamp(VARIANCE_BOUNDS.0, VARIANCE_BOUNDS.1);
     }
 }
 
@@ -600,9 +607,17 @@ fn low_rank_correction<'a>(
     if !(largest.is_finite() && largest > 0.0) {
         return None;
     }
-    // The ridge, but at least `RIDGE_FLOOR` of the largest entry: below
-    // that, rounding in the products decides the small eigenvalues.
-    let ridge = (gamma / largest).max(RIDGE_FLOOR);
+    // The ridge, but at least `RIDGE_FLOOR` of the larger Frobenius norm of
+    // the two products: below that, rounding in the products decides the
+    // small eigenvalues. Unlike `t`, which only scales, the floor must be
+    // the same in every orthonormal basis, so that the two routes agree,
+    // and the norms are; the diagonal entries are not. Where the floor does
+    // not bind, this is the ridge `gamma / t` alone, as before it existed.
+    let norm = frobenius(cx.as_ref()).max(frobenius(cg.as_ref()));
+    let ridge = (gamma / largest).max(RIDGE_FLOOR * (norm / largest));
+    if !(norm.is_finite() && ridge.is_finite()) {
+        return None;
+    }
     for j in 0..m {
         for i in 0..m {
             let added = if i == j { ridge } else { 0.0 };
@@ -835,18 +850,68 @@ fn spd_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>
     Some(symmetrize(mean))
 }
 
-/// Whether `s b s = a` holds to `MEAN_RESIDUAL`, entry by entry, relative to
-/// the square roots of the matching diagonal entries of `a`.
+/// Whether `s b s = a` holds to `MEAN_RESIDUAL` in `a`'s own scale. With
+/// `a = V diag(l) V^T`, the residual `R = s b s - a` is taken to `V^T R V`,
+/// each entry `(i, j)` is reduced by what rounding in `s b s` can explain
+/// and divided by `sqrt(l_i) sqrt(l_j)`, and the Frobenius norm of the
+/// result must be at most `MEAN_RESIDUAL`. Then `s b s` lies between
+/// `(1 - MEAN_RESIDUAL) a` and `(1 + MEAN_RESIDUAL) a` up to that rounding,
+/// so `s` is the exact mean for such an `a`, and each of its eigenvalues is
+/// within a factor `sqrt(1 +- MEAN_RESIDUAL)` of the exact mean's. Measured
+/// along the coordinate axes instead, an error in a direction where `a` is
+/// small but which is not an axis is hidden by the large entries.
 fn solves_mean_equation(s: MatRef<'_, f64>, a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> bool {
-    let sbs = product(product(s, b).as_ref(), s);
+    let Some((values, vectors)) = symmetric_eigen(a) else {
+        return false;
+    };
+    if values.iter().any(|&v| v.is_nan() || v <= 0.0) {
+        return false;
+    }
     let m = a.nrows();
-    (0..m).all(|j| {
-        (0..m).all(|i| {
-            // Roots first: the product of two tiny diagonals can underflow.
-            let scale = a.read(i, i).sqrt() * a.read(j, j).sqrt();
-            (sbs.read(i, j) - a.read(i, j)).abs() <= MEAN_RESIDUAL * scale
-        })
-    })
+    let sbs = product(product(s, b).as_ref(), s);
+    let residual = Mat::<f64>::from_fn(m, m, |i, j| sbs.read(i, j) - a.read(i, j));
+    let rotated = product(
+        product(vectors.transpose(), residual.as_ref()).as_ref(),
+        vectors.as_ref(),
+    );
+    // The rounding in a computed product of three m x m matrices, in the
+    // Frobenius norm, ordered so that it does not overflow first.
+    let (s_norm, b_norm) = (frobenius(s), frobenius(b));
+    let rounding = (m as f64 * f64::EPSILON * s_norm) * b_norm * s_norm;
+    if !rounding.is_finite() {
+        return false;
+    }
+    let mut total = 0.0;
+    for j in 0..m {
+        for i in 0..m {
+            let excess = (rotated.read(i, j).abs() - rounding).max(0.0);
+            // Roots first: the product of two tiny eigenvalues can underflow.
+            let whitened = excess / (values[i].sqrt() * values[j].sqrt());
+            total += whitened * whitened;
+        }
+    }
+    // A NaN anywhere fails the comparison.
+    total.sqrt() <= MEAN_RESIDUAL
+}
+
+/// The Frobenius norm, scaled by the largest entry so that neither
+/// squaring a large entry overflows nor squaring a small one underflows.
+fn frobenius(matrix: MatRef<'_, f64>) -> f64 {
+    let (rows, cols) = (matrix.nrows(), matrix.ncols());
+    let peak = (0..cols)
+        .flat_map(|j| (0..rows).map(move |i| (i, j)))
+        .fold(0.0f64, |acc, (i, j)| acc.max(matrix.read(i, j).abs()));
+    if !(peak > 0.0 && peak.is_finite()) {
+        return peak;
+    }
+    let mut sum = 0.0;
+    for j in 0..cols {
+        for i in 0..rows {
+            let x = matrix.read(i, j) / peak;
+            sum += x * x;
+        }
+    }
+    peak * sum.sqrt()
 }
 
 /// `S` with `S b S = a`, computed without squaring a condition number.
@@ -1475,65 +1540,121 @@ mod tests {
         }
     }
 
+    fn matrix2(entries: [[f64; 2]; 2]) -> Mat<f64> {
+        Mat::<f64>::from_fn(2, 2, |i, j| entries[i][j])
+    }
+
     #[test]
     fn a_mean_off_in_a_small_coordinate_fails_the_residual_check() {
         // Products graded alike, as in a window where one coordinate moved
-        // 1e10 times as far as the other: the exact mean is the identity.
-        let a = Mat::<f64>::from_fn(2, 2, |i, j| match (i, j) {
-            (0, 0) => 1.0,
-            (1, 1) => 1e-20,
-            _ => 1e-11,
-        });
-        let identity = Mat::<f64>::from_fn(2, 2, |i, j| if i == j { 1.0 } else { 0.0 });
+        // 1e5 times as far as the other: the exact mean is the identity.
+        let a = matrix2([[1.0, 1e-6], [1e-6, 1e-10]]);
+        let identity = matrix2([[1.0, 0.0], [0.0, 1.0]]);
         assert!(solves_mean_equation(
             identity.as_ref(),
             a.as_ref(),
             a.as_ref()
         ));
-        // A correction of 1151 along the small coordinate, as the review's
-        // fit got: off by a factor of about 1.3e6 on a's grading there, but
-        // only by about 1.3e-14 against a's largest entry.
-        let off = Mat::<f64>::from_fn(2, 2, |i, j| match (i, j) {
-            (0, 0) => 1.0,
-            (1, 1) => 1151.0,
-            _ => 0.0,
-        });
+        // A correction of 1151 along the small coordinate, as a fit under an
+        // earlier floor got: off by a factor of 1151^2 on a's own scale
+        // there, but by at most 1.2e-3 against a's largest entry.
+        let off = matrix2([[1.0, 0.0], [0.0, 1151.0]]);
         assert!(!solves_mean_equation(off.as_ref(), a.as_ref(), a.as_ref()));
     }
 
     #[test]
-    fn a_subnormal_diagonal_does_not_fail_the_residual_check() {
-        // The mean of two diagonal matrices from the large-ridge fixture
-        // under an earlier floor: its last diagonal entry of a is
-        // subnormal, and S b S misses it by one unit in the last place.
-        // The scale sqrt(a_ii a_jj) underflowed to 0 there, so the check
-        // rejected a correct mean; sqrt(a_ii) sqrt(a_jj) does not.
-        let diagonal = |x: f64, y: f64| {
-            Mat::<f64>::from_fn(2, 2, |i, j| match (i, j) {
-                (0, 0) => x,
-                (1, 1) => y,
-                _ => 0.0,
-            })
-        };
-        let a = diagonal(1.0000000001, 6.25e-313);
-        let b = diagonal(6.25e-313, 1.0000000001);
-        let s = diagonal(1.2649110641326918e156, 7.905694150003187e-157);
-        let sbs = product(product(s.as_ref(), b.as_ref()).as_ref(), s.as_ref());
-        assert_ne!(sbs.read(1, 1), a.read(1, 1));
-        assert!(solves_mean_equation(s.as_ref(), a.as_ref(), b.as_ref()));
+    fn a_mean_off_in_a_rotated_direction_fails_the_residual_check() {
+        // The review's case: a = b has eigenvalue 1e-10 along (1, -1), so
+        // the exact mean is the identity. This S has eigenvalue 1000 along
+        // (1, -1). Entry by entry against the diagonal of a, the largest
+        // residual was 5e-5 of the scale, and the old check passed it.
+        let r = 1e-10;
+        let a = matrix2([[1.0 + r, 1.0], [1.0, 1.0 + r]]);
+        let identity = matrix2([[1.0, 0.0], [0.0, 1.0]]);
+        assert!(solves_mean_equation(
+            identity.as_ref(),
+            a.as_ref(),
+            a.as_ref()
+        ));
+        let off = matrix2([[500.5, -499.5], [-499.5, 500.5]]);
+        assert!(!solves_mean_equation(off.as_ref(), a.as_ref(), a.as_ref()));
+    }
+
+    #[test]
+    fn the_residual_check_bounds_the_relative_error_of_the_mean() {
+        // S = c I for a = b gives S b S = c^2 a: a relative error of c^2 - 1
+        // in every direction, sqrt(2) (c^2 - 1) in the Frobenius norm here.
+        let r = 1e-10;
+        let a = matrix2([[1.0 + r, 1.0], [1.0, 1.0 + r]]);
+        let scaled = |c: f64| matrix2([[c, 0.0], [0.0, c]]);
+        assert!(solves_mean_equation(
+            scaled(1.0002).as_ref(),
+            a.as_ref(),
+            a.as_ref()
+        ));
+        assert!(!solves_mean_equation(
+            scaled(1.0008).as_ref(),
+            a.as_ref(),
+            a.as_ref()
+        ));
+    }
+
+    #[test]
+    fn tiny_eigenvalues_do_not_fail_the_residual_check() {
+        // The scale sqrt(l_i l_j) underflows to 0 for eigenvalues of 1e-200,
+        // and 0 / 0 would reject an exact mean; sqrt(l_i) sqrt(l_j) does not.
+        let a = matrix2([[1.0, 0.0], [0.0, 1e-200]]);
+        let identity = matrix2([[1.0, 0.0], [0.0, 1.0]]);
+        assert!(solves_mean_equation(
+            identity.as_ref(),
+            a.as_ref(),
+            a.as_ref()
+        ));
+    }
+
+    #[test]
+    fn both_routes_floor_the_ridge_alike() {
+        // The review's window: three centered draws in four coordinates
+        // along u = (1, 1, 1, 1) / 2 and v = (1, -1, 1, -1) / 2, with the
+        // draws' sums of squares 1e12 along u and 150 along v and the
+        // gradients' 1e12 + 149 and 1, so every Fisher variance is 1. The
+        // floor was relative to the largest diagonal entry, 2.5e11 along
+        // the axes but 1e12 in the Gram basis, and the review computed the
+        // correction along v as 2.59 by one route and 1.57 by the other, so
+        // the cutoff of 2 kept it in one and dropped it in the other.
+        let (p, q) = ((5e11f64).sqrt(), 5.0);
+        let (pg, qg) = (((1e12 + 149.0) / 2.0f64).sqrt(), (1.0 / 6.0f64).sqrt());
+        let u = [0.5, 0.5, 0.5, 0.5];
+        let v = [0.5, -0.5, 0.5, -0.5];
+        let point = |a: f64, b: f64| -> Vec<f64> { (0..4).map(|i| a * u[i] + b * v[i]).collect() };
+        let points: Vec<(Vec<f64>, Vec<f64>)> = [(-1.0, 1.0), (0.0, -2.0), (1.0, 1.0)]
+            .iter()
+            .map(|&(a, b)| (point(a * p, b * q), point(a * pg, b * qg)))
+            .collect();
+        let settings = LowRankSettings::default();
+        let estimate = |gram| estimate_low_rank_by(points.iter(), 3, &[1.0; 4], &settings, gram);
+        let (by_gram, by_axes) = (estimate(true), estimate(false));
+        assert_eq!(by_gram.rank(), by_axes.rank());
+        let (a, b) = (covariance_of(&by_gram), covariance_of(&by_axes));
+        let scale = a.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+        for (x, y) in a.iter().zip(&b) {
+            assert!((x - y).abs() < 1e-4 * scale, "{x} vs {y}");
+        }
     }
 
     #[test]
     fn sums_far_apart_are_clamped_not_dropped() {
         // 1e-200 / 1e200 underflows to 0, which kept the old variance; the
-        // square root of the quotient, 1e-200, is below the clamp.
-        let mut current = [3.0, 3.0, 3.0, 3.0];
+        // square root of the quotient, 1e-200, is below the clamp. With
+        // 5e307 and 2e-320 the quotient of the roots overflows as well.
+        let mut current = [3.0; 6];
         fisher_variances(
-            &[1e-200, 1e200, 0.0, 1.0],
-            &[1e200, 1e-200, 1.0, 0.0],
+            &[1e-200, 1e200, 0.0, 1.0, 5e307, 2e-320],
+            &[1e200, 1e-200, 1.0, 0.0, 2e-320, 5e307],
             &mut current,
         );
-        assert_eq!(current, [VARIANCE_BOUNDS.0, VARIANCE_BOUNDS.1, 3.0, 3.0]);
+        let (low, high) = VARIANCE_BOUNDS;
+        assert_eq!(current, [low, high, 3.0, 3.0, high, low]);
     }
 
     #[test]

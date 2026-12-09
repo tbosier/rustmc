@@ -1,7 +1,8 @@
 # 2026-12-08; arm64 Mac, 18 logical CPUs. The diag, auto and fisher_diag lines and the frozen-metric
 # probe are from commit f55f97f (extension built by scripts/dev_pytest.sh), whose code for them is the
-# same; the low_rank lines are from 16f0661, rerun with the extension scripts/dev_pytest.sh built from
-# the working tree that became it (only comments changed after).
+# same; the low_rank lines are from the commit that added this version of the file (parent 018e295),
+# rerun with an extension built from an extract of its working tree with the logging patch of
+# 2026-12-08-low-rank-mean-residuals.log (logging only).
 # Two normals, a with sd as given and c with sd 1; 4 chains, 500 warmup, 1000 draws, seed 7;
 # a starts at 0 and c at -1, -0.5, 0.5 and 1. The script, run as PYTHONPATH=$PWD/.pybuild python scale_gap.py:
 #   """Where does a tiny-scale parameter next to a unit-scale one stop mixing?
@@ -50,7 +51,7 @@ sd 1e-16
   diag: c ess 4 rhat 3.51 a ess 2536 div 0; step sizes 2e-14 2e-14 2.1e-14 2e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   auto: c ess 4 rhat 3.51 a ess 2536 div 0; step sizes 2e-14 2e-14 2.1e-14 2e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   fisher_diag: c ess 4 rhat 4.17 a ess 3529 div 0; step sizes 1.4e-06 1.3e-06 1.4e-06 1.3e-06; c per chain [-0.992, -0.965] [-0.513, -0.485] [0.465, 0.52] [0.994, 1.02]
-  low_rank: c ess 19 rhat 1.19 a ess 3755 div 0; step sizes 0.00042 0.00042 0.00042 0.0004; c per chain [-1.58, 2.76] [-3.67, 1.13] [-2.51, 2.36] [-2.66, 2.09]
+  low_rank: c ess 66 rhat 1.02 a ess 3346 div 0; step sizes 0.00041 0.00045 0.00042 0.00041; c per chain [-1.73, 2.75] [-2.59, 2.63] [-3.06, 2.13] [-1.97, 2.26]
 sd 1e-20
   diag: c ess 4 rhat 2.4e+14 a ess 1674 div 0; step sizes 2.4e-18 2.6e-18 2.7e-18 2.2e-18; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
   auto: c ess 4 rhat 2.4e+14 a ess 1674 div 0; step sizes 2.4e-18 2.6e-18 2.7e-18 2.2e-18; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]

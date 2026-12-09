@@ -1,7 +1,8 @@
 # 2026-12-08, commit 309a88b on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
 # Run on the working tree that became this commit (only comments and docs changed after); JSON records name it as 49a5cc6, dirty.
 # Rerun on the code of 16f0661 (with later edits to comments only): every test, seed and
-# summary line came out the same.
+# summary line came out the same, and again on the commit that added this version of the file
+# (parent 018e295).
 # Command: cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture static_hmc_over_seeds_on_the_rho_08_gaussian
 running 1 test
 Diagonal, seed 2202: worst mean error 3.95 MCSE, worst variance error 3.38 MCSE, squared norm error 0.77 MCSE, min bulk ESS 627, 0 divergences, max R-hat 1.0156; leapfrog steps per min bulk ESS 143.6 (draws only 95.8); FAIL (the squared norm has bulk ESS 109.8, below 400)

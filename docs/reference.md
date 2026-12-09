@@ -598,9 +598,11 @@ Notes:
   diagonal under these three.
 - `metric="fisher_diag"` and `metric="low_rank"` are experimental and opt-in; the
   default stays `"auto"`. On non-centered hierarchical models `"low_rank"` diverges more
-  than the existing metrics: in the recovery suite at eight seed offsets it left
-  divergences in 18 of 24 runs of three non-centered models, against 5 under
-  `"fisher_diag"` and 2 under `"diag"` and `"auto"`. They estimate the metric from the
+  than `"auto"`, `"diag"` and `"fisher_diag"`: in the recovery suite at eight seed offsets
+  it left divergences in 19 of 24 runs of three non-centered models, against 5 under
+  `"fisher_diag"` and 2 under `"diag"` and `"auto"`. The recovery suite was not run
+  under `"dense"`; on the benchmark's eight schools `"dense"` and `"low_rank"` each had
+  divergences in 2 of 6 fits. They estimate the metric from the
   draws and the gradients of the log density at them, as nutpie does (Seyboldt, Carlson and
   Carpenter, [arXiv:2603.18845](https://arxiv.org/abs/2603.18845)). `"fisher_diag"` is
   diagonal, with variance `sqrt(var(x) / var(grad))` per coordinate, clamped to between
@@ -621,15 +623,16 @@ Notes:
   gradients in memory and decomposes symmetric matrices of size `min(d, 2n)`, or twice
   that when the geometric mean needs its slower, accurate form. Python uses nutpie's
   settings (cutoff 2, ridge 1e-5, no rank cap); Rust exposes them as `LowRankSettings`.
-  rustmc also raises the ridge to at least 1e-10 of the largest diagonal entry of the
-  window's covariance products, so a direction lost to rounding gets no correction, and
-  checks that the geometric mean `S` solves `S C_g S = C_x` entry by entry; an update
+  rustmc also raises the ridge to at least 1e-10 of the larger Frobenius norm of the
+  window's two covariance products, which is the same in every basis, so a direction
+  lost to rounding gets no correction, and checks that the geometric mean `S` solves
+  `S C_g S = C_x` to a relative 1e-3 on `C_x`'s own scale in every direction; an update
   that fails installs the new diagonal alone. Neither is among nutpie's settings. A
   `"low_rank"` metric reported as a dense matrix is formed in 64-bit floating point;
   with correction eigenvalues far apart (the bounds allow 1e-10 to 1e10) it can be
   singular to working precision.
   What we measured is in `docs/statistical-validation.md`. On 100-dimensional correlated
-  Gaussians, `"low_rank"` drew 16.9 to 24.4 times the effective draws per leapfrog step
+  Gaussians, `"low_rank"` drew 17.6 to 22.6 times the effective draws per leapfrog step
   of `"diag"` and `"auto"`, seed by seed, on a spread spectrum, and far more on a spiked
   one, where those two failed. On a varying-intercept model with 100 groups its fits
   passed the benchmark's gate, as `"dense"`'s did and `"diag"`'s and `"auto"`'s did not,
@@ -637,8 +640,8 @@ Notes:
   `"diag"` in 5 of 6 paired fits. Where
   there is nothing to correct it can cost more time: on 100 independent normals in a
   graph model it took half the leapfrog steps of `"auto"` per unit of smallest ESS, and
-  2.0 to 2.8 times the wall time per fit (1.4 to 1.9 times per unit of smallest ESS).
-  It also diverged more: on two non-centered hierarchical models 15 of 16 fits had
+  2.6 to 3.5 times the wall time per fit (1.9 to 2.5 times per unit of smallest ESS).
+  It also diverged more: on two non-centered hierarchical models all 16 fits had
   divergences against 1 for `"diag"`, and 2 of 6 of the benchmark's eight-schools fits
   had one (`"diag"` none). Check the
   divergence count of a `"low_rank"` fit before using it. `"fisher_diag"` cost about
@@ -649,7 +652,7 @@ Notes:
   and the correction reaches at most 1e-10 below that, less where its ridge floor
   binds), and below it the step size shrinks to the small scale: next to a parameter of
   standard deviation 1e-16, a unit-scale one mixed poorly under `"low_rank"` (bulk ESS
-  19, R-hat 1.19), and next to 1e-20 its chains stopped mixing, with no divergence
+  66, R-hat 1.02), and next to 1e-20 its chains stopped mixing, with no divergence
   (1e-16 under `"fisher_diag"`, 1e-8 under `"diag"`, in one seeded study), so check
   R-hat and ESS for every parameter when scales differ by many orders of magnitude.
 - Under `"auto"`, `"diag"` and `"dense"`, warmup uses a windowed schedule, Stan's

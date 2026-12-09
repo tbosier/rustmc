@@ -9,7 +9,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 60816,
-          "fit_wall_seconds": 0.644076166,
+          "fit_wall_seconds": 0.335541125,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 14.974877417942128,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 21.309209198666956,
           "max_r_hat": 1.0031364306397959,
@@ -24,7 +24,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 43672,
-          "fit_wall_seconds": 0.4624555,
+          "fit_wall_seconds": 0.260923917,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 11.081522464474686,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 17.76819309975214,
           "max_r_hat": 1.0039940110774876,
@@ -39,7 +39,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 31632,
-          "fit_wall_seconds": 0.365425416,
+          "fit_wall_seconds": 0.214834583,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 8.145761050256189,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 14.802046825010297,
           "max_r_hat": 1.003590849873829,
@@ -54,7 +54,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 49808,
-          "fit_wall_seconds": 0.456774166,
+          "fit_wall_seconds": 0.280602041,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 9.62758318256298,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 14.588664734997558,
           "max_r_hat": 1.0041983339863436,
@@ -69,7 +69,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 38576,
-          "fit_wall_seconds": 0.363021583,
+          "fit_wall_seconds": 0.238851625,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 9.266826811993866,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 15.368961161803805,
           "max_r_hat": 1.0049198044457037,
@@ -84,7 +84,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 38824,
-          "fit_wall_seconds": 0.3655625,
+          "fit_wall_seconds": 0.239659291,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 8.720495958415656,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 14.468422281717135,
           "max_r_hat": 1.004678580117198,
@@ -99,7 +99,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 35848,
-          "fit_wall_seconds": 0.311608708,
+          "fit_wall_seconds": 0.228822375,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 7.9706276554122075,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 13.64932187319919,
           "max_r_hat": 1.006208892857338,
@@ -114,7 +114,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 44184,
-          "fit_wall_seconds": 0.330900333,
+          "fit_wall_seconds": 0.258752,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 13.969235956359702,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 21.97505238056168,
           "max_r_hat": 1.0048464920975333,
@@ -129,7 +129,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 48472,
-          "fit_wall_seconds": 0.345941833,
+          "fit_wall_seconds": 0.276383,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 11.712693622616998,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 17.932464497475916,
           "max_r_hat": 1.0046097557695408,
@@ -144,7 +144,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 59296,
-          "fit_wall_seconds": 0.391061459,
+          "fit_wall_seconds": 0.313405667,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 13.97434400380086,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 19.956615121456032,
           "max_r_hat": 1.0046577788392885,
@@ -168,7 +168,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 41888,
-          "fit_wall_seconds": 0.144305417,
+          "fit_wall_seconds": 0.11388875,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.607163515220716,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 17.130032236300032,
           "max_r_hat": 1.0062446449393396,
@@ -183,7 +183,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 43048,
-          "fit_wall_seconds": 0.146275375,
+          "fit_wall_seconds": 0.116992167,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.245537920927648,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 16.32936156743277,
           "max_r_hat": 1.0036216782940615,
@@ -198,7 +198,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 46280,
-          "fit_wall_seconds": 0.155600083,
+          "fit_wall_seconds": 0.123499083,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.353101606603188,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 16.16050259423108,
           "max_r_hat": 1.0049461292741142,
@@ -213,7 +213,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 64368,
-          "fit_wall_seconds": 0.202454333,
+          "fit_wall_seconds": 0.1510915,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 14.854642669136412,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 20.702527413666562,
           "max_r_hat": 1.0042640309796098,
@@ -228,7 +228,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 48648,
-          "fit_wall_seconds": 0.170233792,
+          "fit_wall_seconds": 0.124822791,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 12.58675374364914,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 19.139379243395442,
           "max_r_hat": 1.004184904860965,
@@ -243,7 +243,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 49920,
-          "fit_wall_seconds": 0.173392167,
+          "fit_wall_seconds": 0.127487,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 13.673980245299223,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 20.69066049296719,
           "max_r_hat": 1.0051191658660301,
@@ -258,7 +258,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 47328,
-          "fit_wall_seconds": 0.168975083,
+          "fit_wall_seconds": 0.123814333,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 13.157088777766019,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 20.34000079263921,
           "max_r_hat": 1.0051388549238272,
@@ -273,7 +273,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 41808,
-          "fit_wall_seconds": 0.155505709,
+          "fit_wall_seconds": 0.113177625,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.74139666001386,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 17.289825622662953,
           "max_r_hat": 1.0035769078457488,
@@ -288,7 +288,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 56208,
-          "fit_wall_seconds": 0.1911175,
+          "fit_wall_seconds": 0.137849291,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 14.10728281421326,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 20.693090902829756,
           "max_r_hat": 1.0055736000536513,
@@ -303,7 +303,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 49416,
-          "fit_wall_seconds": 0.173716833,
+          "fit_wall_seconds": 0.126114375,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.386415668519522,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 15.811665814946306,
           "max_r_hat": 1.0044765140602077,
@@ -327,7 +327,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 122168,
-          "fit_wall_seconds": 0.2639745,
+          "fit_wall_seconds": 0.18933275,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 69.0815621607137,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 104.52256135841597,
           "max_r_hat": 1.0037508844336314,
@@ -342,7 +342,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 110256,
-          "fit_wall_seconds": 0.24756875,
+          "fit_wall_seconds": 0.179702417,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 58.68601420816986,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 92.73429236870723,
           "max_r_hat": 1.0023720069674882,
@@ -357,7 +357,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 110504,
-          "fit_wall_seconds": 0.242381875,
+          "fit_wall_seconds": 0.175815834,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 59.12714876739262,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 92.14833224519313,
           "max_r_hat": 1.0040899304205002,
@@ -372,7 +372,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 97328,
-          "fit_wall_seconds": 0.227890792,
+          "fit_wall_seconds": 0.165074541,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 69.72905899833114,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 115.96768989336948,
           "max_r_hat": 1.0055026500296431,
@@ -387,7 +387,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 106704,
-          "fit_wall_seconds": 0.238553541,
+          "fit_wall_seconds": 0.172408125,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 66.30838147630567,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 105.10758399781022,
           "max_r_hat": 1.0032063342204889,
@@ -402,7 +402,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 117352,
-          "fit_wall_seconds": 0.256799667,
+          "fit_wall_seconds": 0.187019042,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 62.724950973421215,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 97.48151807068149,
           "max_r_hat": 1.0026667813699277,
@@ -417,7 +417,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 110768,
-          "fit_wall_seconds": 0.245961458,
+          "fit_wall_seconds": 0.177759292,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 62.3243309005473,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 97.99675054425937,
           "max_r_hat": 1.0035309658878313,
@@ -432,7 +432,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 109016,
-          "fit_wall_seconds": 0.244853084,
+          "fit_wall_seconds": 0.177247834,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 64.33198106877573,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 102.58087742301518,
           "max_r_hat": 1.0033620277969493,
@@ -447,7 +447,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 104072,
-          "fit_wall_seconds": 0.234916916,
+          "fit_wall_seconds": 0.170338041,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 67.45769194509136,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 108.0041257787185,
           "max_r_hat": 1.00452891537976,
@@ -462,7 +462,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 107480,
-          "fit_wall_seconds": 0.238773291,
+          "fit_wall_seconds": 0.173033125,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 66.1530685555066,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 104.57207245609017,
           "max_r_hat": 1.0042454415312623,
@@ -486,7 +486,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 197824,
-          "fit_wall_seconds": 0.448616834,
+          "fit_wall_seconds": 0.326977042,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 365.15912665185107,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 592.7892078374148,
           "max_r_hat": 1.0119397127219383,
@@ -501,7 +501,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 200864,
-          "fit_wall_seconds": 0.444388208,
+          "fit_wall_seconds": 0.321535208,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 347.3501827103837,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 549.8108759723236,
           "max_r_hat": 1.0102356254170302,
@@ -516,7 +516,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 190184,
-          "fit_wall_seconds": 0.442545875,
+          "fit_wall_seconds": 0.318879,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 336.2495466039561,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 557.8039527792124,
           "max_r_hat": 1.0058603544459508,
@@ -531,7 +531,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 205536,
-          "fit_wall_seconds": 0.463052167,
+          "fit_wall_seconds": 0.33434675,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 399.9726925039672,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 643.8101629039561,
           "max_r_hat": 1.0120185573296365,
@@ -546,7 +546,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 199848,
-          "fit_wall_seconds": 0.4513485,
+          "fit_wall_seconds": 0.327711958,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 324.6925882631794,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 526.2493369659611,
           "max_r_hat": 1.0143567291979696,
@@ -561,7 +561,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 211192,
-          "fit_wall_seconds": 0.454421958,
+          "fit_wall_seconds": 0.340061792,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 348.55984067596233,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 548.8209961550521,
           "max_r_hat": 1.0152367442312027,
@@ -576,7 +576,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 207584,
-          "fit_wall_seconds": 0.450031042,
+          "fit_wall_seconds": 0.331054459,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 329.5399548481361,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 519.8115597323189,
           "max_r_hat": 1.0052693474960779,
@@ -591,7 +591,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 204816,
-          "fit_wall_seconds": 0.447094208,
+          "fit_wall_seconds": 0.330200459,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 320.9059948058466,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 511.9272874526086,
           "max_r_hat": 1.0070392453542665,
@@ -606,7 +606,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 214880,
-          "fit_wall_seconds": 0.464874833,
+          "fit_wall_seconds": 0.342660166,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 449.3791644255815,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 710.5954428681619,
           "max_r_hat": 1.009241296650202,
@@ -621,7 +621,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 228680,
-          "fit_wall_seconds": 0.477261,
+          "fit_wall_seconds": 0.352810333,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 347.076315324178,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 529.4750271618072,
           "max_r_hat": 1.0085058684418253,
@@ -645,7 +645,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 50688,
-          "fit_wall_seconds": 0.21583825,
+          "fit_wall_seconds": 0.156159625,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 11.528205908601752,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 36.455494892080466,
           "max_r_hat": 1.0017087235628117,
@@ -660,7 +660,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 48640,
-          "fit_wall_seconds": 0.212947875,
+          "fit_wall_seconds": 0.156681583,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 11.243521750483175,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 37.874302317632946,
           "max_r_hat": 1.0044915477147929,
@@ -675,7 +675,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 43008,
-          "fit_wall_seconds": 0.203669875,
+          "fit_wall_seconds": 0.15208675,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.861603198522786,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 40.47543297574521,
           "max_r_hat": 1.0029410795257723,
@@ -690,7 +690,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 47760,
-          "fit_wall_seconds": 0.210160542,
+          "fit_wall_seconds": 0.15498525,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 11.824813747690827,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 40.140488979441436,
           "max_r_hat": 1.002271965602088,
@@ -705,7 +705,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 46008,
-          "fit_wall_seconds": 0.205253542,
+          "fit_wall_seconds": 0.148517167,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.305350192606499,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 34.89546397379078,
           "max_r_hat": 1.0017668157982542,
@@ -720,7 +720,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 39256,
-          "fit_wall_seconds": 0.190298125,
+          "fit_wall_seconds": 0.138881542,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.264516881201887,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 38.950044927083646,
           "max_r_hat": 1.0029213130524595,
@@ -735,7 +735,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 41120,
-          "fit_wall_seconds": 0.201072708,
+          "fit_wall_seconds": 0.144559917,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 11.536127341080736,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 43.98429096630928,
           "max_r_hat": 1.0027555842960483,
@@ -750,7 +750,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 45512,
-          "fit_wall_seconds": 0.206380583,
+          "fit_wall_seconds": 0.148148,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 11.680244424484421,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 40.05806449376154,
           "max_r_hat": 1.0033400992657704,
@@ -765,7 +765,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 42856,
-          "fit_wall_seconds": 0.201287834,
+          "fit_wall_seconds": 0.145069833,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 9.90556731414935,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 35.857987259251956,
           "max_r_hat": 1.002548613713918,
@@ -780,7 +780,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 45304,
-          "fit_wall_seconds": 0.216640208,
+          "fit_wall_seconds": 0.151751333,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 10.734578649718317,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 38.539184561554926,
           "max_r_hat": 1.002813229844013,
@@ -804,7 +804,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 30320,
-          "fit_wall_seconds": 0.039450666,
+          "fit_wall_seconds": 0.028529042,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 7.374565106759788,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 13.572896807969103,
           "max_r_hat": 1.0025180949401067,
@@ -819,7 +819,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28992,
-          "fit_wall_seconds": 0.039848417,
+          "fit_wall_seconds": 0.028878,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 6.268673314340207,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 12.264043542679929,
           "max_r_hat": 1.002127848557322,
@@ -834,7 +834,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28824,
-          "fit_wall_seconds": 0.039797834,
+          "fit_wall_seconds": 0.02832925,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 6.49108952221215,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 12.658120002568094,
           "max_r_hat": 1.001302578008069,
@@ -849,7 +849,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28808,
-          "fit_wall_seconds": 0.039672792,
+          "fit_wall_seconds": 0.028239417,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 6.864226926113806,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 13.150636916104798,
           "max_r_hat": 1.0013830110779482,
@@ -864,7 +864,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28140,
-          "fit_wall_seconds": 0.038865542,
+          "fit_wall_seconds": 0.0277845,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 6.284535931571965,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 12.377677147672816,
           "max_r_hat": 1.0014332588509203,
@@ -879,7 +879,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28212,
-          "fit_wall_seconds": 0.037837417,
+          "fit_wall_seconds": 0.027414708,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 5.582392485128628,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 10.7492517142396,
           "max_r_hat": 1.0038550212884576,
@@ -894,7 +894,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 30728,
-          "fit_wall_seconds": 0.040550542,
+          "fit_wall_seconds": 0.0291395,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 8.074757999085003,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 15.084198732865051,
           "max_r_hat": 1.003191512647778,
@@ -909,7 +909,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28932,
-          "fit_wall_seconds": 0.039780167,
+          "fit_wall_seconds": 0.028812417,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 5.789564169687057,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 11.20312284114233,
           "max_r_hat": 1.0025163045960104,
@@ -924,7 +924,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28160,
-          "fit_wall_seconds": 0.038087958,
+          "fit_wall_seconds": 0.0279485,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 6.226103791848786,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 12.258968424817038,
           "max_r_hat": 1.002060664275701,
@@ -939,7 +939,7 @@
         {
           "divergences": 0,
           "draw_leapfrog_steps": 28942,
-          "fit_wall_seconds": 0.037638042,
+          "fit_wall_seconds": 0.029909917,
           "leapfrog_steps_per_min_bulk_ess_draws_only": 6.755967186068526,
           "leapfrog_steps_per_min_bulk_ess_with_warmup": 13.322621629828243,
           "max_r_hat": 1.0024156923673446,
@@ -957,7 +957,7 @@
   ],
   "command": "RUSTMC_EXACTNESS_JSON=<path> cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture exactness_cost_report",
   "data": "every target is generated deterministically in rust_core/tests/exactness_support/mod.rs; no external data",
-  "date": "2026-12-08",
+  "date": "2026-12-09",
   "definition": "leapfrog steps recorded in every transition of all four chains, warmup and draws, divided by the smallest bulk ESS over coordinates; the step-size searches at the start of warmup and after metric updates are not transitions and are not counted",
   "dirty": true,
   "format": "rustmc.exactness-cost",
@@ -971,7 +971,7 @@
     "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
   },
   "not_measured": "other engines (this is a rustmc-only cost record, so the template's PyMC, nutpie, NumPyro, JAX, ArviZ, NumPy and Python fields do not apply), compilation and post-processing time (fit_wall_seconds is the whole sampling call), and peak RSS",
-  "revision": "49a5cc664b962eb91edcd1b98878f53585a5d4e8",
+  "revision": "018e295ff6f89cc1e5c49c06a379afa6a58c4ee4",
   "rustmc_core": "0.16.0",
   "sampling": {
     "chains": 4,

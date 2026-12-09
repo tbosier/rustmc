@@ -36,6 +36,10 @@
 #   print(f"{bad} of {total} fits installed a correction; worst |log eigenvalue| {worst:.3g}")
 
 0 of 243 fits installed a correction; worst |log eigenvalue| 0
+# Rerun on the commit that added this version of the file (parent 018e295), whose ridge floor is
+# relative to the larger Frobenius norm of the two products: the same line.
+# Both sweeps read only the metric each fit ends warmup with, so a correction that an earlier
+# update installed and a later one dropped would not be counted.
 
 # A second sweep starts only the last coordinate far out, so a window spreads along one axis far
 # more than along the others, in the draws and the gradients alike. 3 dimensions x 3 scales x 3
@@ -76,4 +80,6 @@
 #   dense 4 1.0 10000000000.0 100 0 0.7323025675960759 1.241535184364375
 #   4 of 243 fits installed a correction
 # On 16f0661:
+0 of 243 fits installed a correction
+# On the commit that added this version of the file (parent 018e295):
 0 of 243 fits installed a correction

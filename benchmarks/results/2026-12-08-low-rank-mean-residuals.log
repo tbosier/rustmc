@@ -1,23 +1,49 @@
-# 2026-12-08, commit 16f0661 on feat/low-rank-metric; arm64 Mac, 18 logical CPUs.
+# 2026-12-08, feat/low-rank-metric, the code of the commit that added this version of the file
+# (its parent is 018e295); arm64 Mac, 18 logical CPUs.
 # The low_rank studies in benchmarks/results (all but the static-HMC study and the identity sweeps),
-# run on an extract of the working tree that became
-# 16f0661 (only comments changed after) with the logging patch below, which writes one line per
-# geometric mean: its size, the residual of S b S = a scaled entry by entry by sqrt(a_ii) sqrt(a_jj)
-# (the quantity solves_mean_equation compares with MEAN_RESIDUAL = 1e-3), the same residual
-# scaled by the largest entry of a, and whether the check passed; and a line for each call of the
-# accurate (polar) route. The studies are the ones whose commands are in
-# docs/statistical-validation.md; the records of the ones that moved come from this run.
-# The patch script, run as python patch_log.py <extract>/rust_core/src/gradient_metric.rs <log>:
-#   """Instrument a copy of gradient_metric.rs: log each mean's route and residual.
+# run on an extract of that working tree with the logging patch below. It adds logging only. Per
+# update it writes: U when low_rank_correction starts; L and whether RIDGE_FLOOR set the ridge,
+# once the ridge is computed; F when spd_geometric_mean gives up, so no residual check runs; X and
+# a reason when solves_mean_equation returns false before its norm (eigendecomposition of a failed,
+# an eigenvalue at or below zero, rounding bound not finite); and R with the size, the whitened
+# Frobenius norm of the residual (the quantity compared with MEAN_RESIDUAL = 1e-3) and the verdict,
+# which is the value the function returns, so a NaN norm is logged as rejected. P marks the
+# accurate (polar) route. An update that returns before the ridge (a non-finite Z, a failed Gram
+# eigendecomposition, a non-finite or zero scale) writes only U, so U minus L counts those.
+# The studies are the ones whose commands are in docs/statistical-validation.md; the records of
+# the ones that moved come from this run.
 #
-#   Usage: patch_log.py <path to gradient_metric.rs> <log file> [ablate]
-#   Lines: "R m graded normwise accepted" per update; "P" when the accurate
-#   (polar) route runs. With "ablate", INNER_CONDITION becomes infinity.
+# Per study: updates (U), ridge computed (L), floor bound, mean gave up (F), early rejections (X),
+# checks with a norm (R), rejected (R false), NaN norms, polar route (P), largest norm.
+#   exactness suite (RUSTMC_EXACTNESS_METRIC=low_rank, ignored tests included): 1553, 1553, 0, 0, 0, 1553, 0, 0, 640, 6.1e-08
+#   cost report (exactness_cost_report): 6727, 6727, 0, 0, 0, 6727, 0, 0, 2796, 4.8e-07
+#   false-alarm study (false_alarm_rate_over_seeds): 134292, 134292, 0, 0, 0, 134292, 0, 0, 55803, 6.6e-07
+#   exactness_power with fault injection: 71906, 71906, 0, 0, 0, 71906, 0, 0, 30033, 4.8e-07
+#   metric_cost_on_ill_conditioned_gaussians: 2211, 2211, 337, 0, 0, 2211, 0, 0, 1545, 5e-07
+#   metric_choice_on_the_ill_conditioned_graph_target: 336, 336, 0, 0, 0, 336, 0, 0, 192, 0
+#   recovery suite, offsets 0 to 7: 22697, 22697, 21, 0, 0, 22697, 0, 0, 3992, 1.1e-07
+#   recovery settings study (cutoffs 10 and 100, rank cap 1): 13668, 13668, 47, 0, 0, 13668, 0, 0, 6729, 0
+#   benchmarks/metric_comparison.py, low_rank only, 6 seeds: 4090, 4090, 10, 0, 0, 4090, 0, 0, 2150, 1.5e-06
+#   the scale-gap script (2026-12-08-scale-gap.log): 618, 618, 378, 0, 0, 618, 0, 0, 217, 3.5e-15
+#   total: 258098 updates, 258098 with a ridge, the floor bound in 793, 0 means gave up, 0 early rejections,
+#   258098 checks with a norm, 0 rejected, 0 NaN, 104097 by the polar route; largest norm 1.5e-06.
+# Many norms are exactly 0: the check first subtracts the rounding bound from each entry.
+#
+# The patch script, run as python patch_log5.py <extract>/rust_core/src/gradient_metric.rs <log>:
+#   """Instrument a copy of gradient_metric.rs (the eigenbasis residual check).
+#
+#   Usage: patch_log5.py <path to gradient_metric.rs> <log file>
+#   Lines, one per event, each written whole:
+#     "U"             an update entered low_rank_correction
+#     "L <binds>"     the ridge was computed; binds = RIDGE_FLOOR set it
+#     "F"             spd_geometric_mean gave up (no mean, no check)
+#     "R m norm ok"   the residual check ran: whitened norm and its verdict,
+#                     the verdict being the value the function returns
+#     "P"             the accurate (polar) route ran
 #   """
 #   import sys
 #
 #   path, log = sys.argv[1], sys.argv[2]
-#   ablate = len(sys.argv) > 3 and sys.argv[3] == 'ablate'
 #   s = open(path).read()
 #
 #
@@ -35,45 +61,39 @@
 #       }
 #   }
 #   '''.replace('LOGPATH', log)
-#   sub('''fn solves_mean_equation(s: MatRef<'_, f64>, a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> bool {
-#       let sbs = product(product(s, b).as_ref(), s);
-#       let m = a.nrows();
-#   ''', helper + '''
-#   fn solves_mean_equation(s: MatRef<'_, f64>, a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> bool {
-#       let sbs = product(product(s, b).as_ref(), s);
-#       let m = a.nrows();
-#       {
-#           let mut worst = 0.0f64;
-#           let mut absolute = 0.0f64;
-#           let mut largest = 0.0f64;
-#           for j in 0..m {
-#               for i in 0..m {
-#                   let scale = a.read(i, i).sqrt() * a.read(j, j).sqrt();
-#                   let r = (sbs.read(i, j) - a.read(i, j)).abs();
-#                   worst = worst.max(r / scale);
-#                   absolute = absolute.max(r);
-#                   largest = largest.max(a.read(i, j).abs());
-#               }
-#           }
-#           instrument_log(format!("R {m} {worst:e} {:e} {}\\n", absolute / largest, worst <= MEAN_RESIDUAL));
-#       }
+#
+#   sub('''    let dim = variances.len();
+#       let sigma: Vec<f64> = variances.iter().map(|v| v.sqrt()).collect();
+#   ''', '''    instrument_log("U\\n".to_string());
+#       let dim = variances.len();
+#       let sigma: Vec<f64> = variances.iter().map(|v| v.sqrt()).collect();
+#   ''')
+#   sub('''    let ridge = (gamma / largest).max(RIDGE_FLOOR * (norm / largest));
+#   ''', '''    let ridge = (gamma / largest).max(RIDGE_FLOOR * (norm / largest));
+#       instrument_log(format!("L {}\\n", gamma / largest < RIDGE_FLOOR * (norm / largest)));
+#   ''')
+#   sub('''    let mean = spd_geometric_mean(cx.as_ref(), cg.as_ref())?;
+#   ''', '''    let Some(mean) = spd_geometric_mean(cx.as_ref(), cg.as_ref()) else {
+#           instrument_log("F\\n".to_string());
+#           return None;
+#       };
+#   ''')
+#   sub('''    // A NaN anywhere fails the comparison.
+#       total.sqrt() <= MEAN_RESIDUAL
+#   }
+#   ''', '''    // A NaN anywhere fails the comparison.
+#       let verdict = total.sqrt() <= MEAN_RESIDUAL;
+#       instrument_log(format!("R {m} {:e} {verdict}\\n", total.sqrt()));
+#       verdict
+#   }
 #   ''')
 #   sub('''fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
 #   ''', '''fn accurate_geometric_mean(a: MatRef<'_, f64>, b: MatRef<'_, f64>) -> Option<Mat<f64>> {
 #       instrument_log("P\\n".to_string());
 #   ''')
-#   if ablate:
-#       sub('const INNER_CONDITION: f64 = 1e10;', 'const INNER_CONDITION: f64 = f64::INFINITY;')
+#   for reason, old in [('eigen', "symmetric_eigen(a) else {\n        return false;"),
+#                       ('nonpositive', "if values.iter().any(|&v| v.is_nan() || v <= 0.0) {\n        return false;"),
+#                       ('rounding', "if !rounding.is_finite() {\n        return false;")]:
+#       sub(old, old.replace('return false;', 'instrument_log("X %s\\n".to_string());\n        return false;' % reason))
+#   sub('\nfn solves_mean_equation(', helper + '\nfn solves_mean_equation(')
 #   open(path, 'w').write(s)
-
-exactness suite (RUSTMC_EXACTNESS_METRIC=low_rank, ignored tests included): 1553 updates, 640 by the polar route, largest graded residual 6.18e-08, largest normwise 1.01e-12, 0 rejected
-cost report (exactness_cost_report): 6727 updates, 2796 by the polar route, largest graded residual 5.41e-07, largest normwise 8.59e-12, 0 rejected
-false-alarm study (false_alarm_rate_over_seeds): 134292 updates, 55803 by the polar route, largest graded residual 6.66e-07, largest normwise 8.62e-12, 0 rejected
-exactness_power with fault injection: 71906 updates, 30033 by the polar route, largest graded residual 4.86e-07, largest normwise 1.46e-11, 0 rejected
-metric_cost_on_ill_conditioned_gaussians: 2216 updates, 1549 by the polar route, largest graded residual 1.44e-08, largest normwise 1.71e-11, 0 rejected
-metric_choice_on_the_ill_conditioned_graph_target: 336 updates, 192 by the polar route, largest graded residual 2.19e-11, largest normwise 4.04e-13, 0 rejected
-recovery suite, offsets 0 to 7: 22702 updates, 3995 by the polar route, largest graded residual 7.51e-10, largest normwise 1.78e-10, 0 rejected
-recovery settings study (cutoffs 10 and 100, rank cap 1): 13670 updates, 6729 by the polar route, largest graded residual 2.74e-10, largest normwise 7.63e-11, 0 rejected
-benchmarks/metric_comparison.py, low_rank only, 6 seeds: 4085 updates, 2149 by the polar route, largest graded residual 3.56e-07, largest normwise 1.45e-10, 0 rejected
-the scale-gap script (2026-12-08-scale-gap.log): 617 updates, 217 by the polar route, largest graded residual 4.44e-15, largest normwise 4.44e-15, 0 rejected
-total: 258104 updates, 104103 by the polar route, largest graded residual 6.66e-07, 0 rejected
