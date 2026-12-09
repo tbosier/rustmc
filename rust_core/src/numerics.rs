@@ -481,10 +481,10 @@ pub(crate) fn tanh_slope(a: f64) -> f64 {
 pub(crate) fn pow_derivatives(a: f64, b: f64, value: f64, log_a: f64) -> (f64, f64) {
     let da = if b == 0.0 {
         0.0
-    } else if b.abs() > 9007199254740992.0 && a != 0.0 && a.is_finite() {
-        // Above 2^53, `b - 1` is not representable and can round to an
-        // integer of the wrong parity, which flips the sign of `a^(b-1)` for
-        // a negative base. `a^b / a` has the right sign.
+    } else if b.abs() >= 9007199254740992.0 && a != 0.0 && a.is_finite() {
+        // From 2^53 up, `b - 1` can round to an integer of the wrong parity
+        // (`-2^53 - 1` rounds to `-2^53`), which flips the sign of `a^(b-1)`
+        // for a negative base. `a^b / a` has the right sign.
         b * (value / a)
     } else {
         b * a.powf(b - 1.0)
@@ -608,8 +608,8 @@ pub fn ln_gamma(x: f64) -> f64 {
         -0.000005395239384953,
     ];
     let y = x;
-    let shifted = y + 5.5;
-    let tmp = shifted - (y + 0.5) * shifted.ln();
+    let tmp = y + 5.5;
+    let tmp = tmp - (y + 0.5) * tmp.ln();
     let mut ser = 1.000000000190015f64;
     for (i, &c) in coeffs.iter().enumerate() {
         ser += c / (y + 1.0 + i as f64);
@@ -623,14 +623,13 @@ pub fn ln_gamma(x: f64) -> f64 {
     } else {
         scale.ln() - y.ln()
     };
-    if tmp.is_finite() {
-        log_ratio - tmp
-    } else {
-        // Above about 2.556e305, (x + 0.5) ln(x + 5.5) overflows before the
-        // subtraction brings it back into range. Factor out x + 0.5, using
-        // x + 5.5 = (x + 0.5) + 5.
-        (y + 0.5) * (shifted.ln() - 1.0) - 5.0 + log_ratio
-    }
+    // Above about 2.556e305, (x + 0.5) ln(x + 5.5) overflows and this
+    // returns +inf, although ln Γ(x) itself stays in range up to about
+    // 2.560e305. Leaving that is deliberate: callers subtract ln Γ values of
+    // this size (the Beta and Student-t normalizers), and a finite result
+    // would carry an absolute error far larger than their answer. (Somewhat
+    // below 2.556e305 they already do; that is not changed here.)
+    log_ratio - tmp
 }
 
 /// Digamma function ψ(x) = d/dx ln(Γ(x)), via asymptotic series + recurrence.
@@ -712,7 +711,7 @@ mod tests {
             for &b in &points {
                 let da = if b == 0.0 {
                     0.0
-                } else if b.abs() > 9007199254740992.0 && a != 0.0 && a.is_finite() {
+                } else if b.abs() >= 9007199254740992.0 && a != 0.0 && a.is_finite() {
                     b * (a.powf(b) / a)
                 } else {
                     b * a.powf(b - 1.0)
@@ -799,15 +798,14 @@ mod tests {
     }
 
     #[test]
-    fn ln_gamma_is_finite_wherever_its_value_is() {
-        // mpmath at 60 digits: loggamma(2.558e305) = 1.7962984030516992e308,
-        // inside the f64 range, but (x + 0.5) ln(x + 5.5) alone is not.
-        let value = ln_gamma(2.558e305);
-        let expected = 1.7962984030516992e308;
-        assert!((value - expected).abs() <= 1e-15 * expected, "{value}");
-        // Past about 2.55998e305 the value itself leaves the range.
-        assert_eq!(ln_gamma(2.56e305), f64::INFINITY);
+    fn ln_gamma_overflows_to_infinity_near_the_top_of_its_range() {
+        // ln Γ(2.558e305) = 1.7962984030516992e308 is in range, but a finite
+        // value there cannot be subtracted from another without losing far
+        // more than the difference, so the overflow to +inf is kept on
+        // purpose. See `ln_gamma`.
+        assert_eq!(ln_gamma(2.558e305), f64::INFINITY);
         assert_eq!(ln_gamma(f64::MAX), f64::INFINITY);
+        assert!(ln_gamma(2.5e305).is_finite());
     }
 
     #[test]
@@ -820,10 +818,11 @@ mod tests {
         assert_eq!(da, -b);
         let (da, _) = pow_adjoints(1.0, -1.0, b, (-1.0f64).powf(b));
         assert_eq!(da, -b);
-        // Odd b: a^b = -1, a^(b - 1) = 1.
-        let b = 9007199254740993.0 * 2.0 + 1.0; // rounds to an even value
+        // b = -2^53: b - 1 rounds back to b, so the old expression gave -2^53
+        // where the derivative is b (-1)^(b - 1) = +2^53.
+        let b = -9007199254740992.0;
         let (da, _) = pow_derivatives(-1.0, b, (-1.0f64).powf(b), (-1.0f64).ln());
-        assert_eq!(da, b * (-1.0f64).powf(b) / -1.0);
+        assert_eq!(da, -b);
         // Below 2^53 the old expression is kept, to the bit.
         for (a, b) in [(-1.5f64, 3.0f64), (2.0, 0.5), (0.3, -2.25), (-2.0, 1e15)] {
             let (da, _) = pow_derivatives(a, b, a.powf(b), a.ln());

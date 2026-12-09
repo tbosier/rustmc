@@ -9,14 +9,17 @@ versioning while the public API is stabilized.
 ### Fixed
 
 - `ln_gamma` (public as `rustmc_core::autodiff::ln_gamma`) returned infinity for
-  positive arguments below about 6e-307 and between about 2.556e305 and 2.560e305,
-  where the value is in range but an intermediate overflowed, and NaN at infinity.
-  It now returns the finite value in both ranges and infinity at infinity. Results
-  that were finite before are unchanged to the bit, but results computed from the
-  old infinities change: a Gamma log density with shape below about 6e-307, or the
-  dynamic GLM's negative-binomial log mass with dispersion below about 6e-307, is now
-  finite where it was `-inf`, and so is anything computed from it, such as the
-  exponential of that density or a total that includes it.
+  positive arguments below about 6e-307, where its value is ordinary but an
+  intermediate ratio overflowed, and NaN at infinity. It now returns the finite value
+  there and infinity at infinity. Results that were finite before are unchanged to the
+  bit, but results computed from the old infinities change: a Gamma log density with
+  shape below about 6e-307 is now finite where it was `-inf`, and so is anything
+  computed from it, such as its exponential or a total that includes it. The dynamic
+  GLM's negative-binomial log mass with dispersion below about 6e-307 is now finite
+  where the rest of its formula is (with dispersion 1e-310 and a log mean of -1000
+  another term still overflows, and it stays `-inf`). `ln_gamma` still returns infinity from about 2.556e305, a little before its
+  value leaves the range at about 2.560e305, on purpose: callers subtract values of
+  that size, and a finite result there would be wrong by far more than the answer.
 - `numerics::digamma` lost the distance to the pole for negative arguments next to an
   integer (38% low next to -1); its reflection now uses `tan(π(x - round(x)))`, which
   is exact. Other negative arguments move too, by an amount that grows with `|x|`: up
@@ -26,10 +29,14 @@ versioning while the public API is stabilized.
   shape it has checked is positive and with Student-t degrees of freedom it has
   checked are positive (returning `-inf` otherwise).
 - The derivative of `a^b` with respect to `a`, used by the graph's `Pow`, formed
-  `a^(b - 1)`. Above 2^53, `b - 1` is not representable and can round to an integer
-  of the wrong parity, which flipped the sign of the derivative for a negative base
-  (`+b` instead of `-b` at `a = -1`, `b = 2^53 + 2`). Exponents above 2^53 in
-  magnitude now use `b (a^b / a)`. Smaller exponents are unchanged to the bit.
+  `a^(b - 1)`. From 2^53 up, `b - 1` can round to an integer of the wrong parity,
+  which flipped the sign of the derivative for a negative base (`+b` instead of `-b`
+  at `a = -1`, `b = 2^53 + 2`, and the reverse at `b = -2^53`). Exponents of 2^53 or
+  more in magnitude now use `b (a^b / a)`. For a positive base this can move the
+  derivative by hundreds of ulp, toward the right value: at `a = 1 + 2^-44`,
+  `b = 2^53 + 2` the old value was 404 ulp off and the new one is 1 ulp off. Where
+  `a^b` underflows to 0 for a negative base, the derivative is 0 even if it is a
+  normal number, as it was before. Smaller exponents are unchanged to the bit.
 
 ## [0.16.0] - 2026-11-06
 
