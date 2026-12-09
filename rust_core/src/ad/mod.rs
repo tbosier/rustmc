@@ -305,10 +305,11 @@ where
 ///   both jump over a narrow feature agree exactly and look stable, but at
 ///   the wrong value, so the stable entry at the finest step is the anchor.
 ///   A stable entry is kept if it is within half of `tol` of the anchor, or
-///   within the two entries' own uncertainties of each other (a clean
-///   coarse estimate that jumped over a feature has a small uncertainty, so
-///   it cannot use the anchor's noise to get in), and the best of those
-///   wins. "Best" ranks by the larger of the extrapolation error and twice
+///   within the two entries' own uncertainties of each other, the anchor's
+///   taken as at least four times its row's noise because extrapolation
+///   amplifies noise. A clean coarse estimate that jumped over a feature has
+///   a small uncertainty of its own, so it cannot get in on the anchor's
+///   noise alone. The best of those kept wins. "Best" ranks by the larger of the extrapolation error and twice
 ///   the row's noise, so a noisy fine step that agreed with its neighbor by
 ///   chance does not win over a clean coarser one.
 /// - With no stable entry at all, nothing has converged, and the result is
@@ -374,7 +375,7 @@ fn ridders(
     };
     let (anchor, anchor_rank) = best(&mut entries.iter().filter(stable).filter(|e| e.0 == finest));
     let agrees = |e: &&(usize, f64, f64)| {
-        let band = (0.5 * tol * scale(anchor)).max(anchor_rank + rank(e));
+        let band = (0.5 * tol * scale(anchor)).max(anchor_rank.max(4.0 * noise[finest]) + rank(e));
         (e.1 - anchor).abs() <= band
     };
     Ok(best(&mut entries.iter().filter(stable).filter(agrees)))
