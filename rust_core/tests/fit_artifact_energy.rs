@@ -4,6 +4,7 @@
 //! load, report what they lack as unknown, and save as the newest version
 //! that holds what they have, which older readers load.
 use rustmc_core::data::{DataInputs, MatrixBinding};
+use rustmc_core::mass_matrix::{LowRankSettings, MetricKind};
 use rustmc_core::model::{GraphModel, ModelFit};
 use rustmc_core::sampler::{SamplerConfig, SamplerType};
 use serde_json::Value;
@@ -12,6 +13,10 @@ use std::sync::Arc;
 const MODEL: &str = include_str!("fixtures/graph_model_v1.json");
 
 fn fit(sampler: SamplerType) -> ModelFit {
+    fit_with(sampler, MetricKind::default())
+}
+
+fn fit_with(sampler: SamplerType, metric: MetricKind) -> ModelFit {
     let model = GraphModel::from_json(MODEL).unwrap();
     let rows = 6;
     let mut data = DataInputs::default();
@@ -43,6 +48,7 @@ fn fit(sampler: SamplerType) -> ModelFit {
                 max_tree_depth: 7,
                 show_progress: false,
                 seed: 9,
+                metric,
                 ..Default::default()
             },
             None,
@@ -111,6 +117,33 @@ fn version_four_round_trips_energy_terminations_and_the_tree_depth_limit() {
             );
         }
         assert_eq!(json(&restored), artifact);
+    }
+}
+
+/// The artifact stores no metric, only what the sampler did with it; a fit
+/// under a gradient-based metric saves and loads like any other, and its
+/// stored energies pass the loader's check that each post-warmup energy is
+/// at least the potential energy at its draw, up to its small tolerance,
+/// which a clearly negative kinetic energy would fail.
+#[test]
+fn fits_under_the_gradient_based_metrics_round_trip() {
+    for sampler in [SamplerType::Nuts, SamplerType::Hmc] {
+        for metric in [
+            MetricKind::FisherDiagonal,
+            MetricKind::LowRank(LowRankSettings::default()),
+        ] {
+            let original = fit_with(sampler, metric);
+            assert_ne!(energies(&original), energies(&fit(sampler)), "{metric:?}");
+            let artifact = json(&original);
+            assert_eq!(artifact["version"], 4);
+            let restored = load(&artifact).unwrap();
+            assert_eq!(energies(&restored), energies(&original));
+            assert_eq!(
+                restored.raw_samples().unconstrained_samples,
+                original.raw_samples().unconstrained_samples
+            );
+            assert_eq!(json(&restored), artifact);
+        }
     }
 }
 

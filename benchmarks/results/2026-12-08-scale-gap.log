@@ -1,0 +1,87 @@
+# 2026-12-08; arm64 Mac, 18 logical CPUs. The diag, auto and fisher_diag lines and the frozen-metric
+# probe are from commit f55f97f (extension built by scripts/dev_pytest.sh), whose code for them is the
+# same; the low_rank lines are from the commit that added this version of the file (parent 018e295),
+# rerun with an extension built from an extract of its working tree with the logging patch of
+# 2026-12-08-low-rank-mean-residuals.log (logging only).
+# Two normals, a with sd as given and c with sd 1; 4 chains, 500 warmup, 1000 draws, seed 7;
+# a starts at 0 and c at -1, -0.5, 0.5 and 1. The script, run as PYTHONPATH=$PWD/.pybuild python scale_gap.py:
+#   """Where does a tiny-scale parameter next to a unit-scale one stop mixing?
+#   
+#   For each fit: bulk ESS and R-hat of the unit-scale parameter c, bulk ESS of
+#   the small one a, divergences, the adapted step size per chain, and the
+#   range of c's draws in each chain (chains start c at -1, -0.5, 0.5 and 1).
+#   """
+#   import numpy as np
+#   import rustmc as r
+#   
+#   for sd in (1e-4, 1e-8, 1e-12, 1e-16, 1e-20, 1e-24):
+#       print(f"sd {sd:g}")
+#       for metric in ("diag", "auto", "fisher_diag", "low_rank"):
+#           b = r.ModelBuilder()
+#           b.normal_prior("a", 0.0, sd)
+#           b.normal_prior("c", 0.0, 1.0)
+#           fit = b.compile().sample({}, chains=4, draws=1000, warmup=500, seed=7, metric=metric,
+#                                    show_progress=False,
+#                                    init=[[0.0, -1.0], [0.0, -0.5], [0.0, 0.5], [0.0, 1.0]])
+#           rows = {row["name"]: row for row in fit.diagnostics()}
+#           a, c = rows["a"], rows["c"]
+#           draws = np.asarray(fit.get_samples()["c"]).reshape(4, -1)
+#           ranges = " ".join(f"[{d.min():.3g}, {d.max():.3g}]" for d in draws)
+#           steps = " ".join(f"{s:.2g}" for s in fit.step_sizes())
+#           print(f"  {metric}: c ess {c['ess_bulk']:.0f} rhat {c['r_hat']:.3g} "
+#                 f"a ess {a['ess_bulk']:.0f} div {sum(fit.divergences())}; "
+#                 f"step sizes {steps}; c per chain {ranges}")
+
+sd 0.0001
+  diag: c ess 281 rhat 1.03 a ess 4175 div 0; step sizes 0.021 0.018 0.021 0.018; c per chain [-4.01, 3.29] [-3.19, 2.47] [-3.35, 2.47] [-2.34, 3.41]
+  auto: c ess 281 rhat 1.03 a ess 4175 div 0; step sizes 0.021 0.018 0.021 0.018; c per chain [-4.01, 3.29] [-3.19, 2.47] [-3.35, 2.47] [-2.34, 3.41]
+  fisher_diag: c ess 4421 rhat 1 a ess 4191 div 0; step sizes 1.1 1.1 1.1 1.1; c per chain [-3.14, 3.34] [-2.9, 2.83] [-3.3, 2.87] [-3.56, 3.22]
+  low_rank: c ess 4380 rhat 1 a ess 4415 div 0; step sizes 1.1 1.1 1.1 1.1; c per chain [-3.29, 3.11] [-3.06, 2.66] [-3.12, 3.18] [-3.19, 3.1]
+sd 1e-08
+  diag: c ess 4 rhat 4.35 a ess 3478 div 0; step sizes 1.8e-06 1.9e-06 2.2e-06 1.9e-06; c per chain [-1, -1] [-0.5, -0.5] [0.499, 0.5] [1, 1]
+  auto: c ess 4 rhat 4.35 a ess 3478 div 0; step sizes 1.8e-06 1.9e-06 2.2e-06 1.9e-06; c per chain [-1, -1] [-0.5, -0.5] [0.499, 0.5] [1, 1]
+  fisher_diag: c ess 4222 rhat 1 a ess 4374 div 0; step sizes 1.1 1.1 1.2 1.1; c per chain [-3.37, 3.43] [-2.87, 2.78] [-3.4, 3.45] [-3.02, 2.93]
+  low_rank: c ess 3959 rhat 1 a ess 4429 div 0; step sizes 1.1 1.1 1.1 1.1; c per chain [-2.83, 3.13] [-2.88, 4] [-3.45, 4.16] [-3.54, 3.37]
+sd 1e-12
+  diag: c ess 5 rhat 3.13 a ess 4047 div 0; step sizes 1.9e-10 2e-10 2.3e-10 2.3e-10; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  auto: c ess 5 rhat 3.13 a ess 4047 div 0; step sizes 1.9e-10 2e-10 2.3e-10 2.3e-10; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  fisher_diag: c ess 478 rhat 1 a ess 3423 div 0; step sizes 0.013 0.013 0.014 0.014; c per chain [-2.49, 2.38] [-2.94, 2.67] [-2.65, 2.91] [-2.35, 2.67]
+  low_rank: c ess 4001 rhat 1 a ess 4020 div 0; step sizes 1.2 1.1 1.1 1.1; c per chain [-3.1, 4] [-3.52, 3.06] [-3.19, 4.59] [-3.55, 3.21]
+sd 1e-16
+  diag: c ess 4 rhat 3.51 a ess 2536 div 0; step sizes 2e-14 2e-14 2.1e-14 2e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  auto: c ess 4 rhat 3.51 a ess 2536 div 0; step sizes 2e-14 2e-14 2.1e-14 2e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  fisher_diag: c ess 4 rhat 4.17 a ess 3529 div 0; step sizes 1.4e-06 1.3e-06 1.4e-06 1.3e-06; c per chain [-0.992, -0.965] [-0.513, -0.485] [0.465, 0.52] [0.994, 1.02]
+  low_rank: c ess 66 rhat 1.02 a ess 3346 div 0; step sizes 0.00041 0.00045 0.00042 0.00041; c per chain [-1.73, 2.75] [-2.59, 2.63] [-3.06, 2.13] [-1.97, 2.26]
+sd 1e-20
+  diag: c ess 4 rhat 2.4e+14 a ess 1674 div 0; step sizes 2.4e-18 2.6e-18 2.7e-18 2.2e-18; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  auto: c ess 4 rhat 2.4e+14 a ess 1674 div 0; step sizes 2.4e-18 2.6e-18 2.7e-18 2.2e-18; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  fisher_diag: c ess 4 rhat 4.26 a ess 3240 div 0; step sizes 1.4e-10 1.3e-10 1.3e-10 1.3e-10; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  low_rank: c ess 4 rhat 3.35 a ess 3413 div 0; step sizes 4.4e-08 4.2e-08 4.2e-08 4.1e-08; c per chain [-1, -1] [-0.501, -0.499] [0.5, 0.502] [1, 1]
+sd 1e-24
+  diag: c ess 4 rhat 2.4e+14 a ess 2611 div 0; step sizes 3.8e-22 3.1e-22 3e-22 3.2e-22; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  auto: c ess 4 rhat 2.4e+14 a ess 2611 div 0; step sizes 3.8e-22 3.1e-22 3e-22 3.2e-22; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  fisher_diag: c ess 4 rhat 3.61 a ess 3595 div 0; step sizes 1.4e-14 1.4e-14 1.3e-14 1.4e-14; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+  low_rank: c ess 4 rhat 3.51 a ess 3377 div 0; step sizes 4.3e-12 4.3e-12 4.3e-12 4.2e-12; c per chain [-1, -1] [-0.5, -0.5] [0.5, 0.5] [1, 1]
+
+# The sd 1e-20 fixture with the exact inverse metric frozen (_experimental_nuts with inverse_metrics
+# and step_sizes, which adapts neither). The script, run the same way:
+#   """The scale-gap fixture at sd 1e-20 with the exact inverse metric frozen."""
+#   import numpy as np
+#   import rustmc as r
+#   
+#   b = r.ModelBuilder()
+#   b.normal_prior("a", 0.0, 1e-20)
+#   b.normal_prior("c", 0.0, 1.0)
+#   m = b.compile()
+#   init = [[0.0, -1.0], [0.0, -0.5], [0.0, 0.5], [0.0, 1.0]]
+#   for step in (1.0, 0.5):
+#       out = m._experimental_nuts({}, chains=4, draws=1000, warmup=500, seed=7, init=init,
+#                                  inverse_metrics=[[1e-40, 1.0]] * 4, step_sizes=[step] * 4)
+#       fit = out["fit"]
+#       rows = {row["name"]: row for row in fit.diagnostics()}
+#       a, c = rows["a"], rows["c"]
+#       print(f"frozen exact metric, step {step}: c ess {c['ess_bulk']:.0f} rhat {c['r_hat']:.4g} "
+#             f"a ess {a['ess_bulk']:.0f} div {sum(fit.divergences())}")
+
+frozen exact metric, step 1.0: c ess 3886 rhat 1.002 a ess 4181 div 0
+frozen exact metric, step 0.5: c ess 2700 rhat 1.003 a ess 2809 div 0

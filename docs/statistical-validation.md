@@ -404,6 +404,338 @@ The Gaussian partial-pooling case uses noncentered effects. Centered funnel and
 centered eight-schools cases remain negative controls: poor recovery must produce a
 diagnostic signal. None of these checks establishes calibration under misspecification.
 
+## The gradient-based metrics
+
+`metric="fisher_diag"` and `metric="low_rank"` are experimental and opt-in, not the
+default. On non-centered hierarchical models `low_rank` diverges more than `auto`,
+`diag` and `fisher_diag` (see the recovery results below; the recovery suite was not
+run under `dense`, and on the benchmark's eight schools `dense` and `low_rank` each had
+divergences in 2 of 6 fits). The regular test run
+checks them at the gate seeds (`nuts_with_the_low_rank_metric_passes_every_gate_case`
+and `nuts_with_the_fisher_diagonal_metric_passes_the_gate`). The longer studies below
+run them against the same exact targets and the same recovery suite, from the commands
+at the end of this section. Every new number here comes from a record in
+`benchmarks/results/` named `2026-12-08-*`, run on an arm64 Mac with 18 logical CPUs on
+the code of commit 309a88b of this change (the `auto` and `diag` recovery runs at
+56908fa, whose code for those metrics is the same); the few comparisons with earlier
+records name them. Commits f55f97f and 16f0661 then changed the low-rank ridge floor
+and added a residual check to its geometric mean, and the commit after 018e295 made the
+floor the same in every basis, made the check measure every direction on its own
+scale, and computed the Fisher quotient in logs where it is not a normal number. Every
+`low_rank` study was rerun on that last code with a line of logging per update. The
+results that moved, the ill-conditioned Gaussians, the recovery suite and its settings
+study, the scale-gap study and the two varying-intercept cells of the benchmark, come
+from that run, the benchmark's timings from a run without the logging. The gate, cost,
+false-alarm, power and metric-choice statistics came out identical to 309a88b's, since
+the floor never bound in them, and so did the static-HMC study, rerun on the same code
+without the logging; their records stand, except that the cost records now hold the
+rerun's wall times (see below). 48 seeded `fisher_diag` and `low_rank` graph fits
+hashed the same on 018e295 and on the last commit (`2026-12-08-fingerprint.log`), but the
+`fisher_diag` studies were not rerun.
+
+At the gate seeds, `low_rank` passes all six cases. The regular `fisher_diag` test
+leaves out the 0.95 correlated target, where its smallest bulk ESS sits at the floor of
+400: over 200 seeds it fell under the floor in 59 fits on the custom target path and
+55 on the graph path, where 2 more failed a variance check. At the gate seeds it
+reached 402 and 447, so the ignored test
+`nuts_with_the_fisher_diagonal_metric_on_the_rho_095_gaussian` passes there, which
+says nothing about the rate. An `--include-ignored` run of `exactness` reports one
+failure under each metric, static HMC on the 0.8 correlated target (see below). Tests
+that set a metric of their own, such as those two, keep it whatever
+`RUSTMC_EXACTNESS_METRIC` says.
+
+Leapfrog steps per unit of the smallest bulk ESS, warmup included, median over ten
+seeds. The default column is the same build at the same seeds
+(`2026-12-08-exactness-cost-auto.json`), and the last column is the default's cost
+over `low_rank`'s, seed by seed.
+
+| Case | Path | `low_rank` | `fisher_diag` | `auto` (default) | Default over `low_rank` |
+|---|---|---|---|---|---|
+| 100 independent normals | custom target | 9.5 | 9.5 | 16.6 | 1.3 to 2.3 |
+| 100 independent normals | graph | 9.0 | 9.3 | 18.2 | 1.8 to 2.5 |
+| 50-d correlation 0.8 | custom target | 8.1 | 117.5 | 103.6 | 10.6 to 14.4 |
+| 50-d correlation 0.95 | custom target | 8.4 | 566.5 | 549.3 | 52.0 to 85.2 |
+| 50-d correlation 0.95 | graph | 7.9 | 600.0 | 38.7 | 3.6 to 6.2 |
+| 10-coefficient regression | graph | 7.5 | 7.7 | 12.5 | 1.4 to 2.0 |
+
+Fewer steps do not always mean less time. Each `low_rank` step also applies the
+correction, and each update of it decomposes matrices; on the 100 independent normals
+there is nothing for it to correct. The `auto` and `low_rank` cost reports were rerun
+back to back on the code of the last commit, without logging, and `fit_wall_seconds` in
+the two records pairs them seed by seed; every other statistic matched the 309a88b run.
+On the graph path a `low_rank` fit of the independent normals took 2.58 to 3.47 times
+the default's wall time, or 1.85 to 2.46 times per unit of smallest bulk ESS, on every
+one of the ten seeds; on the custom target path 1.45 to 2.26 times, or 1.01 to 1.88 per
+unit of ESS. On the correlated targets and the regression it took 0.57 to 1.25 times
+the wall time and 0.03 to 0.87 times per unit of ESS, less in every fit. At 309a88b the
+same comparison gave 2.01 to 2.75 and 1.44 to 1.91 on the graph path. Each update now
+also runs the residual check, with an eigendecomposition of its own, but these are
+single timings of each fit and times move between runs, so the two runs cannot say how
+much of the difference that is.
+
+These default medians differ from the 2026-10-19 record in the cost section above (16.6
+against 17.6, 18.2 against 17.3, and so on). That record predates later changes on main.
+Under the existing metrics this change draws byte-identically to its base, 6aa0da3: 72
+seeded graph-model fits under `auto`, `diag` and `dense`, NUTS and HMC, at four warmup
+and step-size settings, gave the same hash of every draw and of every entry of the
+fit's transition summary (totals, mean acceptance, largest energy error; the
+per-transition records are not hashed) at 6aa0da3, at 309a88b, at f55f97f, at
+16f0661 and at the last commit (`2026-12-08-fingerprint.log`, which holds the script). The
+`auto` cost report and the benchmark below also reproduce every `auto`, `diag` and
+`dense` statistic of their runs on earlier commits of this change. So the difference
+most likely predates this change; the cause is not shown here. The default's
+custom-path fit of the independent normals at seed 2101 fails the gate here, with a
+variance error of 4.01 MCSE. That is the fit behind
+`nuts_matches_the_exact_moments_of_a_hundred_independent_normals`, which fails on this
+build and machine.
+
+On the 0.95 graph case at seeds 2211 to 2213 (`2026-12-08-metric-choice.log`),
+`low_rank` took 7.7 to 8.5 steps per unit of smallest bulk ESS (smallest bulk ESS 7942
+to 8285), against 36.5 to 40.5 for `auto`, 24.4 to 26.9 for `dense`, 469 to 630 for
+`diagonal` and 549 to 593 for `fisher_diag`, whose three fits cleared the ESS floor by
+18 to 47.
+
+Over 200 seeds per case, `low_rank` failed the gate in 0 to 5 fits (0% to 2.5%), all on
+a moment check, and the standard deviation of its standardized errors was 0.91 to 1.05.
+The default failed in 0.05% to 2.65% of 2000 seeds per case in the October record above,
+from another revision on another machine; 200 seeds are too few to tell rates this small
+apart in any case. `fisher_diag` failed in 2 to 4 fits of 200 on four cases and in 59
+and 57 on the 0.95 correlated target (29.5% and 28.5%). Of those, 59 and 55 were on the
+ESS floor (29.5% and 27.5%, 114 of 400 together) and the other two on a variance
+check. Under both metrics, each injected fault in `exactness_power` was caught in 50
+of 50 fits on every case and in all 18 faulted fits of the gate check (three seeds from
+each case's gate seed). The power suite's own control,
+`the_gate_passes_with_the_hooks_compiled_in_and_no_fault_selected`, passed under both
+metrics; under `fisher_diag` that depends on the 0.95 case clearing the floor at its
+seeds, which it fails at the rate above.
+
+Static HMC failed its 0.8 correlated case at the gate seed under both metrics: under
+`low_rank` with a smallest bulk ESS of 145 and a mean off by 4.68 MCSE, under
+`fisher_diag` with a squared-norm bulk ESS of 58 and a mean off by 6.60 MCSE. Its
+independent-normals case passed under both. Over seeds 2202 to 2221 the 0.8 case
+passed the gate in 2 of 20 fits under `diag`, 4 under `fisher_diag` and 7 under
+`low_rank` (`static_hmc_over_seeds_on_the_rho_08_gaussian`,
+`2026-12-08-static-hmc.log`). That is the open HMC finding above, under every metric
+tried, and one seed's pass or fail says little about a metric.
+
+On a Gaussian with independent coordinates the Fisher diagonal is already exact, so
+`low_rank` should add no correction, whatever the window, as long as no Fisher variance
+is at its clamp. Earlier versions did: a textbook geometric mean gave eigenvalues of
+0.19 and 63 for standard normals started 5 and 100 out; without a ridge floor, rounding
+gave corrections of 12.6 for four coordinates started at 1e8 and 0.079 for ten of
+standard deviation 1.1e-9; and with the floor of f55f97f, set on each diagonal entry, a
+window that spread one coordinate 1e10 times as far as another gave 1152 for two unit
+normals. (Below a standard deviation of 1e-10 the clamp at 1e-20 makes the diagonal
+wrong, and a correction is then right: a single normal of standard deviation 1e-12,
+seed 7 and warmup 500, ends with a dense metric of variance 1.005e-24.) The floor is now
+one multiple of the identity, 1e-10 of the larger Frobenius norm of the window's two
+products. Both the identity and the norm are the same in every orthonormal basis, so
+the coordinate and Gram routes agree and, in exact arithmetic, the number of corrected
+directions stays within `2n - 2` for a window of `n` draws. At 16f0661 the floor was
+1e-10 of the largest diagonal entry, which depends on the basis; in a window the last
+review built, the two routes then kept different directions
+(`both_routes_floor_the_ridge_alike` in `gradient_metric.rs`). A floor on each entry is
+not a multiple of the identity at all: in a NumPy model of 200 random windows of 3 draws
+in 8 dimensions, separate floors on the two products put a fifth direction past the
+cutoff in 131 (`2026-12-08-low-rank-floor-rank.log`). Each update also checks that the
+geometric mean `S` solves `S C_g S = C_x`: in the eigenbasis of `C_x`, with each entry of
+the residual divided by the square roots of the two eigenvalues, the Frobenius norm must
+be at most 1e-3 once rounding is allowed for. Up to that rounding, this bounds the
+relative error of every eigenvalue of `S`. The check at 16f0661 compared entries
+against the diagonal of `C_x`, which missed a 1000-fold error along a direction that
+is not an axis (now a unit test).
+No update failed the current check in the studies rerun for this: of 258,098 updates,
+none gave up before it, and the largest norm was 1.5e-6
+(`2026-12-08-low-rank-mean-residuals.log`). The Python tests check those six fits.
+`2026-12-08-low-rank-identity-sweep.log` runs 243 more, in 4, 10 and 30 dimensions,
+with unequal standard deviations within a factor of e^2 of 1e-9, 1.1 or 1e6, from
+default starts and from 1e3 and 1e8 standard deviations out, after 24, 50 and 100
+warmup iterations, and 243 in 2, 4 and 10 dimensions with only one coordinate started
+1e3, 1e6 or 1e10 standard deviations out. None ended warmup with a correction; with the
+floor of f55f97f, 4 of the second 243 did. The sweeps read only the final metric, so a
+correction that one update installed and a later one dropped would not be counted.
+
+Two 100-dimensional Gaussians compare the metrics where a diagonal one cannot whiten
+the target (`metric_cost_on_ill_conditioned_gaussians`, five seeds each,
+`2026-12-08-metric-ill-conditioned.log`). One is spiked: four eigenvalues of 1e4 along
+random directions and the rest 1. The other has eigenvalues spread log-uniformly from
+1e-2 to 1e2 in a random rotation. Both have condition number 1e4 before coordinate
+scales from 0.1 to 10 are applied on top, which can raise it by up to another factor
+of 1e4. Each column is a whole warmup strategy, so the comparison is between
+strategies, not of the low-rank correction alone. The numbers are the smallest bulk
+ESS per leapfrog step of warmup and draws (the initial point and the step-size
+searches also take gradients and are not counted), median and range, and the fits
+passing the gate out of five.
+
+| Target | Path | `diag` and `auto` | `dense` | `fisher_diag` | `low_rank` |
+|---|---|---|---|---|---|
+| Spiked | custom target | 0.00005 [0.00002, 0.00008], 0 of 5 | same as `diag` | 0.00005 [0.00004, 0.00010], 0 of 5 | 0.065 [0.062, 0.078], 5 of 5 |
+| Spiked | graph | 0.00004 [0.00002, 0.00007], 0 of 5 | 0.0085 [0.0068, 0.0089], 5 of 5 | 0.00006 [0.00005, 0.00006], 0 of 5 | 0.068 [0.064, 0.071], 5 of 5 |
+| Log spectrum | custom target | 0.00117 [0.00105, 0.00121], 5 of 5 | same as `diag` | 0.00183 [0.00151, 0.00184], 4 of 5 | 0.024 [0.023, 0.026], 5 of 5 |
+| Log spectrum | graph | 0.00121 [0.00118, 0.00140], 5 of 5 | 0.0050 [0.0044, 0.0054], 5 of 5 | 0.00186 [0.00174, 0.00194], 5 of 5 | 0.023 [0.023, 0.026], 5 of 5 |
+
+On the custom target path every parameter is a scalar, so `auto` and `dense` give a
+diagonal metric there. On the graph path the target is one vector of 100 elements, and
+`auto` stays diagonal because the default warmup's last window has 200 draws, whose
+halves are not longer than the vector. `auto` matched `diag` fit for fit on both paths.
+The `fisher_diag` fit that failed on the log spectrum missed on a variance error of
+4.22 MCSE with smallest bulk ESS above 2700, the kind of failure the false-alarm rates
+above allow. On the spiked target the three diagonal metrics reach a smallest bulk ESS
+of only 6 to 57 per fit, so the size of `low_rank`'s advantage there, 910 to 3500 times
+seed by seed, is not precise. On the log spectrum, seed by seed, `low_rank` drew 17.6
+to 22.6 times the effective draws per leapfrog step of `diag`, and `fisher_diag` 1.3 to
+1.8 times.
+
+The recovery suite is where `low_rank` falls short (`2026-12-08-recovery-metrics.log`).
+With the seeds moved by 0 to 7 (`RUSTMC_RECOVERY_SEED_OFFSET`), it left divergences in
+all 8 runs of the non-centered partial-pooling panel (10 to 147 each), in all 8 of the
+non-centered hierarchical Poisson (1 to 6) and in 3 of 8 of non-centered eight schools
+(1 to 3), against two runs under `diag` and `auto` (3 on the panel, 1 on eight schools)
+and five runs with 1 or 2 under `fisher_diag`. Over all twelve cases and eight offsets,
+20 of 96 `low_rank` test runs failed, against 3 under `auto`, 3 under `diag` and 6 under
+`fisher_diag`. One of `low_rank`'s failures is the centered eight-schools control
+meeting the health standard on R-hat and ESS despite its divergences, which happened
+once under each other metric too. These counts are worse than at 12e2100 (14 of 96, with
+the Poisson model diverging in 4 of 8 runs) and about the same as at f55f97f (20 of 96)
+and 16f0661 (19 of 96). In the full suite 3,992 of 22,697 updates (17.6%) took the
+accurate, polar route to the
+geometric mean. Rerunning the suite's four non-centered tests (the three models above and
+the non-centered funnel, with the route counts pooled over all four) at 16f0661 with
+`INNER_CONDITION` raised to
+infinity, so that only an inner matrix whose computed smallest eigenvalue is at or below
+zero still takes that route (`2026-12-08-recovery-low-rank-textbook-mean.log`, which
+counts the routes), put 8,356 of 8,403 updates on the textbook form and left
+divergences in all 8 panel runs (12 to 455), all 8 Poisson runs (1 to 3) and 1 of 8
+eight-schools runs. So the divergences occur when the accurate form is all but unused;
+eight runs a model cannot say whether it changes how many there are. Raising the eigenvalue cutoff from nutpie's 2 to 100
+(`LowRankSettings::eigenvalue_cutoff`, Rust only) left none of the 16 fits of the two
+non-centered models with divergences but 1 failing the suite's health check (a panel
+fit with R-hat 1.012, smallest bulk ESS 396 and tail ESS 216, against limits of 1.01 and
+400), a cutoff of 10
+left 11 of 16 with divergences, and a rank cap of 1 left 14 of 16
+(`2026-12-08-recovery-low-rank-settings.log`). The records do not show which directions
+the divergences come from, since a different cutoff also changes every later draw. We
+have not checked whether nutpie diverges on these models. Read this before choosing
+`low_rank` for a hierarchical model.
+
+`benchmarks/metric_comparison.py` fits the head-to-head study's hierarchical models
+under each metric with six seeds, 4 chains, 1000 warmup and 1000 draws, one thread
+(`2026-12-08-metric-comparison.md`). Fit `k` uses seed `data_seed + k` for every metric,
+and on the varying intercept also dataset `k`; eight schools has one dataset. "Fit s" is
+the whole `sample()` call, binding the data included. Values are the median and range
+over the six fits. The gate is this benchmark's own: R-hat at most 1.01, no divergence
+and a smallest bulk ESS of at least 400.
+
+| Model | Metric | Min bulk ESS | Steps per min ESS | Fit s | Divergences, all fits | Fits passing |
+|---|---|---|---|---|---|---|
+| Varying intercept, 500 rows, 20 groups | `auto` | 1270 [1028, 1472] | 166 | 0.106 | 0 | 6 of 6 |
+| | `diag` | 478 [419, 892] | 299 | 0.046 | 0 | 6 of 6 |
+| | `dense` | 1333 [1253, 1417] | 167 | 0.110 | 0 | 6 of 6 |
+| | `fisher_diag` | 379 [228, 780] | 190 | 0.026 | 0 | 1 of 6 |
+| | `low_rank` | 1213 [1100, 1440] | 52.2 | 0.058 | 0 | 6 of 6 |
+| Varying intercept, 5000 rows, 100 groups | `auto` | 199 [58, 260] | 918 | 0.190 | 0 | 0 of 6 |
+| | `diag` | 186 [58, 260] | 979 | 0.172 | 0 | 0 of 6 |
+| | `dense` | 1506 [1254, 1615] | 234 | 1.66 | 0 | 6 of 6 |
+| | `fisher_diag` | 206 [181, 234] | 412 | 0.088 | 0 | 0 of 6 |
+| | `low_rank` | 1153 [883, 1285] | 63.7 | 0.784 | 0 | 6 of 6 |
+| Eight schools | `auto` | 2253 [1950, 2642] | 34.9 | 0.023 | 3 | 3 of 6 |
+| | `diag` | 2208 [1709, 2685] | 34.0 | 0.021 | 0 | 6 of 6 |
+| | `dense` | 2494 [2370, 2557] | 32.5 | 0.024 | 2 | 4 of 6 |
+| | `fisher_diag` | 2155 [1806, 2509] | 25.8 | 0.016 | 4 | 3 of 6 |
+| | `low_rank` | 2123 [1610, 2493] | 29.1 | 0.025 | 2 | 4 of 6 |
+
+On the 100-group model the fits that pass are those under `low_rank` and `dense`. Fit
+by fit, a `low_rank` fit took 3.8 to 4.8 times as long as the `diag` fit on the same
+data and 0.44 to 0.51 times as long as the `dense` one. Its wall time per unit of
+smallest ESS, 0.59 to 0.89 ms, was below `diag`'s in 5 of 6 pairs (by 9% to 82%),
+above it in one (by 24%), and below every `dense` fit's 0.96 to 1.4 ms. At 16f0661
+the same pairs gave 3.2 to 4.7 times `diag`; the current residual check adds an
+eigendecomposition to each update, and times also move from run to run, so these runs
+cannot say how much of that is the check. On eight schools `low_rank` had one
+divergence in each of 2 of 6 fits and `fisher_diag` 1 or 2 in 3 of 6, against none for
+`diag`, one each in 3 fits for `auto` and one each in 2 for `dense`; a `low_rank` fit
+there took 1.14 to 1.22 times as long as the `diag` one, against 0.95 to 1.16 in the
+16f0661 run, 1.09 to 1.19 in the f55f97f run and 1.42 to 1.73 in the 309a88b run, with
+the same statistics each time, so timing ratios this close to 1 do not hold from run to
+run. `fisher_diag` passed 1 of its 12 varying-intercept fits, missing the others on
+R-hat or the ESS floor. Six datasets and seeds per cell move the medians, and no
+ordering is claimed between metrics whose ranges overlap. Earlier runs of the same
+script on this change had `low_rank` diverging in 3 and then 5 of the 6 eight-schools
+fits. This run started once the machine's 1-minute load average had fallen below 3
+(its 5- and 15-minute averages were still 15 and 16); times differ between runs by more
+than some of the differences here, so compare them within this table only.
+
+Neither metric adapts to every difference in scale. With two normals, one of standard
+deviation 1 and one far smaller, the four chains of the unit-scale parameter stop
+mixing with each other, with no divergence to warn of it (`2026-12-08-scale-gap.log`:
+four chains starting it at -1, -0.5, 0.5 and 1, 500 warmup, seed 7). Under `diag` and
+`auto` it mixed poorly at a small standard deviation of 1e-4 (bulk ESS 281, R-hat
+1.03) and not at all at 1e-8 (bulk ESS 4, R-hat 4.35), where the adapted step size was
+about 2e-6 and each chain's draws stayed within 0.001 of its start. `fisher_diag` mixed
+it at 1e-12 (bulk ESS 478) and not at 1e-16, where the chains moved up to 0.035 from
+their starts, and `low_rank` mixed it at 1e-12 (bulk ESS 4001), poorly at 1e-16
+(bulk ESS 66, R-hat 1.02) and not at 1e-20 (bulk ESS 4, R-hat 3.35, each chain within
+0.002 of its start). At f55f97f, whose ridge floor was set on each diagonal entry,
+`low_rank` still mixed it at 1e-16 (bulk ESS 495, R-hat 1.01), and at 16f0661, whose
+floor was relative to the largest diagonal entry, it got a bulk ESS of 19 (R-hat 1.19).
+The per-entry floor is gone because it broke the rank bound and the agreement of the
+two routes (see above), and this is what that cost, in one seed. The cause is the
+smallest variance each adapted metric can hold, not the step size as such. `diag`'s
+regularization keeps its variances above about 2e-5, the Fisher variance is clamped at
+1e-20, and `low_rank`'s correction can take that down by at most another 1e-10, and less
+where its ridge floor binds; below that the step size must shrink to the small
+parameter's scale, and the recorded step sizes match (about 1e-6 under `fisher_diag` at
+1e-16, 1.4e-10 at 1e-20, 4e-4 under `low_rank` at 1e-16 and 4e-8 at 1e-20). With the
+exact inverse metric, diag(1e-40, 1), frozen and a step size of 1, the same fixture at
+1e-20 mixed (bulk ESS 3886, R-hat 1.002, no divergence; `2026-12-08-scale-gap.log`).
+That is one seed and one warmup length, so the exact thresholds are not general; check
+R-hat and the ESS of every parameter, not only the divergence count, when scales differ
+this much.
+
+```text
+RUSTMC_EXACTNESS_METRIC=low_rank cargo test --release -p rustmc_core --test exactness \
+    -- --include-ignored --nocapture --test-threads 1 \
+    --skip false_alarm_rate_over_seeds --skip exactness_cost_report \
+    --skip metric_cost_on_ill_conditioned_gaussians \
+    --skip metric_choice_on_the_ill_conditioned_graph_target \
+    --skip static_hmc_over_seeds_on_the_rho_08_gaussian
+RUSTMC_EXACTNESS_METRIC=low_rank RUSTMC_EXACTNESS_JSON=$PWD/cost.json \
+    cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture \
+    exactness_cost_report
+RUSTMC_EXACTNESS_METRIC=low_rank RUSTMC_EXACTNESS_JSON=$PWD/false-alarm.json \
+    cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture \
+    false_alarm_rate_over_seeds
+RUSTMC_EXACTNESS_METRIC=low_rank cargo test --release -p rustmc_core \
+    --features fault-injection --test exactness_power -- --include-ignored --nocapture
+cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture \
+    metric_cost_on_ill_conditioned_gaussians
+cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture \
+    metric_choice_on_the_ill_conditioned_graph_target
+cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture \
+    static_hmc_over_seeds_on_the_rho_08_gaussian
+for off in $(seq 0 7); do
+  RUSTMC_RECOVERY_METRIC=low_rank RUSTMC_RECOVERY_SEED_OFFSET=$off \
+    cargo test --release -p rustmc_core --test recovery_suite -- --nocapture --test-threads 1
+done
+# The settings study, on the two non-centered cases only:
+for s in RUSTMC_RECOVERY_LOW_RANK_CUTOFF=10 RUSTMC_RECOVERY_LOW_RANK_CUTOFF=100 \
+    RUSTMC_RECOVERY_LOW_RANK_MAX_RANK=1; do
+  for off in $(seq 0 7); do
+    env $s RUSTMC_RECOVERY_METRIC=low_rank RUSTMC_RECOVERY_SEED_OFFSET=$off \
+      cargo test --release -p rustmc_core --test recovery_suite -- --nocapture \
+      --test-threads 1 noncentered_partial noncentered_hierarchical
+  done
+done
+PYTHONPATH=.pybuild python -m benchmarks.metric_comparison --seeds 6 \
+    --output benchmarks/results/2026-12-08-metric-comparison.json
+```
+
+The scale study's, the identity sweeps', the floor comparison's and the fingerprint's
+scripts are in the headers of their records. The textbook-mean ablation's source change
+is in the header of `2026-12-08-recovery-low-rank-textbook-mean.log`, with the logging
+patch it used; the residual record's patch, for the current check, is in the header of
+`2026-12-08-low-rank-mean-residuals.log`.
+
 ## Exact posteriors for three Gibbs samplers
 
 The local level, the seasonal local level and the Gaussian hierarchical mean are each

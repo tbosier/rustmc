@@ -21,6 +21,7 @@ pub mod forecast_batch;
 pub mod forecast_common;
 pub(crate) mod forecast_diagnostics;
 pub mod forecast_evaluation;
+mod gradient_metric;
 pub mod graph;
 pub mod hierarchical;
 pub mod hmc;

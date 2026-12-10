@@ -103,12 +103,13 @@ def isotropic_builder(n):
     return b, {"X": np.eye(n), "y": np.random.default_rng(0).normal(size=n)}
 
 
-def sampling_paths(builder, data, options):
-    """Leapfrog steps per iteration of each fit, for every sampling entry point."""
+def sampling_paths(builder, data, options, summary=leapfrog_steps_per_iteration):
+    """`summary` (by default leapfrog steps per iteration) of each fit, for
+    every sampling entry point."""
     model, compiled = builder.build(), builder.compile()
 
     def steps(fits):
-        return [leapfrog_steps_per_iteration(fit) for fit in fits]
+        return [summary(fit) for fit in fits]
 
     return {
         "sample": lambda metric: steps([r.sample(model, data=data, metric=metric, **options)]),
@@ -156,3 +157,204 @@ def test_metric_option_is_validated_and_forwarded():
     ):
         with pytest.raises(ValueError, match="metric"):
             call()
+
+
+def test_gradient_based_metrics_are_forwarded_by_every_entry_point():
+    # Each new name must give a trajectory unlike every existing metric's, so
+    # neither can be routed to one of them; an option dropped on the way
+    # falls back to "auto", which the inequalities catch. They compare fit by
+    # fit, so a batch with one fit dropped back fails too. On the
+    # equicorrelated target a diagonal metric cannot remove the shared
+    # direction and the low-rank correction can, so "low_rank" must also cost
+    # well under "diag".
+    def differ_in_every_fit(a, b):
+        return len(a) == len(b) and all(x != y for x, y in zip(a, b))
+
+    options = dict(chains=1, draws=200, warmup=300, seed=2, show_progress=False)
+    builder, data = correlated_vector_model(8)
+    for name, run in sampling_paths(builder, data, options).items():
+        existing = {metric: run(metric) for metric in ("auto", "diag", "dense")}
+        low_rank, fisher = run("low_rank"), run("fisher_diag")
+        assert max(low_rank) * 2.5 < min(existing["diag"]), (name, existing, low_rank)
+        for metric, steps in existing.items():
+            assert differ_in_every_fit(low_rank, steps), (name, metric, low_rank, steps)
+            assert differ_in_every_fit(fisher, steps), (name, metric, fisher, steps)
+        assert differ_in_every_fit(low_rank, fisher), (name, low_rank, fisher)
+
+
+def test_gradient_based_metrics_are_forwarded_with_static_hmc():
+    # Static HMC takes the same number of steps whatever the metric, so this
+    # compares the draws: each new name must give draws unlike every
+    # existing metric's at every entry point. The two new names could still
+    # be swapped, so this also uses the adapted step size: on this target
+    # `low_rank` removes the shared direction, and over the eight fits of
+    # the five paths it adapted steps of 0.80 to 0.87 against 0.16 to 0.23
+    # for `fisher_diag`. With the two names swapped, each path fails this
+    # check. A batch cell holds its fit in `.fit`.
+    def summary(fit):
+        fit = getattr(fit, "fit", fit)
+        draws = np.concatenate([np.ravel(v) for v in fit.get_samples().values()]).tobytes()
+        return draws, fit.step_sizes()[0]
+
+    def differ_in_every_fit(a, b):
+        return len(a) == len(b) and all(x[0] != y[0] for x, y in zip(a, b))
+
+    options = dict(chains=1, draws=50, warmup=200, seed=2, show_progress=False, sampler="hmc",
+                   num_leapfrog_steps=10)
+    builder, data = correlated_vector_model(8)
+    for name, run in sampling_paths(builder, data, options, summary=summary).items():
+        existing = {metric: run(metric) for metric in ("auto", "diag", "dense")}
+        low_rank, fisher = run("low_rank"), run("fisher_diag")
+        for metric, fits in existing.items():
+            assert differ_in_every_fit(low_rank, fits), (name, metric)
+            assert differ_in_every_fit(fisher, fits), (name, metric)
+        assert differ_in_every_fit(low_rank, fisher), name
+        steps = [step for _, step in low_rank], [step for _, step in fisher]
+        assert min(steps[0]) > 2 * max(steps[1]), (name, steps)
+
+
+def conjugate_regression(n=8, rows=300):
+    """The correlated regression with its exact Gaussian posterior: known unit
+    noise and a N(0, 1) prior give precision X'X + I and mean P^-1 X'y."""
+    builder, data = correlated_vector_model(n)
+    X, y = data["X"], data["y"]
+    precision = X.T @ X + np.eye(n)
+    covariance = np.linalg.inv(precision)
+    return builder, data, covariance @ (X.T @ y), np.sqrt(np.diag(covariance))
+
+
+@pytest.mark.parametrize("metric", ["fisher_diag", "low_rank"])
+def test_gradient_based_metrics_recover_an_exact_posterior(metric):
+    # Each marginal mean and standard deviation, and the correlations between
+    # the coefficients, against the closed-form posterior.
+    builder, data, mean, sd = conjugate_regression()
+    X = data["X"]
+    exact = np.linalg.inv(X.T @ X + np.eye(len(mean)))
+    exact_correlation = exact / np.outer(sd, sd)
+    fit = builder.compile().sample(data, chains=4, draws=1000, warmup=500, seed=11,
+                                   metric=metric, show_progress=False)
+    rows = [row for row in fit.diagnostics() if row["name"].startswith("b")]
+    assert len(rows) == len(mean)
+    samples = fit.get_samples()
+    columns = []
+    for k, row in enumerate(rows):
+        draws = np.asarray(samples[row["name"]])
+        columns.append(draws.ravel())
+        assert row["r_hat"] < 1.01 and row["ess_bulk"] > 400, row
+        # The posterior mean within 4.5 MCSE, and the sd within 5%.
+        assert abs(row["mean"] - mean[k]) < 4.5 * row["mcse_mean"], (k, row, mean[k])
+        assert abs(draws.std() / sd[k] - 1) < 0.05, (k, draws.std(), sd[k])
+    # A loose bound: for independent draws a correlation's standard error at
+    # these values is under 0.05 with a few hundred draws, but the ESS
+    # checked above is per coordinate, and the products behind a correlation
+    # can mix more slowly, so this allows twice that.
+    error = np.abs(np.corrcoef(columns) - exact_correlation).max()
+    assert error < 0.1, (error, np.abs(exact_correlation - np.eye(len(mean))).max())
+    assert sum(fit.divergences()) == 0
+
+
+def test_low_rank_draws_repeat_for_a_seed_and_any_thread_count():
+    builder, data = correlated_vector_model(4)
+    compiled = builder.compile()
+    options = dict(chains=2, draws=50, warmup=100, seed=5, show_progress=False)
+    def draws(**extra):
+        samples = compiled.sample(data, metric="low_rank", **options, **extra).get_samples()
+        return np.stack([samples[f"b[{k}]"] for k in range(4)])
+
+    first = draws()
+    np.testing.assert_array_equal(first, draws())
+    np.testing.assert_array_equal(first, draws(threads=2))
+    other = compiled.sample(data, metric="diag", **options).get_samples()["b[0]"]
+    assert np.shape(other) == first[0].shape
+    assert not np.array_equal(first[0], other)
+
+
+@pytest.mark.parametrize("sampler", ["nuts", "hmc"])
+def test_low_rank_energies_stay_valid_at_tiny_scales(sampler):
+    # Posterior scales of 1e-24 drive the correction's eigenvalues far below
+    # 1; clamped too low, the kinetic energy cancelled to below zero and the
+    # saved fit refused to load. This checks the stored energies only, not
+    # how well the chain mixes: a parameter this small next to one of unit
+    # scale can leave the larger one stuck under every metric (see
+    # docs/statistical-validation.md).
+    b = r.ModelBuilder()
+    b.normal_prior("a", 0.0, 1e-24)
+    b.normal_prior("c", 0.0, 1e-24)
+    fit = b.compile().sample({}, chains=1, draws=200, warmup=500, seed=7, metric="low_rank",
+                             sampler=sampler, max_tree_depth=7, show_progress=False,
+                             init=[[1e-24, -1e-24]])
+    r.FitResult.from_json(fit.to_json())
+
+
+@pytest.mark.parametrize("metric", ["fisher_diag", "low_rank"])
+def test_gradient_based_metrics_are_exact_far_from_the_origin(metric):
+    # Near 1e15 positions are 0.125 apart; a running mean of the draws kept
+    # there rounded the variance to 3.96 (fisher_diag) and 4.05 (low_rank).
+    b = r.ModelBuilder()
+    b.normal_prior("x", 1e15, 2.0)
+    out = b.compile()._experimental_nuts({}, chains=1, draws=10, warmup=100, seed=1,
+                                         metric=metric, init=[[1e15]])
+    (block,) = out["chains"][0]["inverse_metric"]
+    np.testing.assert_allclose(block["values"], [4.0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("dim, sd, start, warmup, seed", [
+    (50, 1.0, 5.0, 50, 11), (20, 1.0, 100.0, 25, 7), (4, 1.1, 1e8, 24, 112),
+    (10, 1.1e-9, None, 24, 13)])
+def test_low_rank_adds_no_correction_for_independent_normals(dim, sd, start, warmup, seed):
+    # Gradients are minus the draws over sd^2, so after the Fisher scaling
+    # the exact correction is the identity for any window. A chain started
+    # far out puts nearly all of a window's spread in one direction. The
+    # geometric mean taken through b^1/2 a b^1/2 gave eigenvalues of 0.19
+    # and 63 in the first two cases; in the last two, where the spread in
+    # the other directions is below the rounding of the products, a ridge
+    # without a floor gave corrections of 12.6 and 0.079. This checks the
+    # installed metric, so an update that gave up on the correction would
+    # pass too.
+    b = r.ModelBuilder()
+    b.vector_normal_prior("x", dim, 0.0, sd)
+    init = None if start is None else [[start] * dim]
+    out = b.compile()._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=seed,
+                                         metric="low_rank", init=init)
+    (block,) = out["chains"][0]["inverse_metric"]
+    assert not block["dense"]
+    np.testing.assert_allclose(block["values"], np.full(dim, sd * sd), rtol=1e-9)
+
+
+@pytest.mark.parametrize("sds, init", [([1.0, 1.0], [[1.0, 1e10]]), ([1.0, 1.1e-10], None)])
+def test_low_rank_adds_no_correction_when_one_coordinate_spreads_far_more(sds, init):
+    # Independent normals again, but with one coordinate's spread in the
+    # window 1e10 times the other's along the axes, in both the draws and
+    # the gradients. The geometric mean of two products graded like that is
+    # inaccurate. With a floor on each diagonal entry (f55f97f) it installed
+    # a correction of 1152 in the first case and a variance of 10.6 for the
+    # unit coordinate in the second, at warmup 24; the floor as a multiple
+    # of the identity swamps the small coordinate instead. At warmup 24 the
+    # second case now gets the exact metric but a step size of 2.48 and
+    # diverges on every draw, a short-warmup failure of step adaptation, so
+    # this runs a warmup of 50 and checks the draws as well. `fisher_diag`
+    # passes the metric check here too, as it computes no correction.
+    b = r.ModelBuilder()
+    for i, sd in enumerate(sds):
+        b.normal_prior(f"x{i}", 0.0, sd)
+    out = b.compile()._experimental_nuts({}, chains=1, draws=200, warmup=50, seed=0,
+                                         metric="low_rank", init=init)
+    (chain,) = out["chains"]
+    (block,) = chain["inverse_metric"]
+    assert not block["dense"]
+    np.testing.assert_allclose(block["values"], np.square(sds), rtol=1e-9)
+    sampling = np.asarray(chain["is_warmup"]) == 0
+    assert sampling.sum() == 200
+    assert np.asarray(chain["divergent"])[sampling].sum() == 0
+
+
+@pytest.mark.parametrize("start", [2.0, 0.0, 0.25])
+def test_low_rank_adapts_a_single_parameter(start):
+    # One coordinate has a one-row eigenproblem; the estimate must still
+    # reach the exact variance, 4, as the Fisher diagonal does.
+    b = r.ModelBuilder()
+    b.normal_prior("x", 0.0, 2.0)
+    out = b.compile()._experimental_nuts({}, chains=1, draws=10, warmup=100, seed=1,
+                                         metric="low_rank", init=[[start]])
+    (block,) = out["chains"][0]["inverse_metric"]
+    np.testing.assert_allclose(block["values"], [4.0], rtol=1e-9)
