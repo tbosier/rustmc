@@ -88,7 +88,10 @@ wrap!(uniform_lccdf, uniform_lccdf_cols, Uniform::lccdf, 0 1 2);
 /// is held to an absolute error rather than to a relative error that its
 /// O(1) terms cannot deliver. For `lcdf` and `lccdf` the floor is 0
 /// (strictly relative): a value like `-2e-18` carries the small complement
-/// probability, and only a relative error keeps it.
+/// probability, and only a relative error keeps it. Below that floor sits
+/// the smallest normal number: a subnormal value has fewer significant bits
+/// the smaller it is (6.4e-311 has 47), so it is held to an absolute error
+/// on the scale of 2.2e-308.
 fn error(value: f64, reference: f64, floor: f64) -> f64 {
     if !reference.is_finite() || !value.is_finite() {
         return if value == reference {
@@ -97,12 +100,7 @@ fn error(value: f64, reference: f64, floor: f64) -> f64 {
             f64::INFINITY
         };
     }
-    let scale = reference.abs().max(floor);
-    if scale == 0.0 {
-        value.abs()
-    } else {
-        (value - reference).abs() / scale
-    }
+    (value - reference).abs() / reference.abs().max(floor).max(f64::MIN_POSITIVE)
 }
 
 /// Every reference table, its function, and the largest relative error
@@ -132,12 +130,8 @@ fn continuous_reference_cases() -> Vec<ReferenceCase> {
         NORMAL_LCDF => normal_lcdf, 1e-14;
         NORMAL_LCCDF => normal_lccdf, 1e-14;
         STUDENT_T_LPDF => student_t_lpdf, 1e-14;
-        // The incomplete beta function at nu/2 = 5e5 against 1/2 (nu = 1e6,
-        // t = 2): its continued fraction cancels by about the shape at each
-        // step (6.3e-11). See "Incomplete gamma and beta functions" in the
-        // module docs.
-        STUDENT_T_LCDF => student_t_lcdf, 1e-10;
-        STUDENT_T_LCCDF => student_t_lccdf, 3e-11;
+        STUDENT_T_LCDF => student_t_lcdf, 5e-14;
+        STUDENT_T_LCCDF => student_t_lccdf, 5e-14;
         CAUCHY_LPDF => cauchy_lpdf, 1e-15;
         CAUCHY_LCDF => cauchy_lcdf, 1e-15;
         CAUCHY_LCCDF => cauchy_lccdf, 1e-15;
@@ -166,9 +160,10 @@ fn continuous_reference_cases() -> Vec<ReferenceCase> {
         EXPONENTIAL_LCDF => exponential_lcdf, 1e-15;
         EXPONENTIAL_LCCDF => exponential_lccdf, 1e-15;
         GAMMA_LPDF => gamma_lpdf, 1e-14;
-        // A shape of 1e-3: P(a, x) near 1 at x = 0.5 is the complement of
-        // Q, and keeps eps / Q of relative precision (1.3e-11).
-        GAMMA_LCDF => gamma_lcdf, 2e-11;
+        // A shape of 0.01 at x = 0.9: ln Γ(1 + a), just above where
+        // `special::ln_gamma_1p` switches to its series, carries about
+        // 1e-14 absolute, and ln P is only -2.6e-3 (3.5e-12 relative).
+        GAMMA_LCDF => gamma_lcdf, 5e-12;
         GAMMA_LCCDF => gamma_lccdf, 3e-12;
         INVERSE_GAMMA_LPDF => inverse_gamma_lpdf, 1e-14;
         INVERSE_GAMMA_LCDF => inverse_gamma_lcdf, 2e-13;
@@ -187,7 +182,8 @@ fn continuous_reference_cases() -> Vec<ReferenceCase> {
         BETA_LPDF => beta_lpdf, 1e-14;
         // Shapes of 1e6 (3.5e-13): rounding over the continued fraction.
         BETA_LCDF => beta_lcdf, 5e-13;
-        BETA_LCCDF => beta_lccdf, 5e-13;
+        // Shapes 1e6 and 1e-3 with x 1e-10 from 1 (8.2e-13).
+        BETA_LCCDF => beta_lccdf, 1e-12;
         UNIFORM_LPDF => uniform_lpdf, 1e-15;
         UNIFORM_LCDF => uniform_lcdf, 1e-15;
         UNIFORM_LCCDF => uniform_lccdf, 1e-15;
@@ -252,9 +248,9 @@ type GradientCase = (
 );
 
 /// Compares every taped partial with mpmath's, as elasticities: the
-/// partial with respect to `x_i` times `s_i = max(|x_i|, 1)`, which is the
-/// change in the log probability per relative change in `x_i` (or per unit
-/// change, for arguments below 1 in size). The error at a point is the
+/// partial with respect to `x_i` times `s_i = |x_i|` (1 where `x_i` is 0,
+/// a location at the origin), which is the change in the log probability
+/// per relative change in `x_i`. The error at a point is the
 /// largest error in any elasticity, relative to the largest elasticity
 /// there. That is the gradient's error as a sampler sees it, and it is
 /// scale-free, so a log probability of -1e-40 is held to the same relative
@@ -281,13 +277,28 @@ fn check_gradient_tables(cases: Vec<GradientCase>) {
             let (c, rest) = row.split_at(counts);
             let (args, reference) = rest.split_at(reals);
             let g = gradient(c, args);
-            let scale: Vec<f64> = args.iter().map(|x| x.abs().max(1.0)).collect();
+            // |argument|, or 1 at an argument of 0 (a location at 0), divided
+            // by the largest so that no product overflows. Flooring each at 1
+            // instead let a partial at x = 1e-200 outweigh one at
+            // sigma = 1e200 with the same elasticity, and a zeroed sigma
+            // partial pass.
+            let raw: Vec<f64> = args
+                .iter()
+                .map(|x| if *x == 0.0 { 1.0 } else { x.abs() })
+                .collect();
+            let top = raw.iter().fold(0.0f64, |m, s| m.max(*s));
+            let scale: Vec<f64> = raw.iter().map(|s| s / top).collect();
+            // Over the finite partials: an infinite one (x = 1e-310 in a
+            // beta lcdf) would scale every other error in the row to zero.
             let largest = reference
                 .iter()
                 .zip(&scale)
+                .filter(|(r, _)| r.is_finite())
                 .fold(0.0f64, |m, (r, s)| m.max((r * s).abs()));
             for (i, (&got, &want)) in g.iter().zip(reference).enumerate() {
-                let difference = (got - want).abs();
+                // A partial too large for an f64 is infinite on both sides,
+                // and must match exactly.
+                let difference = if got == want { 0.0 } else { (got - want).abs() };
                 let e = if largest == 0.0 {
                     difference
                 } else {
@@ -332,23 +343,140 @@ macro_rules! gradient_tables {
     };
 }
 
+/// A distribution function with only its first real argument on the tape
+/// and the rest constants. That is the path of a censored model with
+/// fixed shapes: the shape derivatives are not wanted, and the series and
+/// continued fractions stop on the value alone, which the tables above
+/// (every argument on the tape) do not reach.
+macro_rules! fixed_parameters {
+    ($name:ident, $f:path, [$($i:literal)*]) => {
+        fn $name(a: &[f64]) -> f64 {
+            ad::value_and_gradient(|v| $f(v[0], $(a[$i]),*), &a[..1]).0
+        }
+    };
+}
+
+fixed_parameters!(student_t_lcdf_fixed, StudentT::lcdf, [1 2 3]);
+fixed_parameters!(student_t_lccdf_fixed, StudentT::lccdf, [1 2 3]);
+fixed_parameters!(half_student_t_lcdf_fixed, HalfStudentT::lcdf, [1 2]);
+fixed_parameters!(half_student_t_lccdf_fixed, HalfStudentT::lccdf, [1 2]);
+fixed_parameters!(gamma_lcdf_fixed, Gamma::lcdf, [1 2]);
+fixed_parameters!(gamma_lccdf_fixed, Gamma::lccdf, [1 2]);
+fixed_parameters!(inverse_gamma_lcdf_fixed, InverseGamma::lcdf, [1 2]);
+fixed_parameters!(inverse_gamma_lccdf_fixed, InverseGamma::lccdf, [1 2]);
+fixed_parameters!(beta_lcdf_fixed, Beta::lcdf, [1 2]);
+fixed_parameters!(beta_lccdf_fixed, Beta::lccdf, [1 2]);
+
+fn negative_binomial_lcdf_fixed(a: &[f64]) -> f64 {
+    ad::value_and_gradient(|v| NegativeBinomial::lcdf(a[0], v[0], a[2]), &a[1..2]).0
+}
+
+fn negative_binomial_lccdf_fixed(a: &[f64]) -> f64 {
+    ad::value_and_gradient(|v| NegativeBinomial::lccdf(a[0], v[0], a[2]), &a[1..2]).0
+}
+
+/// A table name, its rows, the function with the shapes held fixed, and
+/// the tolerance.
+type FixedCase = (&'static str, Vec<&'static [f64]>, fn(&[f64]) -> f64, f64);
+
+#[test]
+fn fixed_parameter_cdfs_match_mpmath() {
+    fn rows<const N: usize>(table: &'static [[f64; N]]) -> Vec<&'static [f64]> {
+        table.iter().map(|r| &r[..]).collect()
+    }
+    // The same tolerances as the tables with every argument on the tape.
+    let cases: Vec<FixedCase> = vec![
+        (
+            "student_t_lcdf",
+            rows(STUDENT_T_LCDF),
+            student_t_lcdf_fixed,
+            5e-14,
+        ),
+        (
+            "student_t_lccdf",
+            rows(STUDENT_T_LCCDF),
+            student_t_lccdf_fixed,
+            5e-14,
+        ),
+        (
+            "half_student_t_lcdf",
+            rows(HALF_STUDENT_T_LCDF),
+            half_student_t_lcdf_fixed,
+            2e-14,
+        ),
+        (
+            "half_student_t_lccdf",
+            rows(HALF_STUDENT_T_LCCDF),
+            half_student_t_lccdf_fixed,
+            2e-14,
+        ),
+        ("gamma_lcdf", rows(GAMMA_LCDF), gamma_lcdf_fixed, 5e-12),
+        ("gamma_lccdf", rows(GAMMA_LCCDF), gamma_lccdf_fixed, 3e-12),
+        (
+            "inverse_gamma_lcdf",
+            rows(INVERSE_GAMMA_LCDF),
+            inverse_gamma_lcdf_fixed,
+            2e-13,
+        ),
+        (
+            "inverse_gamma_lccdf",
+            rows(INVERSE_GAMMA_LCCDF),
+            inverse_gamma_lccdf_fixed,
+            2e-13,
+        ),
+        ("beta_lcdf", rows(BETA_LCDF), beta_lcdf_fixed, 5e-13),
+        ("beta_lccdf", rows(BETA_LCCDF), beta_lccdf_fixed, 1e-12),
+        (
+            "negative_binomial_lcdf",
+            rows(NEGATIVE_BINOMIAL_LCDF),
+            negative_binomial_lcdf_fixed,
+            2e-12,
+        ),
+        (
+            "negative_binomial_lccdf",
+            rows(NEGATIVE_BINOMIAL_LCCDF),
+            negative_binomial_lccdf_fixed,
+            4e-13,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, rows, f, tol) in cases {
+        let mut worst = (0.0f64, &[][..]);
+        for row in rows {
+            let (args, reference) = row.split_at(row.len() - 1);
+            let e = error(f(args), reference[0], 0.0);
+            if e.is_nan() || e > worst.0 {
+                worst = (e, args);
+            }
+            if e.is_nan() || e > tol {
+                failures.push(format!("{name}{args:?}: error {e:e} (tolerance {tol:e})"));
+            }
+        }
+        println!(
+            "{name:<24} fixed parameters, worst {:.2e} at {:?}",
+            worst.0, worst.1
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn continuous_cdf_partials_match_mpmath() {
     check_gradient_tables(gradient_tables! {
         // Each partial's error times its argument (at least 1), relative to
         // the largest such product at the point. The worst cases are the
-        // ends of the shape range, as for the values: a = 1e-3 for the gamma
-        // lccdf, nu = 1e6 for the Student's t, nu = 1e5 for the half t.
+        // ends of the shape range, as for the values: a = 0.01 for the gamma
+        // lccdf (3.5e-12), a = 1e6 for the inverse gamma (4.4e-13).
         GAMMA_LCDF_GRAD => gamma_lcdf, 1e-12;
-        GAMMA_LCCDF_GRAD => gamma_lccdf, 2e-11;
-        INVERSE_GAMMA_LCDF_GRAD => inverse_gamma_lcdf, 5e-13;
-        INVERSE_GAMMA_LCCDF_GRAD => inverse_gamma_lccdf, 5e-13;
+        GAMMA_LCCDF_GRAD => gamma_lccdf, 5e-12;
+        INVERSE_GAMMA_LCDF_GRAD => inverse_gamma_lcdf, 1e-12;
+        INVERSE_GAMMA_LCCDF_GRAD => inverse_gamma_lccdf, 1e-12;
         BETA_LCDF_GRAD => beta_lcdf, 2e-12;
         BETA_LCCDF_GRAD => beta_lccdf, 2e-12;
-        STUDENT_T_LCDF_GRAD => student_t_lcdf, 1e-10;
-        STUDENT_T_LCCDF_GRAD => student_t_lccdf, 1e-10;
-        HALF_STUDENT_T_LCDF_GRAD => half_student_t_lcdf, 3e-11;
-        HALF_STUDENT_T_LCCDF_GRAD => half_student_t_lccdf, 3e-11;
+        STUDENT_T_LCDF_GRAD => student_t_lcdf, 3e-13;
+        STUDENT_T_LCCDF_GRAD => student_t_lccdf, 3e-13;
+        HALF_STUDENT_T_LCDF_GRAD => half_student_t_lcdf, 5e-14;
+        HALF_STUDENT_T_LCCDF_GRAD => half_student_t_lccdf, 5e-14;
     });
 }
 
@@ -699,9 +827,9 @@ fn saddle_point_forms_keep_lopsided_and_subnormal_arguments() {
 
 /// Identities with exact answers, out to shapes where mpmath is slow:
 /// `I_{1/2}(a, a) = 1/2` at every shape, and a gamma with shape 1 is the
-/// exponential. Near the mean the continued fractions take about
-/// `sqrt(shape)` steps and their rounding accumulates, so the bound grows
-/// with the shape; these are the bounds the module documents.
+/// exponential. Near the mean the continued fractions take more steps as
+/// the shape grows and their rounding accumulates, so the bound grows with
+/// the shape; these are the bounds the module documents.
 #[test]
 fn incomplete_functions_meet_exact_identities() {
     let half = 0.5f64.ln();

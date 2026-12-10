@@ -2,7 +2,8 @@
 
 use super::incomplete::{beta_tails, gamma_tails};
 use super::special::{
-    digamma, ln_beta, ln_binomial_split, ln_poisson_raw, log1m_exp_neg, log1m_exp_neg_slope,
+    digamma, ln_beta, ln_binomial_split, ln_gamma_1p, ln_poisson_raw, log1m_exp_neg,
+    log1m_exp_neg_slope,
 };
 use super::{flat, invalid, outside, positive, reduce, require, vectorized, Arg, HALF_LN_TAU};
 use crate::ad::Real;
@@ -10,6 +11,35 @@ use crate::numerics::{std_normal_log_cdf, std_normal_log_cdf_derivative};
 use rand::distributions::Open01;
 use rand::Rng;
 use rand_distr::{Distribution, Exp1, StandardNormal};
+
+/// `ln P(alpha, z)` for a `z = e^log_z` below the smallest normal number,
+/// where `z` itself has underflowed or kept only a few bits: the leading
+/// term `alpha ln z - ln Γ(alpha + 1)`, exact to a relative `O(z)`. Returns
+/// the value and its derivatives with respect to `ln z` and `alpha`.
+fn gamma_lower_tiny(alpha: f64, log_z: f64) -> (f64, f64, f64) {
+    (
+        alpha * log_z - ln_gamma_1p(alpha),
+        alpha,
+        log_z - digamma(alpha + 1.0),
+    )
+}
+
+/// `ln Q(alpha, z) = ln(1 - P)` for the same tiny `z`. `P` is not small
+/// there unless `alpha` is not small too: `z^alpha` is 0.49 at `z = 1e-310`
+/// and `alpha = 1e-3`. Returns the value, its derivatives with respect to
+/// two arguments of which `ln z` is `ln u_i + const` or `const - ln u_i`
+/// (`sign_i` and `ln u_i` given), and its derivative with respect to
+/// `alpha`, each formed on the log scale: `P` can underflow where its
+/// derivatives do not (`d/dx (-beta x) = -beta` at `beta x = 1e-400`).
+fn gamma_upper_tiny(alpha: f64, log_z: f64, args: [(f64, f64); 2]) -> (f64, [f64; 2], f64) {
+    let (log_p, _, da) = gamma_lower_tiny(alpha, log_z);
+    // ln Q = ln(1 - e^log_p), and d ln Q = -(P / Q) d ln P.
+    let log_q = log1m_exp_neg(-log_p);
+    let log_ratio = log_p - log_q;
+    let d = args.map(|(sign, log_u)| -sign * (log_ratio + alpha.ln() - log_u).exp());
+    let dalpha = -da.signum() * (log_ratio + da.abs().ln()).exp();
+    (log_q, d, dalpha)
+}
 
 /// The value of a density `x^(shape - 1) ...` at `x = 0`: infinite below
 /// shape 1, `at_one` (a value and its partials) at shape 1, zero above. At
@@ -167,9 +197,16 @@ impl Gamma {
                     if x == f64::INFINITY {
                         return flat(0.0);
                     }
-                    let tails = gamma_tails(alpha, beta * x, want_alpha);
-                    let [dz, da] = tails.d_lower;
-                    (tails.log_lower, [dz * beta, da, dz * x])
+                    let z = beta * x;
+                    if z < f64::MIN_POSITIVE {
+                        let (value, d_log_z, da) = gamma_lower_tiny(alpha, beta.ln() + x.ln());
+                        return (value, [d_log_z / x, da, d_log_z / beta]);
+                    }
+                    let (tails, [slope, _]) = gamma_tails(alpha, z, want_alpha);
+                    // d ln P / d ln z = e^slope, and ln z = ln beta + ln x.
+                    let da = tails.d_lower[1];
+                    let d = |u: f64| (slope - u.ln()).exp();
+                    (tails.log_lower, [d(x), da, d(beta)])
                 })
         }
     }
@@ -190,9 +227,20 @@ impl Gamma {
                     if x == f64::INFINITY {
                         return outside();
                     }
-                    let tails = gamma_tails(alpha, beta * x, want_alpha);
-                    let [dz, da] = tails.d_upper;
-                    (tails.log_upper, [dz * beta, da, dz * x])
+                    let z = beta * x;
+                    if z < f64::MIN_POSITIVE {
+                        let (value, [dx, dbeta], da) = gamma_upper_tiny(
+                            alpha,
+                            beta.ln() + x.ln(),
+                            [(1.0, x.ln()), (1.0, beta.ln())],
+                        );
+                        return (value, [dx, da, dbeta]);
+                    }
+                    let (tails, [_, slope]) = gamma_tails(alpha, z, want_alpha);
+                    // d ln Q / d ln z = -e^slope, and ln z = ln beta + ln x.
+                    let da = tails.d_upper[1];
+                    let d = |u: f64| -(slope - u.ln()).exp();
+                    (tails.log_upper, [d(x), da, d(beta)])
                 })
         }
     }
@@ -272,9 +320,20 @@ impl InverseGamma {
                     if x == f64::INFINITY {
                         return flat(0.0);
                     }
-                    let tails = gamma_tails(alpha, beta / x, want_alpha);
-                    let [dz, da] = tails.d_upper;
-                    (tails.log_upper, [-dz * beta / (x * x), da, dz / x])
+                    let z = beta / x;
+                    if z < f64::MIN_POSITIVE {
+                        let (value, [dx, dbeta], da) = gamma_upper_tiny(
+                            alpha,
+                            beta.ln() - x.ln(),
+                            [(-1.0, x.ln()), (1.0, beta.ln())],
+                        );
+                        return (value, [dx, da, dbeta]);
+                    }
+                    let (tails, [_, slope]) = gamma_tails(alpha, z, want_alpha);
+                    // d ln Q / d ln z = -e^slope, and ln z = ln beta - ln x.
+                    let da = tails.d_upper[1];
+                    let d = |u: f64| (slope - u.ln()).exp();
+                    (tails.log_upper, [d(x), da, -d(beta)])
                 })
         }
     }
@@ -294,9 +353,16 @@ impl InverseGamma {
                     if x == f64::INFINITY {
                         return outside();
                     }
-                    let tails = gamma_tails(alpha, beta / x, want_alpha);
-                    let [dz, da] = tails.d_lower;
-                    (tails.log_lower, [-dz * beta / (x * x), da, dz / x])
+                    let z = beta / x;
+                    if z < f64::MIN_POSITIVE {
+                        let (value, d_log_z, da) = gamma_lower_tiny(alpha, beta.ln() - x.ln());
+                        return (value, [-d_log_z / x, da, d_log_z / beta]);
+                    }
+                    let (tails, [slope, _]) = gamma_tails(alpha, z, want_alpha);
+                    // d ln P / d ln z = e^slope, and ln z = ln beta - ln x.
+                    let da = tails.d_lower[1];
+                    let d = |u: f64| (slope - u.ln()).exp();
+                    (tails.log_lower, [-d(x), da, d(beta)])
                 })
         }
     }

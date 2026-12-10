@@ -155,8 +155,7 @@ fn discrete_reference_cases() -> Vec<ReferenceCase> {
         POISSON_LOG_LCDF => poisson_log_lcdf[1], 6e-14;
         POISSON_LOG_LCCDF => poisson_log_lccdf[1], 6e-14;
         NEGATIVE_BINOMIAL_LPMF => negative_binomial_lpmf[1], 1e-14;
-        // A size of 1e-3 (1.1e-12): the complement of a tail near 1 at a
-        // shape below 1, as for the gamma function.
+        // A size of 1e-3 (1.1e-12).
         NEGATIVE_BINOMIAL_LCDF => negative_binomial_lcdf[1], 2e-12;
         NEGATIVE_BINOMIAL_LCCDF => negative_binomial_lccdf[1], 4e-13;
         // At n = a = b = 1e5 the Stirling corrections of the saddle-point form
@@ -198,10 +197,9 @@ fn discrete_cdf_partials_match_mpmath() {
         BINOMIAL_LCCDF_GRAD => binomial_lccdf[2], 6e-14;
         BINOMIAL_LOGIT_LCDF_GRAD => binomial_logit_lcdf[2], 5e-14;
         BINOMIAL_LOGIT_LCCDF_GRAD => binomial_logit_lccdf[2], 5e-14;
-        // The size partial near the Poisson limit (phi = 1e8) is a small
-        // difference of larger terms; 4.4e-10 of the gradient's scale.
-        NEGATIVE_BINOMIAL_LCDF_GRAD => negative_binomial_lcdf[1], 7e-10;
-        NEGATIVE_BINOMIAL_LCCDF_GRAD => negative_binomial_lccdf[1], 7e-10;
+        // A size of 1e-3 with a mean of 1e3 (1.1e-12).
+        NEGATIVE_BINOMIAL_LCDF_GRAD => negative_binomial_lcdf[1], 3e-12;
+        NEGATIVE_BINOMIAL_LCCDF_GRAD => negative_binomial_lccdf[1], 3e-12;
     });
 }
 

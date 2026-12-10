@@ -24,9 +24,18 @@ versioning while the public API is stabilized.
   with analytic partials. Normalizing constants are always included. Values match
   mpmath to within 1e-14 at typical and tail points, apart from a few inputs that are
   ill-conditioned or cancel, and the incomplete-function distribution functions, which
-  lose precision at the ends of the shape range: up to 6.3e-11 at the tested shapes
-  of 1e-3 and 1e6, and progressively more below a shape of 1e-6 (3e-4 at 1e-12),
-  measured and documented in the module; partials pass finite-difference checks,
+  lose precision at the ends of the shape range: up to 3.5e-12 at the tested shapes
+  (a gamma shape of 0.01), progressively more below a shape of 1e-6 (3e-4 at 1e-12),
+  and at large shapes (1.3e-11 at `x = 1/2` and 8.1e-11 just off it at shapes of 1e10,
+  up to 4e-8 at 1e15 and 1e16), with the gamma series (below `x = a + 1`) NaN near the mean from a
+  shape of about 2e10 and the beta function from about 1e17, and with infinite or
+  endpoint results at some arguments near the ends of the floating-point range, all
+  measured and documented in the module;
+  partials match mpmath's numerical derivatives by their effect on the value (each
+  partial's error times the size of its argument, or 1 for an argument of 0, relative
+  to the largest such product; a partial
+  tiny next to the others can be off by more relative to itself, as the module
+  documents) and pass finite-difference checks,
   draws pass seeded moment and Kolmogorov-Smirnov tests, and NUTS fits of normal
   means, a normal scale with an inverse-gamma prior, right-censored exponential data,
   gamma-Poisson rates and beta-binomial probabilities match their exact posteriors

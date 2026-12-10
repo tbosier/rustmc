@@ -546,7 +546,8 @@ def tables():
 # here is computed at 60 and again at 100 digits and the two must agree to
 # 40 digits, so a slowly converging mpmath evaluation cannot pass unnoticed.
 # The partials are mpmath's numerical derivatives (mp.diff) of the same
-# functions, checked the same way. Poisson and binomial values at small
+# functions, at 60 and 100 digits, which must agree to 30 significant
+# digits. Poisson and binomial values at small
 # counts are also checked against direct sums of the mass function.
 # ---------------------------------------------------------------------------
 
@@ -629,14 +630,19 @@ def beta_series(p, q, u, v):
 def beta_tails_by_series(a, b, x, y=None):
     """Both tails of I_x(a, b) from the series, summing whichever tail needs
     fewer terms and taking the other as its complement, with the working
-    precision raised until the smaller tail keeps every digit. The
-    log-gammas of shapes near 1e6 are about 1e7, so 15 more digits cover
-    their cancellation in the prefactor."""
+    precision raised until the smaller tail keeps every digit."""
     a, b, x = m(a), m(b), m(x)
     y = 1 - x if y is None else m(y)
-    direct_lower = lower_series_is_shorter(float(a), float(b), float(x), float(y))
+    if float(x) == 0 or float(y) == 0:
+        # A variable that underflows a double (the step estimate below
+        # works in doubles): its own series converges at once.
+        direct_lower = float(x) == 0
+    else:
+        direct_lower = lower_series_is_shorter(float(a), float(b), float(x), float(y))
     base = mp.mp.dps
-    extra = 20
+    # The log-gammas grow like the shapes, and cancel to that many digits
+    # (19 at a shape of 5e19).
+    extra = 20 + max(0, int(mp.log10(max(a, b))))
     # The smaller of x and y is taken as given (to the 60 digits it was
     # computed with) and the larger as 1 minus it at each working
     # precision: the series assumes y = 1 - x exactly, and a y that misses
@@ -653,7 +659,9 @@ def beta_tails_by_series(a, b, x, y=None):
             else:
                 upper = beta_series(b, a, y, x)
                 lower = 1 - upper
-        small = min(lower, upper)
+        # Only the tail taken as a complement needs the extra precision; the
+        # summed one keeps its relative precision however small.
+        small = upper if direct_lower else lower
         if small > mp.mpf(10) ** -(extra - 15):
             return +lower, +upper
         extra = 2 * extra + (int(-mp.log10(small)) if small > 0 else base)
@@ -796,13 +804,15 @@ GAMMA_CDF_POINTS = [
     (50.0, 2.0, 1.0), (1e6, 1e6, 1.0), (1.0005e6, 1e6, 1.0), (0.99e6, 1e6, 1.0), (1.02e6, 1e6, 1.0),
     (1e4, 1e4, 1.0), (0.03, 1e3, 3e4), (700.0, 1.5, 0.5), (30.0, 3.0, 1.0), (0.2, 0.2, 1.0),
     (0.5, 0.1, 1.0), (0.9, 0.01, 1.0), (0.5, 1e-3, 1.0), (2.0, 1e-3, 1.0), (1e-300, 0.5, 1.0),
-    (4.0, 5.0, 1.0), (6.0, 5.0, 1.0),
+    (4.0, 5.0, 1.0), (6.0, 5.0, 1.0), (1e-200, 1.0, 1e-200), (1e-200, 2.5, 3.0),
+    (1e-310, 1e-3, 1.0), (2.0 ** -511, 8.0, 2.0 ** -511),
 ]
 
 INVERSE_GAMMA_CDF_POINTS = [
     # (x, alpha, beta)
     (1.0, 1.0, 1.0), (0.5, 2.0, 3.0), (3.0, 0.5, 1.0), (1e-3, 3.0, 1.0), (1e5, 2.5, 4.0),
     (1e-6, 1e6, 1.0), (1.0, 1e6, 1e6), (1.001, 1e6, 1e6), (2.0, 0.1, 1.0), (0.3, 4.0, 2.0),
+    (1e-200, 1.0, 1e-200), (1e200, 2.5, 1e-120),
 ]
 
 BETA_CDF_POINTS = [
@@ -811,6 +821,7 @@ BETA_CDF_POINTS = [
     (0.999999, 2.0, 0.2), (0.5, 1e6, 1e6), (0.5001, 1e6, 1e6), (0.25, 1e4, 3e4), (0.26, 1e4, 3e4),
     (1e-5, 1e-3, 1.0), (0.4, 30.0, 0.5), (0.6, 2.5, 2.5), (0.01, 1e3, 5.0), (0.5, 0.05, 0.05),
     (0.3, 0.1, 1.0), (0.7, 0.5, 30.0), (0.999, 50.0, 2.0), (1e-3, 2.0, 1e3), (0.2, 3.0, 3.0),
+    (0.9999999999, 1e6, 1e-3), (1e-310, 1.0, 1.0), (0.3, 1e15, 2.5), (5e-324, 0.1, 0.1),
 ]
 
 STUDENT_T_CDF_POINTS = [
@@ -818,25 +829,30 @@ STUDENT_T_CDF_POINTS = [
     (0.3, 3.0, 0.0, 1.0), (-2.0, 1.0, 0.5, 2.0), (4.0, 0.5, 0.0, 1.0), (1e3, 2.5, 0.0, 1.0),
     (-1e8, 4.0, 1.0, 3.0), (0.7, 1e3, 0.0, 1.0), (-5.0, 30.0, 0.0, 1.0), (0.0, 7.0, 0.0, 1.0),
     (1.5, 0.1, 0.0, 1.0), (2.0, 1e6, 0.0, 1.0), (-30.0, 1e4, 0.0, 1.0), (1e200, 5.0, 0.0, 1.0),
-    (-1e-10, 3.0, 0.0, 1.0), (12.0, 2.0, 2.0, 0.5),
+    (-1e-10, 3.0, 0.0, 1.0), (12.0, 2.0, 2.0, 0.5), (1.0, 1e20, 0.0, 1.0), (0.1, 1e20, 0.0, 1.0),
+    (-40.0, 1e16, 0.0, 1.0), (8.0, 1e20, 0.0, 1.0), (1e10, 1e20, 0.0, 1.0),
+    (1.0, 1.0, 0.0, 1e-120), (1e200, 1.0, 1.0, 1.0),
 ]
 
 HALF_STUDENT_T_CDF_POINTS = [
     # (x, nu, sigma)
     (0.3, 3.0, 1.0), (5.0, 1.0, 2.0), (1e6, 2.0, 1.0), (0.5, 1e5, 1.0), (2.0, 0.2, 1.0),
-    (1e-8, 3.0, 1.0), (40.0, 4.0, 0.5),
+    (1e-8, 3.0, 1.0), (40.0, 4.0, 0.5), (1e-200, 1.0, 1.0), (1e-20, 1e-6, 1.0),
+    (7e-9, 1.0, 1.0), (1.0, 1.0, 1e-120),
+    (1e-150, 1e20, 1.0), (0.01, 1.0, 1e308), (1e-200, 1.0, 1e200),
 ]
 
 POISSON_CDF_POINTS = [
     # (k, lambda)
     (0, 1.0), (3, 2.5), (15, 15.0), (16, 15.0), (1000000, 1000000.0), (1001000, 1000000.0),
     (999000, 1000000.0), (5, 1e-10), (100, 3.0), (2, 1e-200), (40, 1e3), (0, 800.0), (20, 0.5),
+    (0, 1e-310),
 ]
 
 POISSON_LOG_CDF_POINTS = [
     # (k, eta)
     (0, 0.0), (3, 0.9), (15, 2.70805020110221), (1000000, 13.815510557964274), (5, -30.0),
-    (100, 1.0), (40, 7.0), (2, -650.0),
+    (100, 1.0), (40, 7.0), (2, -650.0), (1000000, -700.0), (3, -45.0), (3, -35.0),
 ]
 
 BINOMIAL_CDF_POINTS = [
@@ -849,14 +865,16 @@ BINOMIAL_CDF_POINTS = [
 BINOMIAL_LOGIT_CDF_POINTS = [
     # (k, n, eta)
     (3, 10, -0.8), (0, 10, 2.0), (500000, 1000000, 0.0), (1, 1000, -14.0), (998, 1000, 14.0),
-    (2, 5, 40.0), (2, 5, -40.0),
+    (2, 5, 40.0), (2, 5, -40.0), (0, 1, 1000.0), (0, 1, -1000.0), (3, 7, 800.0), (3, 7, -800.0),
+    (0, 10, 708.0), (0, 10, -708.0), (3, 7, 42.0), (3, 7, -42.0),
 ]
 
 NEGATIVE_BINOMIAL_CDF_POINTS = [
     # (k, mu, phi)
     (0, 2.0, 1.0), (3, 2.0, 0.5), (10, 3.5, 7.0), (1000, 1000.0, 1e6), (1000, 1e3, 1e-3),
     (0, 1e-8, 2.0), (50, 3.0, 1e8), (100000, 99000.0, 50.0), (5, 1e6, 0.1), (2, 1e-3, 1e-3),
-    (40, 5.0, 2.0),
+    (40, 5.0, 2.0), (0, 0.01, 1e16), (0, 0.1, 1e8), (3, 3.0, 1e12), (7, 3.0, 1e12),
+    (0, 20.0, 1e20),
 ]
 
 # Each entry: table prefix, points, tail function, number of leading count
@@ -888,10 +906,29 @@ def partials(f, point, n_counts, which):
             args = list(reals)
             args[i] = v
             return f(*counts, *args, which)
+        large = max([abs(v) for v in reals] + [mp.mpf(1)])
         if reals[i] > 0:
-            out.append(mp.diff(lambda u: g(mp.exp(u)), mp.log(reals[i])) / reals[i])
+            # With the precision raised by the digits between the largest
+            # argument and this one, so a step in mu = 1 still moves
+            # x - mu at x = 1e200.
+            extra = 40 + max(0, int(mp.log10(large / reals[i])))
+            with mp.workdps(mp.mp.dps + extra):
+                out.append(mp.diff(lambda u: g(mp.exp(u)), mp.log(reals[i])) / reals[i])
         else:
-            out.append(mp.diff(g, reals[i]))
+            # mp.diff's own step at 0 is too small to move x - mu when x is
+            # 1e200. This step is a fraction of the smallest nonzero
+            # argument (a scale of 1e-30 sets how fast the function varies)
+            # that shrinks with the precision, 10^-(dps / 2): the central
+            # differences at 60 and 100 digits differ in their O(h^2)
+            # errors, so the agreement check below catches a step too wide
+            # for the function (at t = 1e10, where it varies on a scale of
+            # 1e-10, 10^-(dps / 3) failed it). The working precision is
+            # raised by the digits between the largest argument and the
+            # step.
+            small = min([abs(v) for v in reals if v != 0] + [mp.mpf(1)])
+            h = small * mp.mpf(10) ** -(mp.mp.dps // 2)
+            with mp.workdps(mp.mp.dps + 40 + int(mp.log10(large / h))):
+                out.append(mp.diff(g, reals[i], h=h))
     return out
 
 
@@ -899,8 +936,12 @@ def stable_partials(f, point, n_counts, which):
     with mp.workdps(100):
         hi = partials(f, point, n_counts, which)
     lo = partials(f, point, n_counts, which)
+    # Each partial to 30 significant digits (relative, so a tiny partial
+    # is held to its own size), or, where the partial is zero to 100
+    # digits, below 1e-50.
     for a, b in zip(lo, hi):
-        assert abs(a - b) <= mp.mpf(10) ** -30 * max(abs(b), 1), (f.__name__, point, which, lo, hi)
+        bound = mp.mpf(10) ** -30 * abs(b) if b != 0 else mp.mpf(10) ** -50
+        assert abs(a - b) <= bound, (f.__name__, point, which, lo, hi)
     return lo
 
 
@@ -913,6 +954,9 @@ def incomplete_tables(add):
             for p in points:
                 v = stable(f, *p, which)
                 if mp.isinf(v):
+                    # A tail that is exactly 0 (outside the support); listed
+                    # so that a wrong infinity cannot drop a point unseen.
+                    print(f"skipped {name} {p}: {v}", file=sys.stderr, flush=True)
                     continue
                 rows.append(p + (v,))
                 grads.append(p + tuple(stable_partials(f, p, n_counts, which)))

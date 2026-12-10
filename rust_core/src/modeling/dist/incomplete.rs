@@ -2,42 +2,48 @@
 //! with their derivatives with respect to the variable and to the shape
 //! parameters.
 //!
-//! The values follow the classical regions (Numerical Recipes, 3rd ed.,
-//! sections 6.2 and 6.4): the power series for the lower gamma tail below
-//! `x = a + 1` and Legendre's continued fraction for the upper tail above
-//! it; for the beta function, the continued fraction for whichever tail
-//! lies below the mean, by the symmetry `I_x(a, b) = 1 - I_{1-x}(b, a)`,
+//! The values use the series and continued fractions of Numerical Recipes
+//! (3rd ed., sections 6.2 and 6.4) in its regions, without the quadrature
+//! that edition switches to at large shapes: the power series for the
+//! lower gamma tail below `x = a + 1` and Legendre's continued fraction for
+//! the upper tail above it; for the beta function, the continued fraction
+//! for the lower tail below `x = (a + 1) / (a + b + 2)` and for the upper
+//! tail above it, by the symmetry `I_x(a, b) = 1 - I_{1-x}(b, a)`, both
 //! evaluated by the modified Lentz method. The prefactors `x^a e^-x /
 //! Γ(a + 1)` and `x^a (1 - x)^b / B(a, b)` are taken in Loader's
-//! saddle-point form (`special::ln_poisson_raw`, `special::ln_binomial_raw`)
-//! so large shapes do not lose them to cancellation, and everything is kept
-//! as a logarithm, so a tail far below the underflow threshold is still
-//! returned to full precision.
+//! saddle-point form (`special::ln_poisson_raw`,
+//! `special::ln_binomial_split`) so large shapes do not lose them to
+//! cancellation, and everything is kept as a logarithm, so a tail far
+//! below the underflow threshold is still returned to full precision.
 //!
 //! The shape derivatives differentiate the same series and continued
 //! fractions in forward mode: every quantity in the iteration carries its
 //! derivative with respect to the shapes (a dual number), and the iteration
-//! stops only when both the value and the derivatives have converged. For
-//! the continued fractions this is the approach of Boik and Robison-Cox,
-//! "Derivatives of the incomplete beta function", Journal of Statistical
-//! Software 3(1), 1998, who differentiate the recurrences for the
+//! stops only when both the value and the derivatives have settled. Boik
+//! and Robison-Cox, "Derivatives of the incomplete beta function", Journal
+//! of Statistical Software 3(1), 1998, differentiate the recurrences for the
 //! convergents; differentiating Lentz's recurrence instead gives the
-//! derivative of the same convergents. The derivative of a convergent
-//! converges to the derivative of the limit for these fractions (Boik and
-//! Robison-Cox, section 3), and the tests compare the results with mpmath's
-//! numerical derivatives at 60 digits.
+//! derivatives of the same convergents. That these converge to the
+//! derivatives of the limit is not proved here: the tests compare them with
+//! mpmath's numerical derivatives at 60 and 100 digits.
 //!
 //! Both tails are returned. The one the series or continued fraction
 //! gives keeps its relative precision, however small; the other is `ln_1p`
-//! of minus it. The regions make the direct tail the smaller one except at
-//! shapes well below 1, where it can be the one near 1 and the complement
-//! keeps only about 1e-14 absolute (see the module docs of `dist`).
-//! Iteration counts grow with the shape near the mean, roughly like its
-//! cube root: the beta continued fraction at `a = b`, `x = 1/2` stops after
-//! 26 steps at a shape of 1e2, 526 at 1e6 and 10,696 at 1e10 (measured,
-//! value only). Past `MAX_ITERATIONS` the result is NaN.
+//! of minus it, which keeps its relative precision while it is not small
+//! and loses about `eps / c` of it at a value `c`. The direct tail is not
+//! always the smaller: `P(2, 2.9) = 0.79` is summed directly and its
+//! complement is 0.21, and `Q(1, 1.99) = 0.137` is a complement too. At
+//! shapes well below 1 the direct tail can be the one near 1, and the
+//! complement keeps only about 1e-14 absolute (see the module docs of
+//! `dist`).
+//!
+//! The number of steps grows with the shape near the mean. The gamma
+//! series there takes a number growing like `sqrt(a)`, passes
+//! `MAX_ITERATIONS` between shapes of 1e10 and 2e10, and returns NaN from
+//! there up. The beta continued fraction at `a = b`, `x = 1/2` still
+//! settles at 1e12 (measured once).
 
-use super::special::{digamma, ln_binomial_raw, ln_poisson_raw};
+use super::special::{digamma, digamma_shift, ln_binomial_split, ln_poisson_raw};
 use std::ops::{Add, Div, Mul, Sub};
 
 const MAX_ITERATIONS: usize = 1_000_000;
@@ -141,11 +147,10 @@ impl<const N: usize> Mul<f64> for Dual<N> {
     }
 }
 
-/// Whether a factor `del` multiplying a running product `h` has converged
-/// in value and in every derivative.
-fn converged<const N: usize>(del: Dual<N>, h: Dual<N>) -> bool {
-    (del.v - 1.0).abs() < EPS
-        && (0..N).all(|i| (del.d[i] / del.v).abs() <= EPS * (h.d[i] / h.v).abs().max(1.0))
+/// Whether the derivatives of a factor `del` multiplying a running product
+/// `h` have settled relative to those of `h`.
+fn derivatives_settled<const N: usize>(del: Dual<N>, h: Dual<N>) -> bool {
+    (0..N).all(|i| (del.d[i] / del.v).abs() <= EPS * (h.d[i] / h.v).abs().max(1.0))
 }
 
 /// Both tails of a distribution on the log scale, with the derivatives of
@@ -184,10 +189,26 @@ impl<const N: usize> Tails<N> {
         }
     }
 
-    /// Both tails from the logarithm of the smaller one (`small_is_lower`
-    /// says which) and its derivatives: the other is `ln_1p(-small)`, and
+    /// Replaces the derivatives with respect to the variable (index 0) by
+    /// `f / F` and `-f / (1 - F)` from the log density, which keeps them
+    /// finite where the ratio in [`Tails::from_small`] would overflow
+    /// first (a variable near the bottom of the range).
+    pub(crate) fn with_variable_slopes(mut self, log_density: f64) -> Self {
+        self.d_lower[0] = (log_density - self.log_lower).exp();
+        self.d_upper[0] = -(log_density - self.log_upper).exp();
+        self
+    }
+
+    /// Both tails from the logarithm of one of them (`small_is_lower` says
+    /// which; it is the smaller one except in the gamma series, which
+    /// gives `P` on its whole region) and its derivatives: the other is
+    /// `ln_1p(-small)`, and
     /// `d ln(1 - s) = -s / (1 - s) d ln s`.
     pub(crate) fn from_small(log_small: f64, d_small: [f64; N], small_is_lower: bool) -> Self {
+        // A probability cannot exceed 1; at shapes far below 1 the direct
+        // tail can round just above it. (f64::min would turn a NaN into 0,
+        // a certainty.)
+        let log_small = if log_small > 0.0 { 0.0 } else { log_small };
         let small = log_small.exp();
         let log_large = (-small).ln_1p();
         let ratio = -(log_small - log_large).exp();
@@ -212,20 +233,26 @@ impl<const N: usize> Tails<N> {
 
 /// The regularized incomplete gamma function: `P(a, x)` (lower) and
 /// `Q(a, x)` (upper) for `a > 0`, `x >= 0`, with derivatives with respect
-/// to `[x, a]`. The `a` derivatives are computed only if `want_a`.
-pub(crate) fn gamma_tails(a: f64, x: f64, want_a: bool) -> Tails<2> {
+/// to `[ln x, a]` (the `a` ones only if `want_a`), and the logarithms of
+/// the magnitudes of the two `ln x` derivatives, `ln(x f / P)` and
+/// `ln(x f / Q)`. A caller whose argument `u` enters as a power of `x`
+/// takes its partial as `exp(log_slope - ln u)`, which neither overflows
+/// where `d/dx` does (`a / x` at a tiny `x`) nor underflows where `d/d ln
+/// x` does (`x f / Q` at `x = 1e-200`, while `f / Q` is 1e-299).
+pub(crate) fn gamma_tails(a: f64, x: f64, want_a: bool) -> (Tails<2>, [f64; 2]) {
     if a.is_nan() || a <= 0.0 || x.is_nan() || a == f64::INFINITY {
-        return Tails::nan();
+        return (Tails::nan(), [f64::NAN; 2]);
     }
     if x <= 0.0 {
-        return Tails::limit(false);
+        return (Tails::limit(false), [f64::NEG_INFINITY; 2]);
     }
     if x == f64::INFINITY {
-        return Tails::limit(true);
+        return (Tails::limit(true), [f64::NEG_INFINITY; 2]);
     }
-    // ln(x^a e^-x / Γ(a + 1)), and the log density x^(a-1) e^-x / Γ(a).
+    // ln(x^a e^-x / Γ(a + 1)), and ln(x f(x)) for the density f(x) =
+    // x^(a-1) e^-x / Γ(a).
     let log_poisson = ln_poisson_raw(a, x);
-    let log_density = log_poisson + a.ln() - x.ln();
+    let log_x_density = log_poisson + a.ln();
     if x < a + 1.0 {
         // P = x^a e^-x / Γ(a + 1) * sum_n x^n / ((a + 1) ... (a + n)).
         let ad = Dual::<1>::variable(a, 0);
@@ -235,7 +262,13 @@ pub(crate) fn gamma_tails(a: f64, x: f64, want_a: bool) -> Tails<2> {
         for n in 1..MAX_ITERATIONS {
             term = term * (ad + n as f64).recip() * x;
             sum = sum + term;
-            if term.v <= EPS * sum.v
+            // The terms shrink by at least `rho` from here on, so the rest of
+            // the sum is at most term rho / (1 - rho); near the mean of a
+            // large shape `rho` is near 1, and stopping at the first term
+            // below eps left 3.8e-14 in ln P(1e6, 1e6).
+            let rho = x / (a + n as f64 + 1.0);
+            if rho < 1.0
+                && term.v * rho <= EPS * sum.v * (1.0 - rho)
                 && (!want_a || term.d[0].abs() <= EPS * sum.d[0].abs().max(sum.v))
             {
                 done = true;
@@ -243,7 +276,7 @@ pub(crate) fn gamma_tails(a: f64, x: f64, want_a: bool) -> Tails<2> {
             }
         }
         if !done {
-            return Tails::nan();
+            return (Tails::nan(), [f64::NAN; 2]);
         }
         let log_lower = log_poisson + sum.v.ln();
         let da = if want_a {
@@ -251,8 +284,13 @@ pub(crate) fn gamma_tails(a: f64, x: f64, want_a: bool) -> Tails<2> {
         } else {
             0.0
         };
-        let dx = (log_density - log_lower).exp();
-        Tails::from_small(log_lower, [dx, da], true)
+        // d ln P / d ln x = x f / P = a / sum, with no difference of large
+        // logarithms.
+        let log_slope_lower = a.ln() - sum.v.ln();
+        let mut tails = Tails::from_small(log_lower, [log_slope_lower.exp(), da], true);
+        let log_slope_upper = log_x_density - tails.log_upper;
+        tails.d_upper[0] = -log_slope_upper.exp();
+        (tails, [log_slope_lower, log_slope_upper])
     } else {
         // Q = x^a e^-x / Γ(a) * 1 / (x + 1 - a - 1 (1 - a) / (x + 3 - a - ...)).
         let ad = Dual::<1>::variable(a, 0);
@@ -270,13 +308,15 @@ pub(crate) fn gamma_tails(a: f64, x: f64, want_a: bool) -> Tails<2> {
             c = (b + an / c).guard();
             let del = d * c;
             h = h * del;
-            if converged(del, h) || (!want_a && (del.v - 1.0).abs() < EPS) {
+            // <=, as Numerical Recipes: at x = 1.1e308, b + 2 rounds to b and
+            // del stays at 1 + 2^-52.
+            if (del.v - 1.0).abs() <= EPS && (!want_a || derivatives_settled(del, h)) {
                 done = true;
                 break;
             }
         }
         if !done {
-            return Tails::nan();
+            return (Tails::nan(), [f64::NAN; 2]);
         }
         let log_upper = log_poisson + a.ln() + h.v.ln();
         let da = if want_a {
@@ -284,36 +324,78 @@ pub(crate) fn gamma_tails(a: f64, x: f64, want_a: bool) -> Tails<2> {
         } else {
             0.0
         };
-        let dx = -(log_density - log_upper).exp();
-        Tails::from_small(log_upper, [dx, da], false)
+        // d ln Q / d ln x = -x f / Q = -1 / h.
+        let log_slope_upper = -h.v.ln();
+        let mut tails = Tails::from_small(log_upper, [-log_slope_upper.exp(), da], false);
+        let log_slope_lower = log_x_density - tails.log_lower;
+        tails.d_lower[0] = log_slope_lower.exp();
+        (tails, [log_slope_lower, log_slope_upper])
     }
 }
 
 /// The continued fraction of `I_x(a, b)` (Numerical Recipes' `betacf`),
-/// with derivatives with respect to `[a, b]`.
-fn beta_fraction(a: f64, b: f64, x: f64, want: bool) -> Option<Dual<2>> {
+/// with derivatives with respect to `[a, b]`, for `x` given with its
+/// complement `y = 1 - x`.
+///
+/// With `x` near 1 and `a` large, the odd steps of Lentz's recurrence form
+/// `1 - r x` with `r = (a + m)(a + b + m) / ((a + 2m)(a + 2m + 1))` near 1,
+/// and lose about `eps / (1 - r x)` of relative precision per step, which
+/// reached 4e-8 in a Student's t at `nu = 1e16` and 5e-6 in a negative
+/// binomial at a size of 1e12. For `x > 1/2` those steps are written as
+/// `(1 - r) + r y` instead, with `1 - r` from its expanded numerator, and
+/// take `c - 1` and `d - 1` from the even step before them, so `1 + aa d`
+/// near 0 is formed without cancelling.
+fn beta_fraction(a: f64, b: f64, x: f64, y: f64, want: bool) -> Option<Dual<2>> {
     let a = Dual::<2>::variable(a, 0);
     let b = Dual::<2>::variable(b, 1);
+    let near_one = x > 0.5;
+    let one = Dual::<2>::constant(1.0);
     let qab = a + b;
     let qap = a + 1.0;
     let qam = a + -1.0;
-    let one = Dual::<2>::constant(1.0);
+    // 1 - (a + b) x / (a + 1) = ((1 - b) + (a + b) y) / (a + 1).
+    let first = if near_one {
+        ((one - b) + qab * y) / qap
+    } else {
+        one - qab * x / qap
+    };
+    let mut d = first.guard().recip();
     let mut c = one;
-    let mut d = (one - qab * x / qap).guard().recip();
     let mut h = d;
     for m in 1..MAX_ITERATIONS {
         let m = m as f64;
         let m2 = 2.0 * m;
+        // Even step, keeping d' - 1 = -aa d d' and c' - 1 = aa / c for the
+        // odd step.
         let aa = (b + -m) * (m * x) / ((qam + m2) * (a + m2));
-        d = (one + aa * d).guard().recip();
-        c = (one + aa / c).guard();
+        let d_new = (one + aa * d).guard().recip();
+        let dm1 = (aa * d * d_new) * -1.0;
+        let cm1 = aa / c;
+        c = (one + cm1).guard();
+        d = d_new;
         h = h * d * c;
-        let aa = (a + m) * (qab + m) * -x / ((a + m2) * (qap + m2));
-        d = (one + aa * d).guard().recip();
-        c = (one + aa / c).guard();
+        // Odd step, aa = -r x.
+        let denominator = (a + m2) * (qap + m2);
+        let r = (a + m) * (qab + m) / denominator;
+        let aa = r * -x;
+        let (d_den, c_new) = if near_one {
+            // 1 - r = (a (2m + 1 - b) + m (3m + 2 - b)) / denominator.
+            let one_minus_r =
+                (a * ((one * (m2 + 1.0)) - b) + (one * (3.0 * m + 2.0) - b) * m) / denominator;
+            let g = one_minus_r + r * y;
+            // 1 + aa d = 1 - r x (1 + (d - 1)), and c + aa = (c - 1) + (1 - r x).
+            (g - r * x * dm1, (g + cm1) / c)
+        } else {
+            (one + aa * d, one + aa / c)
+        };
+        d = d_den.guard().recip();
+        c = c_new.guard();
         let del = d * c;
         h = h * del;
-        if converged(del, h) || (!want && (del.v - 1.0).abs() < EPS) {
+        // The distance of del from 1 directly: formed from c - 1 and d - 1
+        // it rounds to the size of those (1.8e-12 at nu = 1e6) and reads
+        // as settled early.
+        if (del.v - 1.0).abs() <= EPS && (!want || derivatives_settled(del, h)) {
             return Some(h);
         }
     }
@@ -336,47 +418,72 @@ pub(crate) fn beta_tails(a: f64, b: f64, x: f64, y: f64, want_shapes: bool) -> T
     if y <= 0.0 {
         return Tails::limit(true);
     }
-    // ln(x^a y^b / B(a, b)) = ln(ab / (a + b)) + ln(C(a + b, a) x^a y^b).
-    let log_prefix = a.ln() + b.ln() - (a + b).ln() + ln_binomial_raw(a, a + b, x, y);
-    let log_density = log_prefix - x.ln() - y.ln();
-    let (dpre_a, dpre_b) = if want_shapes {
-        let total = digamma(a + b);
-        (x.ln() - digamma(a) + total, y.ln() - digamma(b) + total)
+    // The logarithm of the larger of x and y through ln_1p of the smaller,
+    // which is the one given precisely.
+    let log_x = if x > 0.5 { (-y).ln_1p() } else { x.ln() };
+    let log_y = if y > 0.5 { (-x).ln_1p() } else { y.ln() };
+    let total = a + b;
+    // ln(x^a y^b / B(a, b)) = ln(ab / (a + b)) + ln(C(a + b, a) x^a y^b),
+    // with a and b passed separately so neither is lost to a + b.
+    let log_prefix = a.ln() + b.ln() - total.ln() + ln_binomial_split(a, b, x, y);
+    let log_density = log_prefix - log_x - log_y;
+    // The prefactor's shape derivatives are ln x - ψ(a) + ψ(a + b) and
+    // ln y - ψ(b) + ψ(a + b). The continued fraction's tail also divides by
+    // its first shape, and -ψ(a) - 1/a is -ψ(a + 1); taking the digamma
+    // differences whole avoids cancelling large terms (a large shape, or
+    // the 1/a of a tiny one).
+    // x < (a + 1) / (a + b + 2), tested on y where x is near 1: both sides
+    // can round to 1 (nu = 1e20 in a Student's t), while y keeps its value.
+    let lower_region = if x > 0.5 {
+        y > (b + 1.0) / (total + 2.0)
     } else {
-        (0.0, 0.0)
+        x < (a + 1.0) / (total + 2.0)
     };
-    if x < (a + 1.0) / (a + b + 2.0) {
-        let Some(cf) = beta_fraction(a, b, x, want_shapes) else {
+    if lower_region {
+        let Some(cf) = beta_fraction(a, b, x, y, want_shapes) else {
             return Tails::nan();
         };
         let log_lower = log_prefix + cf.v.ln() - a.ln();
         let [cf_a, cf_b] = cf.log_derivatives();
         let d = [
-            (log_density - log_lower).exp(),
+            // density / I = a / (x y cf).
+            (a.ln() - log_x - log_y - cf.v.ln()).exp(),
             if want_shapes {
-                dpre_a + cf_a - 1.0 / a
+                log_x + digamma_shift(a + 1.0, b - 1.0, total) + cf_a
             } else {
                 0.0
             },
-            if want_shapes { dpre_b + cf_b } else { 0.0 },
+            if want_shapes {
+                log_y + digamma_shift(b, a, total) + cf_b
+            } else {
+                0.0
+            },
         ];
-        Tails::from_small(log_lower, d, true)
+        let mut tails = Tails::from_small(log_lower, d, true);
+        tails.d_upper[0] = -(log_density - tails.log_upper).exp();
+        tails
     } else {
-        let Some(cf) = beta_fraction(b, a, y, want_shapes) else {
+        let Some(cf) = beta_fraction(b, a, y, x, want_shapes) else {
             return Tails::nan();
         };
         let log_upper = log_prefix + cf.v.ln() - b.ln();
         // The fraction's parameters are (b, a): its first derivative is b's.
         let [cf_b, cf_a] = cf.log_derivatives();
         let d = [
-            -(log_density - log_upper).exp(),
-            if want_shapes { dpre_a + cf_a } else { 0.0 },
+            -(b.ln() - log_x - log_y - cf.v.ln()).exp(),
             if want_shapes {
-                dpre_b + cf_b - 1.0 / b
+                log_x + digamma_shift(a, b, total) + cf_a
+            } else {
+                0.0
+            },
+            if want_shapes {
+                log_y + digamma_shift(b + 1.0, a - 1.0, total) + cf_b
             } else {
                 0.0
             },
         ];
-        Tails::from_small(log_upper, d, false)
+        let mut tails = Tails::from_small(log_upper, d, false);
+        tails.d_lower[0] = (log_density - tails.log_lower).exp();
+        tails
     }
 }

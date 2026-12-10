@@ -402,6 +402,16 @@ impl BinomialLogit {
                     return invalid();
                 }
                 let (p, q) = (sigmoid(eta), sigmoid(-eta));
+                let k = k.floor();
+                if n * q < 1e-17 && k >= 0.0 && k < n {
+                    // The mass at k is the whole tail to a relative n (1 - p)
+                    // / p, below rounding here, and its logarithm comes from
+                    // eta directly. The general path's d/dp, about -n / q,
+                    // overflows when q is near the bottom of the range.
+                    let (log_p, log_q) = (-softplus(-eta), -softplus(eta));
+                    let value = binomial_log_mass(k, n, p, q, log_p, log_q);
+                    return (value, [k * q - (n - k) * p]);
+                }
                 let (value, [dp]) = binomial_tail(k, n, p, q, true);
                 (value, [dp * p * q])
             })
@@ -417,6 +427,14 @@ impl BinomialLogit {
                     return invalid();
                 }
                 let (p, q) = (sigmoid(eta), sigmoid(-eta));
+                let k = k.floor();
+                if n * p < 1e-17 && k >= 0.0 && k < n {
+                    // P(K > k) is the mass at k + 1 to a relative n p / q,
+                    // below rounding here.
+                    let (log_p, log_q) = (-softplus(-eta), -softplus(eta));
+                    let value = binomial_log_mass(k + 1.0, n, p, q, log_p, log_q);
+                    return (value, [(k + 1.0) * q - (n - k - 1.0) * p]);
+                }
                 let (value, [dp]) = binomial_tail(k, n, p, q, false);
                 (value, [dp * p * q])
             })
@@ -478,8 +496,9 @@ impl Poisson {
                     // d P(K <= k) / d lambda = -P(K = k), which is 1 at k = 0.
                     return (0.0, [if m == 1.0 { -1.0 } else { 0.0 }]);
                 }
-                let tails = gamma_tails(m, lambda, false);
-                (tails.log_upper, [tails.d_upper[0]])
+                let (tails, [_, slope]) = gamma_tails(m, lambda, false);
+                // d ln Q / d ln lambda = -e^slope.
+                (tails.log_upper, [-(slope - lambda.ln()).exp()])
             })
         }
     }
@@ -498,8 +517,8 @@ impl Poisson {
                 if k == f64::INFINITY || lambda == 0.0 {
                     return outside();
                 }
-                let tails = gamma_tails(k.floor() + 1.0, lambda, false);
-                (tails.log_lower, [tails.d_lower[0]])
+                let (tails, [slope, _]) = gamma_tails(k.floor() + 1.0, lambda, false);
+                (tails.log_lower, [(slope - lambda.ln()).exp()])
             })
         }
     }
@@ -549,14 +568,25 @@ impl PoissonLog {
                 if k < 0.0 {
                     return outside();
                 }
+                if k == f64::INFINITY {
+                    // P(K <= inf) = 1 at every rate.
+                    return flat(0.0);
+                }
                 let lambda = eta.exp();
-                if k == f64::INFINITY || lambda == 0.0 {
+                if lambda == f64::INFINITY {
+                    // The rate overflows. ln P(K <= k) can still be finite
+                    // for a count near the rate, but forming it needs every
+                    // term on the log scale, which this does not do.
+                    return outside();
+                }
+                if lambda == 0.0 {
                     // d ln P(K <= k) / d eta = -lambda P(K = k) / P(K <= k).
                     let d = if k.floor() == 0.0 { -lambda } else { 0.0 };
                     return (0.0, [d]);
                 }
-                let tails = gamma_tails(k.floor() + 1.0, lambda, false);
-                (tails.log_upper, [tails.d_upper[0] * lambda])
+                let (tails, [_, slope]) = gamma_tails(k.floor() + 1.0, lambda, false);
+                // d/d eta = d/d ln lambda = -e^slope.
+                (tails.log_upper, [-slope.exp()])
             })
         }
     }
@@ -578,14 +608,18 @@ impl PoissonLog {
                     return outside();
                 }
                 let m = k.floor() + 1.0;
-                if eta < -700.0 {
+                if eta < -40.0 {
                     // P(m, lambda) = lambda^m / m! (1 + O(lambda)), and
-                    // lambda < 1e-304 here.
+                    // lambda < 5e-18 here, so the leading term is exact to
+                    // rounding.
                     return (m * eta - ln_gamma(m + 1.0), [m]);
                 }
                 let lambda = eta.exp();
-                let tails = gamma_tails(m, lambda, false);
-                (tails.log_lower, [tails.d_lower[0] * lambda])
+                if lambda == f64::INFINITY {
+                    return flat(0.0);
+                }
+                let (tails, [slope, _]) = gamma_tails(m, lambda, false);
+                (tails.log_lower, [slope.exp()])
             })
         }
     }

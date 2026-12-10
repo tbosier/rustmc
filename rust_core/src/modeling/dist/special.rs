@@ -84,6 +84,57 @@ pub(crate) fn digamma(x: f64) -> f64 {
             - r2 * (1.0 / 120.0 - r2 * (1.0 / 252.0 - r2 * (1.0 / 240.0 - r2 / 132.0))))
 }
 
+/// `ψ(x + h) - ψ(x)` for `x > 0` and `x + h > 0`, without the cancellation
+/// of the direct difference when `x` is large and `h` small next to it (at
+/// `x = 1e12` each digamma is 27.6, so the direct difference has an
+/// absolute error near 4e-15, while the difference itself is about
+/// `h / x`). From 50 up, the asymptotic series of both terms, with their
+/// logarithms combined as `ln_1p(h / x)`; the first omitted term is below
+/// 1e-22 there. `y` is `x + h` as the caller best has it, for the direct
+/// difference below 50 (`(a + 1) + (b - 1)` would lose a tiny `b`).
+pub(crate) fn digamma_shift(x: f64, h: f64, y: f64) -> f64 {
+    if !(x >= 50.0 && y >= 50.0) || !y.is_finite() {
+        return digamma(y) - digamma(x);
+    }
+    let tail = |x: f64| {
+        let r2 = 1.0 / (x * x);
+        r2 * (1.0 / 12.0
+            - r2 * (1.0 / 120.0 - r2 * (1.0 / 252.0 - r2 * (1.0 / 240.0 - r2 / 132.0))))
+    };
+    (h / x).ln_1p() + 0.5 * h / (x * y) - (tail(y) - tail(x))
+}
+
+/// `ln Γ(1 + a)` for `0 <= a < 0.01`, from its Taylor series `-γ a +
+/// sum_k (-1)^k ζ(k) a^k / k`, which keeps its relative precision where
+/// `ln_gamma(1 + a)` keeps only about 1e-14 absolute (and loses `a` to the
+/// rounding of `1 + a` below 1e-16). Above 0.01, `ln_gamma(1 + a)`.
+pub(crate) fn ln_gamma_1p(a: f64) -> f64 {
+    if !(0.0..0.01).contains(&a) {
+        return ln_gamma(1.0 + a);
+    }
+    // ζ(2) to ζ(10); the first omitted term is below a^11 / 11 < 1e-23.
+    const ZETA: [f64; 9] = [
+        1.644_934_066_848_226_4,
+        1.202_056_903_159_594_3,
+        1.082_323_233_711_138_2,
+        1.036_927_755_143_37,
+        1.017_343_061_984_449,
+        1.008_349_277_381_922_8,
+        1.004_077_356_197_944_3,
+        1.002_008_392_826_082_2,
+        1.000_994_575_127_818_1,
+    ];
+    const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
+    let mut sum = 0.0;
+    for (i, &zeta) in ZETA.iter().enumerate().rev() {
+        let k = (i + 2) as f64;
+        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+        sum = sum * a + sign * zeta / k;
+    }
+    // sum is now sum_k (-1)^k ζ(k) a^(k-2) / k.
+    a * (-EULER_GAMMA + a * sum)
+}
+
 /// `ln B(a, b) = ln Γ(a) + ln Γ(b) - ln Γ(a + b)` for positive `a` and `b`,
 /// without the cancellation the direct sum suffers when either is large
 /// (`ln Γ(1e10)` is 2.2e11, so the direct sum loses everything below 1e-5).
@@ -179,6 +230,12 @@ pub(crate) fn ln_poisson_raw(x: f64, lambda: f64) -> f64 {
             return f64::NEG_INFINITY;
         }
         return x * lambda.ln() - lambda - ln_gamma(x + 1.0);
+    }
+    if x < 0.01 {
+        // The saddle-point terms grow like ln x at a small x and cancel
+        // (7e-15 absolute at x = 1e-3, against a P of 0.9994 whose log is
+        // -5.6e-4); the direct form has no large terms here.
+        return x * lambda.ln() - lambda - ln_gamma_1p(x);
     }
     -stirling_error(x) - bd0(x, lambda) - 0.5 * (std::f64::consts::TAU * x).ln()
 }

@@ -2,7 +2,9 @@
 //! at zero) versions.
 
 use super::incomplete::{beta_tails, Tails};
-use super::special::{digamma, ln_beta, log1m_exp_neg, log1m_exp_neg_slope, sigmoid, softplus};
+use super::special::{
+    digamma_shift, ln_beta, log1m_exp_neg, log1m_exp_neg_slope, sigmoid, softplus,
+};
 use super::{flat, invalid, outside, positive, reduce, require, vectorized, Arg, HALF_LN_TAU};
 use crate::ad::Real;
 use crate::numerics::{std_normal_log_cdf, std_normal_log_cdf_derivative};
@@ -123,7 +125,7 @@ fn student_t(x: f64, nu: f64, mu: f64, sigma: f64, want_nu: bool) -> (f64, [f64;
     let dx = -wt / sigma;
     let dsigma = (wt2 - 1.0) / sigma;
     let dnu = if want_nu {
-        0.5 * (digamma(0.5 * (nu + 1.0)) - digamma(0.5 * nu)) - 0.5 / nu - 0.5 * log_term
+        0.5 * digamma_shift(0.5 * nu, 0.5, 0.5 * (nu + 1.0)) - 0.5 / nu - 0.5 * log_term
             + 0.5 * wt2 / nu
     } else {
         0.0
@@ -132,17 +134,23 @@ fn student_t(x: f64, nu: f64, mu: f64, sigma: f64, want_nu: bool) -> (f64, [f64;
 }
 
 /// `ln I_z(nu / 2, 1 / 2)` with `z = nu / (nu + t^2)`, where `|t|` is so far
-/// out (`2 ln|t| - ln nu > 640`) that `z` is below 1e-278 and would lose its
-/// precision, or underflow, if formed. There the leading term of the power
-/// series is the whole value to double precision (the next is a factor `z`
-/// smaller): `(nu / 2) ln z - ln(nu / 2) - ln B(nu / 2, 1 / 2)`, with `ln z
-/// = ln nu - 2 ln|t|`. Returns the value and its derivatives with respect
-/// to `|t|` and `nu`.
+/// out (`2 ln|t| - ln nu > 640`, so `z < e^-640`, about 1.1e-278) that the leading term of
+/// the power series, `(nu / 2) ln z - ln(nu / 2) - ln B(nu / 2, 1 / 2)`, is
+/// the whole value to double precision (the next term is a factor of
+/// order `z` smaller), and `t^2`, which overflows past 1.3e154, is not
+/// formed. It takes `ln z` as `ln nu - 2 ln|t|`, dropping `ln(1 + nu /
+/// t^2) < e^-640`: that changes the logarithm by a relative amount below
+/// `e^-640`, though `nu / 2` times it, the change in the log probability,
+/// can exceed 1 at a huge `nu`. Returns the value and its derivatives with
+/// respect to `|t|` and `nu`.
 fn student_t_far_asymptotic(t_abs: f64, nu: f64, want_nu: bool) -> (f64, f64, f64) {
     let log_z = nu.ln() - 2.0 * t_abs.ln();
     let value = 0.5 * nu * log_z - (0.5 * nu).ln() - ln_beta(0.5 * nu, 0.5);
+    // d/dnu of the value is 0.5 ln z + 0.5 - 1/nu - (ψ(nu/2) - ψ((nu+1)/2)) / 2,
+    // and -1/nu - ψ(nu/2) / 2 is -ψ(nu/2 + 1) / 2, which does not cancel
+    // at a tiny nu.
     let d_nu = if want_nu {
-        0.5 * log_z + 0.5 - 1.0 / nu - 0.5 * (digamma(0.5 * nu) - digamma(0.5 * (nu + 1.0)))
+        0.5 * log_z + 0.5 - 0.5 * digamma_shift(0.5 * (nu + 1.0), 0.5, 0.5 * nu + 1.0)
     } else {
         0.0
     };
@@ -182,11 +190,25 @@ fn student_t_tails(t: f64, nu: f64, want_nu: bool) -> Tails<2> {
     } else {
         0.0
     };
-    // d ln P(T > |t|) / d|t| = -f(|t|) / P(T > |t|).
+    // d ln F / dt = f / F and d ln(1 - F) / dt = -f / (1 - F) from the log
+    // density, which is right for the tail near 1 and for t near 0.
     let (log_density, _) = student_t(t, nu, 0.0, 1.0, false);
-    let slope = (log_density - log_far).exp();
-    let d_t = if far_is_lower { slope } else { -slope };
-    Tails::from_small(log_far, [d_t, d_nu], far_is_lower)
+    let mut tails =
+        Tails::from_small(log_far, [0.0, d_nu], far_is_lower).with_variable_slopes(log_density);
+    if w.is_normal() {
+        // The far tail's slope from the beta function's own variable
+        // partial and dz/dt = -2 z w / t: f / F from the logs subtracts two
+        // huge values (both -3.5e19 at nu = 1e20, t = 1e10, where one ulp
+        // is 4096 and their difference is 22).
+        // d[0] z first: z / t underflows at z = 1e-240, t = 1e120.
+        let d_far = (beta.d_lower[0] * z) * (-2.0 * w / t);
+        if far_is_lower {
+            tails.d_lower[0] = d_far;
+        } else {
+            tails.d_upper[0] = d_far;
+        }
+    }
+    tails
 }
 
 /// Student's t distribution with `nu` degrees of freedom, location `mu`
@@ -892,16 +914,63 @@ impl HalfCauchy {
     }
 }
 
-/// One tail of the standard half Student's t distribution at `t > 0`: the
-/// logarithm of `P(|T| <= t)` (if `lower`) or `P(|T| > t)`, and its
-/// derivatives with respect to `t` and `nu`.
-fn half_student_t_tail(t: f64, nu: f64, want_nu: bool, lower: bool) -> (f64, f64, f64) {
+/// One tail of the standard half Student's t distribution at `t > 0`,
+/// given with its logarithm `log_t` (so a `t = x / sigma` that underflows
+/// keeps its value): the logarithm of `P(|T| <= t)` (if `lower`) or
+/// `P(|T| > t)`, its derivatives with respect to `t` and `ln t` (as
+/// [`TSlope`]), and its derivative with respect to `nu`.
+fn half_student_t_tail(
+    t: f64,
+    log_t: f64,
+    nu: f64,
+    want_nu: bool,
+    lower: bool,
+) -> (f64, TSlope, f64) {
     if t == f64::INFINITY {
-        return if lower {
-            (0.0, 0.0, 0.0)
-        } else {
-            (f64::NEG_INFINITY, 0.0, 0.0)
+        let none = TSlope {
+            sign: 1.0,
+            log_dt: f64::NEG_INFINITY,
+            log_dlnt: f64::NEG_INFINITY,
         };
+        return (if lower { 0.0 } else { f64::NEG_INFINITY }, none, 0.0);
+    }
+    // P(|T| <= t) = 2 t f(0) (1 - (nu + 1) t^2 / (6 nu) + ...): exact to
+    // rounding once t^2 (nu + 1) / nu is below 1e-16. The other branches
+    // form t^2 / (nu + t^2), which underflows before that at a large nu.
+    if log_t - 0.5 * (nu / (nu + 1.0)).ln() < -18.42 {
+        let (log_density, [_, _, _, d_nu]) = student_t(0.0, nu, 0.0, 1.0, want_nu);
+        let log_inner = LN_2 + log_t + log_density;
+        if lower {
+            let slope = TSlope {
+                sign: 1.0,
+                log_dt: -log_t,
+                log_dlnt: 0.0,
+            };
+            return (log_inner, slope, d_nu);
+        }
+        // ln P(|T| > t) = ln(1 - P), with P = 2 f(0) t formed as a
+        // product where t is normal: exp(ln t + ...) would magnify the
+        // rounding of ln t (-460 at 1e-200). -P alone is off by P^2 / 2,
+        // 2e-9 relative at P = 4.5e-9.
+        let inner = if t.is_normal() {
+            (LN_2 + log_density).exp() * t
+        } else {
+            log_inner.exp()
+        };
+        let log_q = (-inner).ln_1p();
+        // d ln(1 - P) = -P / (1 - P) d ln P, and d ln P / d ln t = 1.
+        let ratio = inner / (1.0 - inner);
+        let d_nu = if ratio.is_normal() {
+            -ratio * d_nu
+        } else {
+            -d_nu.signum() * (log_inner - log_q + d_nu.abs().ln()).exp()
+        };
+        let slope = TSlope {
+            sign: -1.0,
+            log_dt: LN_2 + log_density - log_q,
+            log_dlnt: log_inner - log_q,
+        };
+        return (log_q, slope, d_nu);
     }
     if student_t_is_far(t, nu) {
         // P(|T| > t) from the leading term; P(|T| <= t) is its complement.
@@ -912,7 +981,13 @@ fn half_student_t_tail(t: f64, nu: f64, want_nu: bool, lower: bool) -> (f64, f64
         } else {
             (tails.log_upper, tails.d_upper)
         };
-        return (log_tail, d_t, d_nu);
+        let log_dt = d_t.abs().ln();
+        let slope = TSlope {
+            sign: d_t.signum(),
+            log_dt,
+            log_dlnt: log_dt + log_t,
+        };
+        return (log_tail, slope, d_nu);
     }
     let t2 = t * t;
     // t^2 overflows only for nu near the top of the range.
@@ -933,10 +1008,65 @@ fn half_student_t_tail(t: f64, nu: f64, want_nu: bool, lower: bool) -> (f64, f64
     } else {
         0.0
     };
-    // The density of |T| is 2 f(t).
-    let (log_density, _) = student_t(t, nu, 0.0, 1.0, false);
-    let slope = (LN_2 + log_density - log_tail).exp();
-    (log_tail, if lower { slope } else { -slope }, d_nu)
+    let sign = if lower { 1.0 } else { -1.0 };
+    let slope = if w.is_normal() {
+        // From the beta function's own variable partial and dz/d ln t =
+        // -2 z w, without the difference of two huge logarithms that f / F
+        // from the log density needs far out in the tail, and without
+        // z / t, which underflows at z = 1e-240, t = 1e120.
+        let log_dlnt = (d[0] * z).abs().ln() + LN_2 + w.ln();
+        TSlope {
+            sign,
+            log_dt: log_dlnt - log_t,
+            log_dlnt,
+        }
+    } else {
+        // The density of |T| is 2 f(t).
+        let (log_density, _) = student_t(t, nu, 0.0, 1.0, false);
+        let log_dt = LN_2 + log_density - log_tail;
+        TSlope {
+            sign,
+            log_dt,
+            log_dlnt: log_dt + log_t,
+        }
+    };
+    (log_tail, slope, d_nu)
+}
+
+/// The derivative of a function of `t = x / sigma` with respect to `t`
+/// and to `ln t`, as a sign and the logarithms of their magnitudes. Either
+/// can overflow or underflow where the partials with respect to `x` and
+/// `sigma` do not (`1 / t` at `t = 1e-310`; `2 f(0) t` at `t = 1e-400`),
+/// and `exp` of a large logarithm magnifies its rounding (by 700 times at
+/// `ln 1e-300`), so [`TSlope::partials`] divides whichever is representable
+/// and nearer 1.
+#[derive(Debug, Clone, Copy)]
+struct TSlope {
+    sign: f64,
+    log_dt: f64,
+    log_dlnt: f64,
+}
+
+impl TSlope {
+    /// The partials with respect to `x` and `sigma`: `d/dt / sigma` (or
+    /// `d/d ln t / x`) and `-d/d ln t / sigma`.
+    fn partials(self, x: f64, sigma: f64) -> [f64; 2] {
+        let (dt, dlnt) = (self.log_dt.exp(), self.log_dlnt.exp());
+        let d_x =
+            if dt.is_normal() && (!dlnt.is_normal() || self.log_dt.abs() <= self.log_dlnt.abs()) {
+                dt / sigma
+            } else if dlnt.is_normal() {
+                dlnt / x
+            } else {
+                (self.log_dlnt - x.ln()).exp()
+            };
+        let d_sigma = if dlnt.is_normal() {
+            dlnt / sigma
+        } else {
+            (self.log_dlnt - sigma.ln()).exp()
+        };
+        [self.sign * d_x, -self.sign * d_sigma]
+    }
 }
 
 /// The half Student's t distribution on `[0, inf)` with `nu` degrees of
@@ -978,8 +1108,13 @@ impl HalfStudentT {
                     if x <= 0.0 {
                         return outside();
                     }
-                    let (log_cdf, dt, dnu) = half_student_t_tail(x / sigma, nu, want_nu, true);
-                    (log_cdf, [dt / sigma, dnu, -dt * x / (sigma * sigma)])
+                    if x == f64::INFINITY {
+                        return flat(0.0);
+                    }
+                    let (t, log_t) = (x / sigma, x.ln() - sigma.ln());
+                    let (log_cdf, slope, dnu) = half_student_t_tail(t, log_t, nu, want_nu, true);
+                    let [d_x, d_sigma] = slope.partials(x, sigma);
+                    (log_cdf, [d_x, dnu, d_sigma])
                 })
         }
     }
@@ -996,8 +1131,13 @@ impl HalfStudentT {
                     if x <= 0.0 {
                         return flat(0.0);
                     }
-                    let (log_ccdf, dt, dnu) = half_student_t_tail(x / sigma, nu, want_nu, false);
-                    (log_ccdf, [dt / sigma, dnu, -dt * x / (sigma * sigma)])
+                    if x == f64::INFINITY {
+                        return outside();
+                    }
+                    let (t, log_t) = (x / sigma, x.ln() - sigma.ln());
+                    let (log_ccdf, slope, dnu) = half_student_t_tail(t, log_t, nu, want_nu, false);
+                    let [d_x, d_sigma] = slope.partials(x, sigma);
+                    (log_ccdf, [d_x, dnu, d_sigma])
                 })
         }
     }
