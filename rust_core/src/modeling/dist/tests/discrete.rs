@@ -454,3 +454,79 @@ fn discrete_samplers_reject_invalid_parameters() {
         .unwrap_err()
         .starts_with("BetaBinomial::sample"));
 }
+
+/// Log masses against mpmath at 60 digits, to 2e-14 relative above 1 in
+/// size and absolute below (the beta-binomial at `a = 0.01` subtracts two
+/// log-gammas near 4.6 and is off by 1.5e-14 with or without the change):
+///
+/// - The negative binomial with a size far above the count, where
+///   `ln Γ(k + phi) - ln Γ(phi) - k ln phi` was taken as
+///   `ln_1p(k (k - 1) / (2 phi))`. The sum is `k (k - 1) / (2 phi)` itself
+///   less `k (k - 1) (2k - 1) / (12 phi^2)`, and the `ln_1p` was off by
+///   about the square of its argument: 1.3e-11 at k = 1e6, phi = 1e17, and
+///   a factor of 3.6e-10 in the mass at k = 1e12, phi = 2e22.
+/// - The beta-binomial with a small shape, where `ln Γ(k + a)` was formed
+///   as `ln Γ((k + 1) + (a - 1))`, which rounds `a` away at `k = 0`. At
+///   `a = 1e-17` the mass was `+inf`.
+#[test]
+fn log_masses_keep_a_large_size_and_a_small_shape() {
+    let mut failures = Vec::new();
+    let mut compare = |name: String, got: f64, want: f64| {
+        let e = (got - want).abs() / want.abs().max(1.0);
+        if e.is_nan() || e >= 2e-14 {
+            failures.push(format!("{name} = {got:e}, mpmath {want:e}, error {e:e}"));
+        }
+    };
+    for (k, mu, phi, want) in [
+        (1e5, 1e5, 1e16, -6.67540209902812),
+        (1e6, 1e6, 1e17, -7.826693895525143),
+        (1e12, 1e12, 2e22, -14.73444909119403),
+        (40.0, 30.0, 1e12, -4.27274444824118),
+    ] {
+        let got = negative_binomial_lpmf::<f64>(&[k], &[mu, phi]);
+        compare(format!("NegativeBinomial({k}; {mu}, {phi})"), got, want);
+    }
+    for (k, n, a, b, want) in [
+        (0.0, 10.0, 1e-9, 1.0, -2.92896825319337e-9),
+        (0.0, 10.0, 1e-17, 1e-17, -std::f64::consts::LN_2),
+        (0.0, 20.0, 0.01, 2.0, -0.02642373229369872),
+        (3.0, 50.0, 1e-3, 0.5, -7.979963151483723),
+        (10.0, 10.0, 0.5, 1e-6, -4.26650864287929e-6),
+    ] {
+        let got = beta_binomial_lpmf::<f64>(&[k, n], &[a, b]);
+        compare(format!("BetaBinomial({k}, {n}; {a}, {b})"), got, want);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// More than `2^31 - 1` trials with a mean below 10: rand_distr leaves its
+/// inversion sampler above `i32::MAX` trials, and its BTPE sampler is not
+/// valid there (at `n = 2^31`, `p = 2^-31` a region area is negative and
+/// it panics). The draws must match the moments and the mass.
+#[test]
+fn binomial_draws_with_many_trials_and_a_small_mean() {
+    let n = 1u64 << 31;
+    let tiny = 2f64.powi(-31);
+    for (seed, p) in [(52, tiny), (53, 7.0 * tiny)] {
+        let x = draws(seed, |r| Binomial::sample(n, p, r));
+        let (nf, mean) = (n as f64, n as f64 * p);
+        check(
+            &format!("Binomial({n}, {p:e})"),
+            &x,
+            mean,
+            mean * (1.0 - p),
+            |k| binomial_lpmf::<f64>(&[k as f64, nf], &[p]),
+        );
+    }
+    // p near 1: the failures are the small-mean count.
+    let x = draws(54, |r| Binomial::sample(n, 1.0 - 3.0 * tiny, r));
+    let failures: Vec<u64> = x.iter().map(|&k| n - k).collect();
+    let q = 3.0 * tiny;
+    check(
+        "Binomial failures",
+        &failures,
+        n as f64 * q,
+        n as f64 * q * (1.0 - q),
+        |j| binomial_lpmf::<f64>(&[j as f64, n as f64], &[q]),
+    );
+}

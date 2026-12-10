@@ -6,8 +6,8 @@
 //! or not whole is an invalid parameter and gives NaN. Draws are `u64`.
 
 use super::special::{
-    digamma, ln_beta, ln_binomial_raw, ln_binomial_split, log1m_exp_neg, log1m_exp_neg_slope,
-    sigmoid, softplus, stirling_remainder,
+    digamma, ln_beta, ln_binomial_raw, ln_binomial_split, ln_poisson_raw, log1m_exp_neg,
+    log1m_exp_neg_slope, sigmoid, softplus, stirling_remainder,
 };
 use super::{flat, invalid, outside, positive, reduce, require, vectorized, Arg, Counts};
 use crate::ad::Real;
@@ -235,12 +235,45 @@ impl Binomial {
         }
     }
 
-    /// A draw (rand_distr's BTPE sampler, which is exact).
+    /// A draw: rand_distr's sampler (inversion below a mean of 10, BTPE
+    /// above), except for more than `2^31 - 1` trials with a mean below 10.
+    /// rand_distr takes BTPE there, outside the range it is valid in (it
+    /// panics at `n = 2^31`, `p = 2^-31`), and this uses inversion.
     pub fn sample<G: Rng + ?Sized>(n: u64, p: f64, rng: &mut G) -> Result<u64, String> {
         require(is_probability(p), "Binomial::sample", "p must be in [0, 1]")?;
+        let small = p.min(1.0 - p);
+        if n > i32::MAX as u64 && small > 0.0 && (n as f64) * small < 10.0 {
+            let k = binomial_inversion(n, small, rng);
+            return Ok(if p <= 0.5 { k } else { n - k });
+        }
         Ok(rand_distr::Binomial::new(n, p)
             .map_err(|e| format!("Binomial::sample: {e}"))?
             .sample(rng))
+    }
+}
+
+/// A binomial draw with `p <= 1/2` and a mean `n p` below 10, by sequential
+/// inversion from `P(K = 0) = (1 - p)^n`, as rand_distr's BINV does but with
+/// that term as `exp(n ln(1 - p))`, so `n` is not limited to `i32`. A
+/// uniform still left after the terms reach 0 (or after `n`), which only
+/// the rounding of the masses leaves, is discarded and drawn again.
+fn binomial_inversion<G: Rng + ?Sized>(n: u64, p: f64, rng: &mut G) -> u64 {
+    let q = 1.0 - p;
+    let s = p / q;
+    let a = (n as f64 + 1.0) * s;
+    let first = ((n as f64) * (-p).ln_1p()).exp();
+    loop {
+        let mut u: f64 = rng.gen();
+        let mut r = first;
+        let mut k = 0u64;
+        while u > r && r > 0.0 && k < n {
+            u -= r;
+            k += 1;
+            r *= a / (k as f64) - s;
+        }
+        if u <= r {
+            return k;
+        }
     }
 }
 
@@ -415,18 +448,40 @@ fn negative_binomial_log_mass(k: f64, mu: f64, phi: f64) -> f64 {
             };
     }
     if k < 1e-10 * phi {
-        // A size so large that ln Γ(k + phi) - ln Γ(phi) - k ln phi is
-        // k (k - 1) / (2 phi) to within k^3 / phi^2. R's version also writes
-        // phi ln(phi / (mu + phi)) as -mu, which drops mu^2 / (2 phi) (4.5e-12
-        // at mu = 3, phi = 1e12); this keeps it exact.
-        return k * (phi * mu / total).ln()
-            - phi * (mu / phi).ln_1p()
-            - super::special::ln_gamma(k + 1.0)
-            + (k * (k - 1.0) / (2.0 * phi)).ln_1p();
+        // A size so large that ln Γ(k + phi) - ln Γ(phi) - k ln phi, the sum
+        // of ln(1 + j / phi) for j below k, is k (k - 1) / (2 phi) less
+        // k (k - 1) (2k - 1) / (12 phi^2), to within k^4 / phi^3. (R takes
+        // ln_1p of the first term, which is off by its square.) The rest is
+        // the Poisson mass at lambda = mu phi / (mu + phi) in saddle-point
+        // form, so a large count near lambda does not cancel, plus
+        // phi ln(phi / total) + lambda = phi (ln(1 - s) + s) with
+        // s = mu / total. R writes that as -mu, which drops mu^2 / (2 phi).
+        let share = mu / total;
+        let lambda = mu * (phi / total);
+        let sum = k * (k - 1.0) / (2.0 * phi) * (1.0 - (2.0 * k - 1.0) / (6.0 * phi));
+        return ln_poisson_raw(k, lambda) + phi * ln_1m_plus(share) + sum;
     }
     // phi and k passed apart: k + phi rounds, and k recovered from it loses
     // digits when phi is not a whole number much larger than k.
     (phi / (phi + k)).ln() + ln_binomial_split(phi, k, phi / total, mu / total)
+}
+
+/// `ln(1 - s) + s` for `0 <= s < 1`. Below 0.1, where the two terms
+/// cancel, from the series `-(s^2 / 2 + s^3 / 3 + ...)`.
+fn ln_1m_plus(s: f64) -> f64 {
+    if s >= 0.1 {
+        return (-s).ln_1p() + s;
+    }
+    let (mut sum, mut power) = (0.0, s * s);
+    for j in 2..60 {
+        let term = power / j as f64;
+        sum += term;
+        if term <= 1e-17 * sum {
+            break;
+        }
+        power *= s;
+    }
+    -sum
 }
 
 /// `ln Γ(x + h) - ln Γ(x) - h ln x` for `x >= 16`, from the Stirling form:
@@ -435,13 +490,14 @@ fn ln_gamma_shift_remainder(x: f64, h: f64) -> f64 {
     (x + h - 0.5) * (h / x).ln_1p() - h + stirling_remainder(x + h) - stirling_remainder(x)
 }
 
-/// `ln Γ(x + h) - ln Γ(x)` for `x > 0` and `x + h > 0`, without forming
-/// either log-gamma when both arguments are at least 16.
-fn ln_gamma_ratio(x: f64, h: f64) -> f64 {
-    if x >= 16.0 && x + h >= 16.0 {
+/// `ln Γ(y) - ln Γ(x)` for `x > 0` and `y = x + h > 0`, without forming
+/// either log-gamma when both arguments are at least 16. `y` is passed as
+/// the caller has it: `(k + 1) + (a - 1)` would round a small `a` away.
+fn ln_gamma_ratio(x: f64, h: f64, y: f64) -> f64 {
+    if x >= 16.0 && y >= 16.0 {
         h * x.ln() + ln_gamma_shift_remainder(x, h)
     } else {
-        super::special::ln_gamma(x + h) - super::special::ln_gamma(x)
+        super::special::ln_gamma(y) - super::special::ln_gamma(x)
     }
 }
 
@@ -468,8 +524,9 @@ fn beta_binomial_log_mass(k: f64, n: f64, a: f64, b: f64) -> f64 {
             - ln_gamma_shift_remainder(total, n);
     }
     if a + b < n {
-        return ln_gamma_ratio(k + 1.0, a - 1.0) + ln_gamma_ratio(n - k + 1.0, b - 1.0)
-            - ln_gamma_ratio(n + 1.0, a + b - 1.0)
+        return ln_gamma_ratio(k + 1.0, a - 1.0, k + a)
+            + ln_gamma_ratio(n - k + 1.0, b - 1.0, (n - k) + b)
+            - ln_gamma_ratio(n + 1.0, a + b - 1.0, n + (a + b))
             - ln_beta(a, b);
     }
     let choose = if k == 0.0 || k == n {
