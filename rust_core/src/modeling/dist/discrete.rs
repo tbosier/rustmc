@@ -6,8 +6,8 @@
 //! or not whole is an invalid parameter and gives NaN. Draws are `u64`.
 
 use super::special::{
-    digamma, ln_beta, ln_binomial_raw, log1m_exp_neg, log1m_exp_neg_slope, sigmoid, softplus,
-    stirling_remainder,
+    digamma, ln_beta, ln_binomial_raw, ln_binomial_split, log1m_exp_neg, log1m_exp_neg_slope,
+    sigmoid, softplus, stirling_remainder,
 };
 use super::{flat, invalid, outside, positive, reduce, require, vectorized, Arg, Counts};
 use crate::ad::Real;
@@ -424,7 +424,9 @@ fn negative_binomial_log_mass(k: f64, mu: f64, phi: f64) -> f64 {
             - super::special::ln_gamma(k + 1.0)
             + (k * (k - 1.0) / (2.0 * phi)).ln_1p();
     }
-    (phi / (phi + k)).ln() + ln_binomial_raw(phi, k + phi, phi / total, mu / total)
+    // phi and k passed apart: k + phi rounds, and k recovered from it loses
+    // digits when phi is not a whole number much larger than k.
+    (phi / (phi + k)).ln() + ln_binomial_split(phi, k, phi / total, mu / total)
 }
 
 /// `ln Γ(x + h) - ln Γ(x) - h ln x` for `x >= 16`, from the Stirling form:

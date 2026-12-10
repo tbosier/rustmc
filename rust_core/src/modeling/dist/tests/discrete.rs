@@ -264,6 +264,31 @@ fn binomial<R: Real, C: Counts, D: Counts>(k: C, n: D, p: f64) -> R {
     Binomial::lpmf(k, n, p)
 }
 
+/// The negative binomial mass with a size that is not a whole number and
+/// is much larger than the count, against mpmath at 50 digits: `k + phi`
+/// rounds to the spacing of `phi`, so a `k` recovered from it loses digits.
+#[test]
+fn negative_binomial_keeps_a_count_far_below_a_fractional_size() {
+    let cases = [
+        // k + phi - phi is 3.0000000000001137, 2.9999999998835847 and
+        // 7.00000000372529 for these three.
+        (3.0, 0.5, 1023.9, -4.369616005867094),
+        (3.0, 0.5, 1048575.9, -4.37119946118895),
+        (7.0, 2.0, 33554431.7, -5.673130828924924),
+    ];
+    let mut failures = Vec::new();
+    for (k, mu, phi, want) in cases {
+        let got = negative_binomial_lpmf::<f64>(&[k], &[mu, phi]);
+        let e = (got - want).abs() / want.abs().max(1.0);
+        if e.is_nan() || e >= 1e-14 {
+            failures.push(format!(
+                "({k}, {mu}, {phi}) = {got:e}, mpmath {want:e}, error {e:e}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn counts_take_integer_types_and_reject_fractions() {
     let k_u64: [u64; 3] = [0, 3, 7];
