@@ -87,7 +87,9 @@
 //! and panic with the distribution's name and the lengths, as
 //! [`crate::ad::dot`] does for slices of different lengths: a log density
 //! returns a value, not a `Result`, and there is no sensible value to
-//! return. An empty argument makes `n` zero and the result 0.
+//! return. An empty argument makes `n` zero and the result 0 when every
+//! other argument is a single value; next to an argument with two or more
+//! elements it is a length mismatch like any other and panics.
 //!
 //! # Values outside the support or the parameter space
 //!
@@ -115,9 +117,10 @@
 //! # Sampling
 //!
 //! `sample` takes `f64` parameters and any [`rand::Rng`] (the crate seeds
-//! [`rand_chacha::ChaCha8Rng`]) and returns `Err` for invalid parameters. A
-//! given seed gives the same draws on every run and platform the RNG
-//! supports.
+//! [`rand_chacha::ChaCha8Rng`]) and returns `Err` for invalid parameters.
+//! With a portable generator such as `ChaCha8Rng`, a given seed gives the
+//! same draws on every run and platform. `rand::rngs::SmallRng` is not
+//! portable: it is a different generator on 32-bit and 64-bit targets.
 //!
 //! ```
 //! use rand::SeedableRng;

@@ -51,6 +51,11 @@ impl Normal {
                     }
                     let z = (x - mu) / sigma;
                     let (value, h) = log_phi(z);
+                    if h == 0.0 {
+                        // The limit at an infinite variate: h times the
+                        // infinite standardized variate would be NaN.
+                        return flat(value);
+                    }
                     (value, [h / sigma, -h / sigma, -h * z / sigma])
                 })
         }
@@ -66,6 +71,11 @@ impl Normal {
                     }
                     let z = (x - mu) / sigma;
                     let (value, h) = log_phi(-z);
+                    if h == 0.0 {
+                        // The limit at an infinite variate: h times the
+                        // infinite standardized variate would be NaN.
+                        return flat(value);
+                    }
                     (value, [-h / sigma, h / sigma, h * z / sigma])
                 })
         }
@@ -219,6 +229,11 @@ impl Cauchy {
                     }
                     let t = (x - mu) / sigma;
                     let (value, h) = cauchy_log_cdf(t);
+                    if h == 0.0 {
+                        // The limit at an infinite variate: h times the
+                        // infinite standardized variate would be NaN.
+                        return flat(value);
+                    }
                     (value, [h / sigma, -h / sigma, -h * t / sigma])
                 })
         }
@@ -234,6 +249,11 @@ impl Cauchy {
                     }
                     let t = (x - mu) / sigma;
                     let (value, h) = cauchy_log_cdf(-t);
+                    if h == 0.0 {
+                        // The limit at an infinite variate: h times the
+                        // infinite standardized variate would be NaN.
+                        return flat(value);
+                    }
                     (value, [-h / sigma, h / sigma, h * t / sigma])
                 })
         }
@@ -305,6 +325,11 @@ impl Laplace {
                     }
                     let z = (x - mu) / b;
                     let (value, h) = laplace_log_cdf(z);
+                    if h == 0.0 {
+                        // The limit at an infinite variate: h times the
+                        // infinite standardized variate would be NaN.
+                        return flat(value);
+                    }
                     (value, [h / b, -h / b, -h * z / b])
                 })
         }
@@ -320,6 +345,11 @@ impl Laplace {
                     }
                     let z = (x - mu) / b;
                     let (value, h) = laplace_log_cdf(-z);
+                    if h == 0.0 {
+                        // The limit at an infinite variate: h times the
+                        // infinite standardized variate would be NaN.
+                        return flat(value);
+                    }
                     (value, [-h / b, h / b, h * z / b])
                 })
         }

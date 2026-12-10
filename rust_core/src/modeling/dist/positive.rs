@@ -11,12 +11,14 @@ use rand::Rng;
 use rand_distr::{Distribution, Exp1, StandardNormal};
 
 /// The value of a density `x^(shape - 1) ...` at `x = 0`: infinite below
-/// shape 1, `at_one` at shape 1, zero above.
-fn at_zero<const K: usize>(shape: f64, at_one: f64) -> (f64, [f64; K]) {
+/// shape 1, `at_one` (a value and its partials) at shape 1, zero above. At
+/// shape 1 the partial with respect to the shape does not exist (the value
+/// jumps from `+inf` to `-inf` across it), and the callers give it as NaN.
+fn at_zero<const K: usize>(shape: f64, at_one: (f64, [f64; K])) -> (f64, [f64; K]) {
     if shape < 1.0 {
         flat(f64::INFINITY)
     } else if shape == 1.0 {
-        flat(at_one)
+        at_one
     } else {
         outside()
     }
@@ -132,7 +134,7 @@ impl Gamma {
                         return outside();
                     }
                     if x == 0.0 {
-                        return at_zero(alpha, beta.ln());
+                        return at_zero(alpha, (beta.ln(), [-beta, f64::NAN, 1.0 / beta]));
                     }
                     let dalpha = if want_alpha {
                         beta.ln() - digamma(alpha) + x.ln()
@@ -242,7 +244,8 @@ impl Weibull {
                         return outside();
                     }
                     if x == 0.0 {
-                        return at_zero(alpha, -sigma.ln());
+                        let d = -1.0 / sigma;
+                        return at_zero(alpha, (-sigma.ln(), [d, f64::NAN, d]));
                     }
                     let u = (x / sigma).ln();
                     let w = (alpha * u).exp();
@@ -416,10 +419,12 @@ impl Beta {
                         return outside();
                     }
                     if x == 0.0 {
-                        return at_zero(alpha, beta.ln());
+                        let at_one = (beta.ln(), [1.0 - beta, f64::NAN, 1.0 / beta]);
+                        return at_zero(alpha, at_one);
                     }
                     if x == 1.0 {
-                        return at_zero(beta, alpha.ln());
+                        let at_one = (alpha.ln(), [alpha - 1.0, 1.0 / alpha, f64::NAN]);
+                        return at_zero(beta, at_one);
                     }
                     let log_x = x.ln();
                     let log_1mx = (-x).ln_1p();
@@ -473,6 +478,9 @@ impl Uniform {
             reduce("Uniform::lpdf", [x.operand(), lower.operand(), upper.operand()], [],
                 |[], [x, lower, upper], _| {
                     if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+                        return invalid();
+                    }
+                    if x.is_nan() {
                         return invalid();
                     }
                     if x < lower || x > upper {

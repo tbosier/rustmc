@@ -554,3 +554,148 @@ fn boundary_values_follow_the_density_limits() {
         f64::NEG_INFINITY
     );
 }
+
+/// An unbounded censoring limit: at `x = +inf` or `-inf` each distribution
+/// function is 0 or `-inf`, and nothing moves it, so every partial is 0.
+/// The scale partials were `0 * inf`, a NaN gradient that the sampler
+/// rejects at every state.
+#[test]
+fn distribution_functions_at_an_infinite_variate_have_zero_partials() {
+    let mut failures = Vec::new();
+    macro_rules! check {
+        ($($f:ident: [$($p:expr),+];)+) => {$(
+            for x in [f64::INFINITY, f64::NEG_INFINITY] {
+                let row = [x, $($p),+];
+                let (value, g) = ad::value_and_gradient(|v| $f(v), &row);
+                let limit = value == 0.0 || value == f64::NEG_INFINITY;
+                if !limit || g.iter().any(|d| *d != 0.0) {
+                    failures.push(format!("{}{row:?} = {value}, gradient {g:?}", stringify!($f)));
+                }
+            }
+        )+};
+    }
+    check! {
+        normal_lcdf: [0.5, 2.0];
+        normal_lccdf: [0.5, 2.0];
+        cauchy_lcdf: [0.5, 2.0];
+        cauchy_lccdf: [0.5, 2.0];
+        laplace_lcdf: [0.5, 2.0];
+        laplace_lccdf: [0.5, 2.0];
+        logistic_lcdf: [0.5, 2.0];
+        logistic_lccdf: [0.5, 2.0];
+        gumbel_lcdf: [0.5, 2.0];
+        gumbel_lccdf: [0.5, 2.0];
+        half_normal_lcdf: [2.0];
+        half_normal_lccdf: [2.0];
+        half_cauchy_lcdf: [2.0];
+        half_cauchy_lccdf: [2.0];
+        exponential_lcdf: [2.0];
+        exponential_lccdf: [2.0];
+        weibull_lcdf: [1.5, 2.0];
+        weibull_lccdf: [1.5, 2.0];
+        lognormal_lcdf: [0.5, 2.0];
+        lognormal_lccdf: [0.5, 2.0];
+        uniform_lcdf: [-1.0, 3.0];
+        uniform_lccdf: [-1.0, 3.0];
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A NaN variate (a missing value passed by mistake) gives a value that is
+/// not finite. The uniform density returned its usual `-ln(width)` for it,
+/// because both of its support comparisons are false for NaN.
+#[test]
+fn a_nan_variate_gives_a_value_that_is_not_finite() {
+    let nan = f64::NAN;
+    let mut failures = Vec::new();
+    macro_rules! check {
+        ($($f:ident: [$($p:expr),+];)+) => {$(
+            let row = [nan, $($p),+];
+            let value = $f::<f64>(&row);
+            if value.is_finite() {
+                failures.push(format!("{}{row:?} = {value}", stringify!($f)));
+            }
+        )+};
+    }
+    check! {
+        normal_lpdf: [0.5, 2.0];
+        normal_lcdf: [0.5, 2.0];
+        normal_lccdf: [0.5, 2.0];
+        student_t_lpdf: [3.0, 0.5, 2.0];
+        cauchy_lpdf: [0.5, 2.0];
+        cauchy_lcdf: [0.5, 2.0];
+        cauchy_lccdf: [0.5, 2.0];
+        laplace_lpdf: [0.5, 2.0];
+        laplace_lcdf: [0.5, 2.0];
+        laplace_lccdf: [0.5, 2.0];
+        logistic_lpdf: [0.5, 2.0];
+        logistic_lcdf: [0.5, 2.0];
+        logistic_lccdf: [0.5, 2.0];
+        gumbel_lpdf: [0.5, 2.0];
+        gumbel_lcdf: [0.5, 2.0];
+        gumbel_lccdf: [0.5, 2.0];
+        skew_normal_lpdf: [0.5, 2.0, 1.5];
+        half_normal_lpdf: [2.0];
+        half_normal_lcdf: [2.0];
+        half_normal_lccdf: [2.0];
+        half_cauchy_lpdf: [2.0];
+        half_cauchy_lcdf: [2.0];
+        half_cauchy_lccdf: [2.0];
+        half_student_t_lpdf: [3.0, 2.0];
+        exponential_lpdf: [2.0];
+        exponential_lcdf: [2.0];
+        exponential_lccdf: [2.0];
+        gamma_lpdf: [1.5, 2.0];
+        inverse_gamma_lpdf: [1.5, 2.0];
+        weibull_lpdf: [1.5, 2.0];
+        weibull_lcdf: [1.5, 2.0];
+        weibull_lccdf: [1.5, 2.0];
+        lognormal_lpdf: [0.5, 2.0];
+        lognormal_lcdf: [0.5, 2.0];
+        lognormal_lccdf: [0.5, 2.0];
+        beta_lpdf: [1.5, 2.0];
+        uniform_lpdf: [-1.0, 3.0];
+        uniform_lcdf: [-1.0, 3.0];
+        uniform_lccdf: [-1.0, 3.0];
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// At shape 1 a density `x^(shape - 1) ...` is finite at `x = 0`, and its
+/// other partials are those of the limit there. Zero survival times under
+/// an exponential-shaped gamma, Weibull or beta reach it. They were
+/// recorded as 0, which turned the rate gradient of `Gamma(1, 2)` at
+/// `[0, 0, 1]` from +0.5 to -0.5.
+#[test]
+fn a_zero_variate_at_shape_one_keeps_its_partials() {
+    let close = |got: &[f64], want: &[f64]| {
+        got.len() == want.len()
+            && got
+                .iter()
+                .zip(want)
+                .all(|(g, w)| (g - w).abs() <= 1e-15 * w.abs().max(1.0))
+    };
+    let y = [0.0, 0.0, 1.0];
+    // 3 ln(beta) - beta: d/d beta = 3 / beta - 1.
+    let (value, g) = ad::value_and_gradient(|v| Gamma::lpdf(&y, 1.0, v[0]), &[2.0]);
+    assert!(
+        close(&[value], &[3.0 * 2.0f64.ln() - 2.0]) && close(&g, &[0.5]),
+        "{value} {g:?}"
+    );
+    // ln beta - beta x at x = 0: d/dx = -beta, d/d beta = 1 / beta.
+    let (_, g) = ad::value_and_gradient(|v| Gamma::lpdf(v[0], 1.0, v[1]), &[0.0, 2.0]);
+    assert!(close(&g, &[-2.0, 0.5]), "Gamma {g:?}");
+    // -ln sigma - x / sigma: d/dx = -1 / sigma, d/d sigma = -1 / sigma.
+    let (_, g) = ad::value_and_gradient(|v| Weibull::lpdf(v[0], 1.0, v[1]), &[0.0, 2.0]);
+    assert!(close(&g, &[-0.5, -0.5]), "Weibull {g:?}");
+    // ln b + (b - 1) ln(1 - x): d/dx = -(b - 1), d/db = 1 / b.
+    let (_, g) = ad::value_and_gradient(|v| Beta::lpdf(v[0], 1.0, v[1]), &[0.0, 4.0]);
+    assert!(close(&g, &[-3.0, 0.25]), "Beta at 0 {g:?}");
+    // ln a + (a - 1) ln x at x = 1: d/dx = a - 1, d/da = 1 / a.
+    let (_, g) = ad::value_and_gradient(|v| Beta::lpdf(v[0], v[1], 1.0), &[1.0, 4.0]);
+    assert!(close(&g, &[3.0, 0.25]), "Beta at 1 {g:?}");
+    // The shape partial does not exist there (the value jumps from +inf
+    // below 1 to -inf above), so it is NaN.
+    let (value, g) = ad::value_and_gradient(|v| Gamma::lpdf(0.0, v[0], 2.0), &[1.0]);
+    assert!(value == 2.0f64.ln() && g[0].is_nan(), "{value} {g:?}");
+}

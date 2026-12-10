@@ -67,11 +67,23 @@ fn ks_statistic(values: &[f64], lcdf: impl Fn(f64) -> f64) -> f64 {
     let mut d: f64 = 0.0;
     for (i, &x) in sorted.iter().enumerate() {
         let f = lcdf(x).exp();
+        // f64::max would drop a NaN and let a broken lcdf pass.
+        assert!((0.0..=1.0).contains(&f), "distribution function {f} at {x}");
         d = d
             .max((f - i as f64 / n).abs())
             .max(((i + 1) as f64 / n - f).abs());
     }
     d * n.sqrt()
+}
+
+/// All-NaN draws (or a NaN distribution function) must not pass: the
+/// running maximum of the distances would skip every NaN and report 0.
+#[test]
+#[should_panic(expected = "distribution function NaN")]
+fn ks_statistic_rejects_nan_draws() {
+    ks_statistic(&[f64::NAN; 10], |v| {
+        super::cauchy_lcdf::<f64>(&[v, 0.5, 3.0])
+    });
 }
 
 fn check_ks(name: &str, values: &[f64], lcdf: impl Fn(f64) -> f64) {
