@@ -474,6 +474,68 @@ fn invalid_parameters_give_nan_and_values_outside_the_support_minus_infinity() {
     assert_eq!(g, vec![0.0, 0.0]);
 }
 
+/// The binomial saddle-point form behind the beta density (and the
+/// Poisson form behind the gamma density) at arguments that once lost it,
+/// against mpmath at 50 digits:
+///
+/// - one shape far larger than the other, where `n - x` loses the smaller
+///   count (`1e6 + 0.001` keeps 0.001 to 6e-8);
+/// - a count just below the total, where `ln_1p(-x / n)` magnifies the
+///   rounding of `x / n` by `n / (n - x)`;
+/// - a mean `n p` below the smallest normal number, where `x / m`
+///   overflowed `bd0`.
+///
+/// The first, second and fourth beta cases failed before (1.9e-13, 1.7e-13
+/// and `-inf`); the `5e19` beta case and the gamma case passed already and
+/// are kept as neighbors.
+#[test]
+fn saddle_point_forms_keep_lopsided_and_subnormal_arguments() {
+    type Case = (&'static str, fn(&[f64]) -> f64, [f64; 3], f64);
+    let cases: [Case; 5] = [
+        (
+            "beta",
+            beta_lpdf::<f64>,
+            [0.999999, 1e6, 2.001],
+            12.815088952729669,
+        ),
+        (
+            "beta",
+            beta_lpdf::<f64>,
+            [0.999998, 1000001.0, 2.5],
+            12.57055083333761,
+        ),
+        (
+            "beta",
+            beta_lpdf::<f64>,
+            [0.3, 5e19, 2.5],
+            -6.01986402162968e19,
+        ),
+        (
+            "beta",
+            beta_lpdf::<f64>,
+            [1e-310, 3.0, 4.0],
+            -1423.5084130940863,
+        ),
+        (
+            "gamma",
+            gamma_lpdf::<f64>,
+            [1e-310, 3.0, 1.0],
+            -1428.2959048368682,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, f, args, want) in cases {
+        let got = f(&args);
+        let e = error(got, want, 1.0);
+        if e.is_nan() || e >= 1e-14 {
+            failures.push(format!(
+                "{name}{args:?} = {got:e}, mpmath {want:e}, error {e:e}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn boundary_values_follow_the_density_limits() {
     // x = 0 for shapes below, at and above 1.

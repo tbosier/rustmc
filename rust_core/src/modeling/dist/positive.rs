@@ -1,7 +1,7 @@
 //! Continuous distributions on the positive half-line and on intervals.
 
 use super::special::{
-    digamma, ln_beta, ln_binomial_raw, ln_poisson_raw, log1m_exp_neg, log1m_exp_neg_slope,
+    digamma, ln_beta, ln_binomial_split, ln_poisson_raw, log1m_exp_neg, log1m_exp_neg_slope,
 };
 use super::{flat, invalid, outside, positive, reduce, require, vectorized, Arg, HALF_LN_TAU};
 use crate::ad::Real;
@@ -427,7 +427,7 @@ impl Beta {
                         // R's dbeta: the binomial saddle-point form, which keeps
                         // its precision at large shapes.
                         (alpha + beta - 1.0).ln()
-                            + ln_binomial_raw(alpha - 1.0, alpha + beta - 2.0, x, 1.0 - x)
+                            + ln_binomial_split(alpha - 1.0, beta - 1.0, x, 1.0 - x)
                     } else {
                         (alpha - 1.0) * log_x + (beta - 1.0) * log_1mx - ln_beta(alpha, beta)
                     };

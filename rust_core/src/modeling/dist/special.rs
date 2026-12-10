@@ -151,7 +151,15 @@ pub(crate) fn bd0(x: f64, m: f64) -> f64 {
         }
         return s;
     }
-    x * (x / m).ln() + m - x
+    let ratio = x / m;
+    // A subnormal m (or an x near the top of the range) overflows or
+    // underflows the ratio; the logarithms of the two do not.
+    let log_ratio = if ratio.is_normal() {
+        ratio.ln()
+    } else {
+        x.ln() - m.ln()
+    };
+    x * log_ratio + m - x
 }
 
 /// `ln(e^-λ λ^x / Γ(x + 1))` for real `x >= 0` (R's `dpois_raw`), in
@@ -175,41 +183,38 @@ pub(crate) fn ln_poisson_raw(x: f64, lambda: f64) -> f64 {
     -stirling_error(x) - bd0(x, lambda) - 0.5 * (std::f64::consts::TAU * x).ln()
 }
 
-/// `ln(C(n, x) p^x q^(n - x))` for real `0 <= x <= n` and `q = 1 - p`
-/// given separately (R's `dbinom_raw`), in Loader's saddle-point form.
-pub(crate) fn ln_binomial_raw(x: f64, n: f64, p: f64, q: f64) -> f64 {
-    if p == 0.0 {
-        return if x == 0.0 { 0.0 } else { f64::NEG_INFINITY };
+/// The saddle-point form of `ln(C(x + y, x) p^x q^y)` for real `x > 0`,
+/// `y > 0` and `p`, `q` positive with `p + q = 1`, with the two counts
+/// given separately. Forming `y` as `n - x` loses it when it is much
+/// smaller than `x`: `n` rounds to a multiple of the spacing of `x`
+/// (`1e6 + 0.001` keeps 0.001 to 6e-8, and `5e19 + 0.5` is `5e19`), which
+/// the incomplete beta prefactor `x^a (1 - x)^b / B(a, b)` meets with one
+/// shape far larger than the other.
+pub(crate) fn ln_binomial_split(x: f64, y: f64, p: f64, q: f64) -> f64 {
+    let n = x + y;
+    let (np, nq) = (n * p, n * q);
+    if !(np.is_normal() && nq.is_normal()) {
+        // A mean below the smallest normal number (a subnormal p with a
+        // small n) would reach bd0 as zero or with few bits; the direct form
+        // has no large terms when it is that small.
+        return -ln_beta(x + 1.0, y + 1.0) - (n + 1.0).ln() + x * p.ln() + y * q.ln();
     }
-    if q == 0.0 {
-        return if x == n { 0.0 } else { f64::NEG_INFINITY };
-    }
-    if x == 0.0 {
-        if n == 0.0 {
-            return 0.0;
+    let lc = stirling_error(n) - stirling_error(x) - stirling_error(y) - bd0(x, np) - bd0(y, nq);
+    // ln(y / n), as a ratio of the smaller count to the total (one rounding
+    // each) rather than log1p of minus the larger one's ratio, whose
+    // rounding is magnified by n / y when y is the smaller. A ratio that
+    // underflows is taken as a difference of logarithms.
+    let log_rest = if y < x {
+        let ratio = y / n;
+        if ratio.is_normal() {
+            ratio.ln()
+        } else {
+            y.ln() - n.ln()
         }
-        return if p < 0.1 {
-            -bd0(n, n * q) - n * p
-        } else {
-            n * q.ln()
-        };
-    }
-    if x == n {
-        return if q < 0.1 {
-            -bd0(n, n * p) - n * q
-        } else {
-            n * p.ln()
-        };
-    }
-    if x < 0.0 || x > n {
-        return f64::NEG_INFINITY;
-    }
-    let lc = stirling_error(n)
-        - stirling_error(x)
-        - stirling_error(n - x)
-        - bd0(x, n * p)
-        - bd0(n - x, n * q);
-    let lf = std::f64::consts::TAU.ln() + x.ln() + (-x / n).ln_1p();
+    } else {
+        (-x / n).ln_1p()
+    };
+    let lf = std::f64::consts::TAU.ln() + x.ln() + log_rest;
     lc - 0.5 * lf
 }
 
