@@ -880,10 +880,13 @@ impl Evaluator {
     #[inline(always)]
     fn resolved_loops(&self) -> bool {
         #[cfg(test)]
-        if self.per_element {
-            return false;
+        {
+            !self.per_element
         }
-        true
+        #[cfg(not(test))]
+        {
+            true
+        }
     }
 
     /// Whether grouped Normal chains may run fused: not when the process
