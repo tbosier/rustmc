@@ -2337,8 +2337,8 @@ mod tests {
                 "transform",
                 true,
                 Box::new(move |g: &mut Graph| {
-                    for k in z..z + 3 {
-                        g.param_transforms[k] = ParamTransform::Exp;
+                    for transform in &mut g.param_transforms[z..z + 3] {
+                        *transform = ParamTransform::Exp;
                     }
                 }),
             ),
