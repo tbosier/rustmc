@@ -1,4 +1,5 @@
-//! Deliberate sampler faults, for showing that the exactness tests detect them.
+//! Deliberate sampler and transform faults, for showing that the exactness
+//! tests detect them.
 //!
 //! This module exists only with the `fault-injection` cargo feature, which is
 //! off by default; without it the hooks below are compiled out and the
@@ -13,7 +14,7 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// A fault the NUTS kernel can be told to commit.
+/// A fault the NUTS kernel or the modeling transforms can be told to commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Fault {
@@ -28,6 +29,13 @@ pub enum Fault {
     /// adapted one and weight every non-divergent leaf equally, ignoring its
     /// energy error: the Metropolis correction is skipped.
     OverstepWithoutMetropolis = 2,
+    /// `modeling::Params::simplex` leaves out the `ln(remaining stick)`
+    /// terms of its log Jacobian, keeping the logistic ones.
+    DropSimplexStickJacobian = 3,
+    /// `modeling::Params::cholesky_corr` leaves out the
+    /// `0.5 ln(remaining squared length)` terms of its log Jacobian, keeping
+    /// the `tanh` ones.
+    DropCholeskyCorrJacobian = 4,
 }
 
 /// How much larger than adapted the step size is under
@@ -54,6 +62,8 @@ pub fn active() -> Fault {
     match ACTIVE.load(Ordering::SeqCst) {
         1 => Fault::FavourNewSubtree,
         2 => Fault::OverstepWithoutMetropolis,
+        3 => Fault::DropSimplexStickJacobian,
+        4 => Fault::DropCholeskyCorrJacobian,
         _ => Fault::None,
     }
 }

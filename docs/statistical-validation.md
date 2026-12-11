@@ -224,7 +224,8 @@ python -m benchmarks.compare_metric_records OLD.json NEW.json
 ### Power controls
 
 The `fault-injection` cargo feature (off by default, compiled out otherwise) adds two
-faults to the NUTS kernel. CI runs `rust_core/tests/exactness_power.rs`, which fits
+faults to the NUTS kernel, and two to the `modeling` transforms described at the end of
+this section. CI runs `rust_core/tests/exactness_power.rs`, which fits
 every gate case at its gate seed and the two seeds after it (18 fits) under each fault
 and requires a moment check to fail, meaning a finite standardized error of 4 MCSE or
 more; failing only the ESS floor or a divergence check does not count.
@@ -270,6 +271,19 @@ nothing wrong, and 15 of 18 on about 0.04%. A correct sampler fails the gate on 
 ```text
 RUSTMC_EXACTNESS_SEEDS=200 cargo test --release -p rustmc_core --features fault-injection \
     --test exactness_power -- --ignored --nocapture detection_rate_over_seeds
+```
+
+The same feature can also drop one term of a `modeling` transform's log Jacobian: the
+simplex's `ln(remaining stick)` terms, or the correlation Cholesky factor's
+`0.5 ln(remaining length)` terms. CI runs `rust_core/tests/modeling_power.rs`, which
+fits the Dirichlet-multinomial and LKJ(2) cases of `rust_core/tests/modeling_exactness.rs`
+at their gate seed and the two after it under the matching fault, and requires a finite
+moment error of 4 MCSE or more in every fit. In the current run the simplex fault's
+worst errors were 19.9 to 23.6 MCSE and the correlation fault's 8.9 to 11.0 MCSE (a
+variance in each LKJ fit). Without a fault, each case passes at its gate seed.
+
+```text
+cargo test --release -p rustmc_core --features fault-injection --test modeling_power
 ```
 
 ### False-alarm rate
