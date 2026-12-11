@@ -69,6 +69,43 @@ _FitWarning = TypedDict(
         "message": str,
     },
 )
+# One record per reason not to trust a Pathfinder run; see docs/reference.md,
+# "Pathfinder". `path` is set for `path_failed` only.
+_PathfinderWarning = TypedDict(
+    "_PathfinderWarning",
+    {
+        "code": Literal[
+            "path_failed", "draws_outside_support", "pareto_k", "pareto_k_unavailable"
+        ],
+        "status": Literal["fail", "dropped", "unavailable"],
+        "path": int | None,
+        "value": float | None,
+        "threshold": float | None,
+        "message": str,
+    },
+)
+_PathfinderEvaluations = TypedDict(
+    "_PathfinderEvaluations",
+    {"optimization": int, "elbo": int, "draws": int, "total": int},
+)
+_PathfinderPath = TypedDict(
+    "_PathfinderPath",
+    {
+        "path": int,
+        "succeeded": bool,
+        "error": str | None,
+        "termination": str | None,
+        "iterations": int,
+        "best_iteration": int | None,
+        "elbo": float | None,
+        "elbo_trace": _FloatArray,
+        "approximation_failures": int,
+        "pareto_k": float | None,
+        "draws_outside_support": int,
+        "evaluations": _PathfinderEvaluations,
+        "initial_position": _FloatArray | None,
+    },
+)
 __version__: str
 
 class ParameterError(ValueError): ...
@@ -988,9 +1025,29 @@ class CompiledModel:
         max_tree_depth: int = 10,
         num_leapfrog_steps: int = 15,
         show_progress: bool = True,
-        init: ArrayLike | None = None,
+        init: ArrayLike | Literal["pathfinder"] | None = None,
         metric: Literal["auto", "diag", "dense"] = "auto",
     ) -> FitResult: ...
+    def pathfinder(
+        self,
+        data: _Data | BoundModel,
+        num_paths: int = 4,
+        draws: int = 1000,
+        num_psis_draws: int = 1000,
+        num_elbo_draws: int = 25,
+        history_size: int = 5,
+        max_lbfgs_iters: int = 1000,
+        seed: int = 42,
+        threads: int = 0,
+        psis_resample: bool = True,
+        init: ArrayLike | None = None,
+        init_alpha: float = 1e-3,
+        tol_obj: float = 1e-12,
+        tol_rel_obj: float = 1e4,
+        tol_grad: float = 1e-8,
+        tol_rel_grad: float = 1e7,
+        tol_param: float = 1e-8,
+    ) -> PathfinderResult: ...
     def sample_iter(
         self, datasets: Iterable[tuple[str, _Data | BoundModel]], **options: Any
     ) -> BatchStream: ...
@@ -1183,6 +1240,33 @@ class Expr:
     def sin(self) -> Expr: ...
     def cos(self) -> Expr: ...
     def sum(self) -> Expr: ...
+
+class PathfinderResult:
+    @property
+    def param_names(self) -> list[str]: ...
+    def get_samples(self) -> dict[str, _FloatArray]: ...
+    def get_unconstrained(self) -> _FloatArray: ...
+    def mean(self) -> dict[str, float]: ...
+    def std(self) -> dict[str, float]: ...
+    @property
+    def log_density(self) -> _FloatArray: ...
+    @property
+    def log_approx_density(self) -> _FloatArray: ...
+    @property
+    def draw_path(self) -> list[int]: ...
+    @property
+    def pareto_k(self) -> float | None: ...
+    @property
+    def pareto_k_tail(self) -> Literal["fitted", "no_tail", "too_short", "fit_failed"]: ...
+    @property
+    def pareto_k_threshold(self) -> float: ...
+    @property
+    def resampled(self) -> bool: ...
+    @property
+    def distinct_draws(self) -> int: ...
+    def paths(self) -> list[_PathfinderPath]: ...
+    def warnings(self) -> list[_PathfinderWarning]: ...
+    def __len__(self) -> int: ...
 
 class FitResult:
     def to_json(self) -> str: ...
@@ -1783,7 +1867,7 @@ def sample(
     max_tree_depth: int = 10,
     num_leapfrog_steps: int = 15,
     show_progress: bool = True,
-    init: ArrayLike | None = None,
+    init: ArrayLike | Literal["pathfinder"] | None = None,
     metric: Literal["auto", "diag", "dense"] = "auto",
 ) -> FitResult: ...
 

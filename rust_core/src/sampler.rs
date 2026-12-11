@@ -286,9 +286,22 @@ pub(crate) fn random_initial_position(
     seed: u64,
     chain: usize,
     dimension: usize,
+    usable: impl FnMut(&[f64]) -> Result<bool, String>,
+) -> Result<Vec<f64>, String> {
+    random_initial_position_in_domain(seed, chain, dimension, SAMPLER_INIT_SEED_DOMAIN, usable)
+}
+
+/// [`random_initial_position`] drawing from the stream `domain` keys, so
+/// another stage (Pathfinder's paths) can search the same box without
+/// sharing the sampler's starts.
+pub(crate) fn random_initial_position_in_domain(
+    seed: u64,
+    chain: usize,
+    dimension: usize,
+    domain: u64,
     mut usable: impl FnMut(&[f64]) -> Result<bool, String>,
 ) -> Result<Vec<f64>, String> {
-    let mut rng = ChaCha8Rng::seed_from_u64(chain_seed(seed, chain, SAMPLER_INIT_SEED_DOMAIN));
+    let mut rng = ChaCha8Rng::seed_from_u64(chain_seed(seed, chain, domain));
     let mut position = vec![0.0; dimension];
     for _ in 0..RANDOM_INIT_ATTEMPTS {
         for value in position.iter_mut() {
@@ -979,7 +992,7 @@ fn random_graph_initial_position(
     })
 }
 
-type ChainDraws = Vec<Vec<Vec<f64>>>;
+pub(crate) type ChainDraws = Vec<Vec<Vec<f64>>>;
 
 /// Back-transform every chain's draws to the constrained scale, keeping the
 /// raw positions too when any parameter is transformed.
@@ -987,7 +1000,7 @@ type ChainDraws = Vec<Vec<Vec<f64>>>;
 /// `raw` is moved, not copied: into the result's raw draws when any parameter
 /// is transformed, and into the constrained draws when none is, since the
 /// identity transform returns its input unchanged.
-fn constrain_chains(
+pub(crate) fn constrain_chains(
     graph: &Graph,
     raw: ChainDraws,
 ) -> Result<(ChainDraws, Option<Arc<ChainDraws>>), String> {

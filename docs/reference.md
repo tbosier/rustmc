@@ -497,6 +497,7 @@ the observation row count belongs to each binding.
 | `structure_id` | Process-local identity useful for checking structure reuse |
 | `bind(data, id="0", strict=True, check_finite=True)` | Validate data and return a `BoundModel` |
 | `sample(data_or_binding, **sampler_options)` | Sample one validated dataset and return `FitResult` |
+| `pathfinder(data_or_binding, **options)` | Approximate the posterior of one dataset with Pathfinder and return `PathfinderResult`; see [Pathfinder](#compiledmodelpathfinder) |
 | `sample_batch(datasets, ids=None, shared=None, **sampler_options)` | Sample many datasets and return `BatchFit` in input order |
 | `sample_iter(datasets, chunk_size=16, retention="full", completed_ids=(), parameters=None, **sampler_options)` | Fit a lazy stream of `(id, data)` pairs one chunk at a time and yield a `BatchItem` per dataset not skipped as completed; see [streaming batches](streaming-batches.md) |
 
@@ -578,7 +579,11 @@ Notes:
 - `init` supplies starting positions. With `None`, each chain starts at its own random
   point, uniform on (-2, 2) in unconstrained coordinates, as Stan does. A start whose
   log density or gradient is not finite is redrawn; if none of 100 draws works, the
-  origin is tried, and failing that `sample()` asks for `init`.
+  origin is tried, and failing that `sample()` asks for `init`. A list (or tuple, or
+  2-D array) gives one unconstrained vector per chain. `init="pathfinder"` starts each chain at a draw of
+  a [Pathfinder](#compiledmodelpathfinder) run on the same data, with the default
+  Pathfinder settings and this call's `seed` and `threads`. `CompiledModel.sample()`
+  accepts the same values.
 - Chain `c` draws from a stream derived from `seed` and `c` through separate mixing
   rounds, so neither neighbouring seeds nor any fixed offset of the seed reproduce
   another fit's chains.
@@ -608,6 +613,224 @@ Notes:
 - `num_leapfrog_steps` applies to HMC.
 - `step_size=0.0` means auto-tune.
 - `target_accept` controls dual-averaging during warmup and must be between 0 and 1.
+
+## `CompiledModel.pathfinder()`
+
+```python
+found = compiled.pathfinder(
+    data,
+    num_paths=4,
+    draws=1000,
+    num_psis_draws=1000,
+    num_elbo_draws=25,
+    history_size=5,
+    max_lbfgs_iters=1000,
+    seed=42,
+    threads=0,
+    psis_resample=True,
+    init=None,
+    init_alpha=1e-3,
+    tol_obj=1e-12,
+    tol_rel_obj=1e4,
+    tol_grad=1e-8,
+    tol_rel_grad=1e7,
+    tol_param=1e-8,
+)
+```
+
+Returns a `PathfinderResult`: draws from a normal approximation to the posterior,
+found without sampling, and the diagnostics that say whether to trust them. Use it
+for a quick first look at a model, or for chain starts (`init="pathfinder"`). It is
+not a replacement for `sample()`: on the models below it is accurate for some and far
+off for others. Every far-off unimodal case measured below got a warning, from a k-hat
+above the threshold or, in one case, from a k-hat that could not be estimated. But
+k-hat only sees how each draw compares with the approximation that produced it. It
+cannot flag a mode that no path found, nor wrong mass between modes that different
+paths found (see below).
+
+Pathfinder (Zhang, Carpenter, Gelman and Vehtari, JMLR 2022) runs L-BFGS on the
+negative log density from `num_paths` random starts. At each L-BFGS iterate it forms
+a normal approximation from the optimizer's inverse Hessian estimate, estimates the
+approximation's evidence lower bound (ELBO) from `num_elbo_draws` draws, and keeps the
+iterate with the highest estimate. Each path then draws `draws` points from its chosen
+approximation. With `psis_resample=True` the pooled draws are resampled, with
+replacement, by Pareto-smoothed importance weights to `num_psis_draws` draws. As in
+CmdStan, `num_paths=1` returns the single path's `draws` without resampling. Without
+resampling, draws outside the support (log density `-inf`, weight zero) are left out,
+so fewer than `draws` can be returned; `warnings()` says how many. The other draws are
+returned unweighted, as draws from the approximation. Draws with a tiny but finite
+weight count fully, so where the approximation is much wider than the target the
+returned draws are off with no warning; resampling (more than one path, and
+`psis_resample=True`) weighs them. A draw's weight is
+`p / q`, the log density against the approximation's. The gradient is computed with
+the density, at the cost of a gradient evaluation per draw, but a draw counts where the
+density is finite even if its gradient is not. Paths run in
+parallel and the result for a seed does not depend on `threads`, provided the model's
+own log density does not. When the model raises an error on several paths, the lowest
+path's error is the one raised.
+
+The arguments and defaults follow CmdStan's `pathfinder` arguments, with `draws` for
+CmdStan's `num_draws`; CmdStan's `calculate_lp` and `save_single_paths` have no
+counterpart. `history_size` is the
+number of L-BFGS correction pairs kept; the approximation's low-rank part has rank at
+most twice that. `init` gives one unconstrained start per path; a start where the log
+density or its gradient is not finite (a NaN in it, say) fails only its own path. The
+tolerances are
+L-BFGS stopping rules, checked in Stan's order: the change in the objective
+(`tol_obj`), the gradient norm (`tol_grad`), the step length (`tol_param`), then,
+after the `max_lbfgs_iters` limit, the relative change in the objective divided by
+machine epsilon (`tol_rel_obj`) and the relative gradient divided by machine epsilon
+(`tol_rel_grad`). `init_alpha` is the first line search step, and must be at least
+1e-12. The line search stops once successive steps are closer than that, so it never
+tries a shorter first step.
+
+| Member | Description |
+|--------|-------------|
+| `get_samples()` | `{name: array(draws,)}` on the constrained scale, including derived non-centered parameters, like `FitResult.get_samples()` with one chain |
+| `get_unconstrained()` | `(draws, n)` array in `CompiledModel.param_names` order |
+| `mean()`, `std()` | Per-parameter summaries of `get_samples()` |
+| `param_names` | Names in `get_samples()` order |
+| `log_density`, `log_approx_density` | Each draw's unnormalized log posterior and its log density under the approximation that produced it, both at the stored point |
+| `draw_path` | The path each draw came from |
+| `pareto_k`, `pareto_k_threshold` | k-hat of the pooled importance ratios, and the value above which the draws are unreliable |
+| `pareto_k_tail` | Why `pareto_k` is or is not available: `"fitted"`, `"no_tail"`, `"too_short"` or `"fit_failed"` |
+| `resampled`, `distinct_draws` | Whether PSIS resampling ran, and how many different points are among the returned draws |
+| `paths()` | One dict per path: `succeeded`, `error`, `termination`, `iterations`, `best_iteration`, `elbo`, `elbo_trace`, `approximation_failures`, `pareto_k`, `draws_outside_support`, `evaluations` (log density evaluations spent on `optimization`, `elbo`, `draws` and in `total`), `initial_position` |
+| `warnings()` | One dict per failed path (`path_failed`), for draws left out because they were outside the support (`draws_outside_support`), and for k-hat above the threshold (`pareto_k`) or not estimable (`pareto_k_unavailable`); keys `code`, `status`, `path`, `value`, `threshold`, `message` |
+
+### When it fails
+
+A path fails, and is listed in `paths()` and `warnings()` with its reason, when its
+start is unusable (a supplied one, or none of the random ones), or when no iterate
+gives a usable approximation with a finite ELBO estimate. One ELBO draw outside the
+support makes that iterate's estimate `-inf`. A start where the gradient norm is already
+at most `tol_grad` ends L-BFGS at once (`termination` is `"absolute_gradient"`) with no
+iterate, so that path fails too. A very wide posterior can do this at every random
+start: for a normal with standard deviation 1e5 centered at the origin, the gradient
+at any start in (-2, 2) is below the default 1e-8, and every path fails. Failed paths contribute no draws. If every path fails, `pathfinder()` raises
+`ValueError` naming each path's reason. An error from the model itself, such as
+invalid data, raises as it does in `sample()`.
+
+### How far to trust it
+
+k-hat (Vehtari et al., "Pareto smoothed importance sampling", 2024) measures how
+heavy the tail of the importance ratios `p / q` is. Above `pareto_k_threshold`, which
+is `min(1 - 1/log10(S), 0.7)` for `S` pooled draws (0.7 at the default 4000; 0 for
+10 or fewer draws, where the formula is not positive, so any fitted k-hat is then
+flagged), the
+approximation misses the posterior badly enough that its draws, resampled or not,
+should not be used as posterior draws. Below it the draws can still be off; k-hat is
+an estimate from the draws themselves. For a Cauchy target it was above 0.7 for seeds
+1 to 10 but 0.65 for seed 42. It cannot see what no draw reached: when the paths all
+find one mode of a multimodal posterior, k-hat can be small and `warnings()` empty.
+
+Nor can it see how mass is split between modes that different paths found. Each draw
+is weighed against the approximation of the path that drew it, so each mode's share
+of the result follows how many paths reached it, not its posterior mass. For an equal
+mixture of unit normals at -8 and 8, with three of four starts near -8, 269 of 1,000
+draws were above 0 against an exact half, the mean was -3.76 against 0, and
+`pareto_k_tail` was `"no_tail"` with no warning. Stan's multi-path Pathfinder weighs
+draws the same way. To see whether paths ended in different places, run with
+`psis_resample=False`, which keeps every path's draws, and compare the draws of each
+path, which `draw_path` identifies. When they differ, use `sample()`.
+
+A posterior whose standard deviation is below the spacing of doubles at its location
+(about 2e-16 times the location) cannot be represented: every draw rounds to the same
+few points. `distinct_draws` shows it, but there is no warning. For a unit normal at
+1e17, where doubles are 16 apart, all 1000 draws were one point.
+
+The tie rule behind `"no_tail"` allows for rounding: ratios count as equal when they
+are within 64 machine epsilons times the largest `|log p|` or `|log q|` among the
+draws that can be in the tail. A large constant in the log density widens that
+margin. At 2e13 it is 0.28, well inside the
+spread of a real heavy tail, but a constant near 1e15 would make it as wide as one,
+and a heavy tail could then be reported as `"no_tail"`.
+
+`pareto_k` is `None` in three cases, given by `pareto_k_tail` and judged on the pooled
+draws before resampling. `"no_tail"`: the largest importance ratios are equal up to
+rounding, so the approximation does not miss mass where the target's weight is
+largest; there is no warning. It says nothing about draws with small ratios, where
+the approximation puts more mass than the target. `"too_short"`: fewer than five ratios lie in the tail,
+from too few draws (under about 25) or a few draws that dwarf the rest; this is a
+warning. `"fit_failed"`: the tail fit gave no estimate; also a warning. The tail
+follows ArviZ 0.16's `psislw`: the ratios strictly above the cutoff.
+
+Measured on this implementation (`rust_core/tests/pathfinder.rs`, and the tables
+printed by `cargo run --release -p rustmc_core --example pathfinder_validation`):
+
+- Gaussian means: with `history_size` equal to the dimension, the mean of the
+  approximation with the highest ELBO was within 0.004 posterior standard deviations
+  of the exact mean for every target up to 100 dimensions (at most 3.2e-3, at 10
+  dimensions; at most 3e-4 at 50 and 100). With the default `history_size=5` it was
+  within 0.006 at 10 dimensions, but at 50 and 100 dimensions it was off by up to 0.15
+  and 0.61 standard deviations. The returned draws can be further off than that
+  approximation: the worst case, a 100-dimensional diagonal target with standard
+  deviations from 0.1 to 10 at the default history, returned draws whose mean was off
+  by 2.1 standard deviations in one coordinate and whose variance was off by 567% in
+  another, with k-hat 4.91.
+- Gaussian covariances are recovered well only in low dimensions. At 10 dimensions
+  (diagonal, AR(1) with correlations of 0.5 and 0.9, and a random dense covariance,
+  `history_size=10`) the resampled draws' variances were within 9% and their
+  correlations within 0.13 of the exact ones. At 50 and 100 dimensions with
+  correlation, variances were off by 32% to 113% and correlations by 0.375 to 1.78,
+  with either history size, because the L-BFGS inverse Hessian only knows the
+  directions the optimizer moved along. k-hat was above 0.7 in each of the 17 cases
+  in the table whose variance error was over 30%; the tests check this for the
+  default history only.
+- A posterior narrower than about 1e-6 in an unconstrained coordinate defeats the
+  curvature check (Algorithm 3 skips any update whose curvature exceeds 1e12), so
+  the approximation never learns that scale and its variance there stays far too
+  large. The draws are then useless. In the one
+  such case tested, a normal with standard deviation 8e-7, k-hat could not be
+  estimated (`pareto_k_tail` is `"too_short"`), and `warnings()` reports that.
+- Logistic regression (200 rows, 5 predictors), seeds 1 to 3: means within 0.10
+  posterior standard deviations (to two decimals) of an 8-chain, 5000-draw NUTS run and
+  standard deviations within 7%, with k-hat 0.39 to 0.63.
+- Funnels: for centered eight schools and a 10-dimensional Neal's funnel the draws
+  sit in the neck (centered eight schools gives `mu` a standard deviation near 0.6
+  where the posterior's is 3.3), and k-hat is 0.71 to 1.24, above the threshold on
+  every seed tried, although once by only 0.008. Non-centered eight schools is closer
+  but its means are still off by up to 0.9 posterior standard deviations, with k-hat
+  0.73 to 0.99.
+
+This implementation differs from Stan's in these ways:
+
+- Only correction pairs that pass the curvature check enter the approximation (Stan
+  keeps all of them in its history).
+- Each path returns fresh draws from its chosen approximation (Stan reuses the ELBO
+  draws).
+- The L-BFGS trial step is 1 after the first iteration; the first iteration, and a
+  retry after a failed line search, start from `init_alpha`. One line search
+  evaluates at most 40 points; Stan allows 20 iterations and up to 10 restarts.
+- The PSIS tail holds `ceil(min(0.2 S, 3 sqrt(S)))` ratios, as ArviZ and loo do; Stan
+  rounds down, so at 4000 draws it fits 189 where this fits 190.
+
+### `init="pathfinder"`
+
+`sample(..., init="pathfinder")` runs Pathfinder with the default settings and the
+call's `seed` and `threads`, then starts each chain at a returned draw where the log
+density and its gradient are finite, the condition the sampler puts on any start,
+using a different draw for each chain while there are enough. It raises `ValueError`
+if no draw qualifies. The sampler's size limits are checked before Pathfinder runs.
+The sampler's own streams are unchanged, so the default `init=None` behaves exactly as
+before. The Pathfinder run costs log density evaluations of its own, from about 5,000
+for a small regression to about 120,000 for centered eight schools, and the table
+below does not weigh that cost against the gain.
+
+Better starts help only when the random starts are the problem. With `warmup=200`,
+4 chains, and seeds 1 to 5, compared with the default starts:
+
+| Model | Warmup divergences (default / Pathfinder) | Post-warmup divergences | Lowest bulk ESS, mean over seeds |
+|-------|------|------|------|
+| Logistic regression | 54 / 44 | 0 / 0 | 2008 / 2109 |
+| Centered eight schools | 159 / 155 | 231 / 259 | 105 / 125 |
+| Non-centered eight schools | 115 / 123 | 9 / 3 | 2387 / 2358 |
+| 50-dimensional AR(1) Gaussian | 92 / 83 | 0 / 0 | 1099 / 1126 |
+| Narrow Gaussian far from the origin | 291 / 92 | 0 / 0 | 3957 / 6365 |
+
+Only the last model, whose posterior is far from where random starts land, gains
+clearly. The other differences are within what five seeds can resolve. Pathfinder
+starts do not fix a funnel: centered eight schools still diverges after warmup.
 
 ## `rmc.batch_sample()`
 
@@ -927,7 +1150,7 @@ wrong number of dimensions raise a `ValueError` naming the argument.
 Fitting and forecasting calls return named types, and each guide describes the members
 of the types it returns. `FitResult`, `BatchResult`, `BatchFit`,
 `StructuralFit`/`StructuralForecast`, `RunoffFit`,
-`ForecastBatchFit`/`ForecastBatchForecast`, `DynamicGLMForecast`,
+`ForecastBatchFit`/`ForecastBatchForecast`, `DynamicGLMForecast`, `PathfinderResult`,
 `KalmanFilterResult`/`KalmanSmootherResult`/`ForecastResult`, and one fit type plus
 one forecast type per specialized model come from those calls and are not constructed
 directly. The forecast type is not reliably named after the fit type:
