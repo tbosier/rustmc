@@ -156,24 +156,14 @@ impl GaussianTarget {
     /// parameter with a `vector_normal_logp` prior, `mat_vec_mul` and a
     /// Normal likelihood with a constant scale.
     pub fn conjugate_regression() -> Self {
-        let (rows, p, tau, sigma) = (100, 10, 2.0, 1.0);
-        let mut rng = ChaCha8Rng::seed_from_u64(20_261_014);
-        let mut normal = || -> f64 { StandardNormal.sample(&mut rng) };
-        let scales: Vec<f64> = (0..p)
-            .map(|j| 0.2 * (15.0_f64).powf(j as f64 / (p - 1) as f64))
-            .collect();
-        let mut x = vec![0.0; rows * p];
-        for i in 0..rows {
-            let common = normal();
-            for j in 0..p {
-                x[i * p + j] = scales[j] * (normal() + 0.6 * common);
-            }
-        }
-        let beta_true: Vec<f64> = (0..p).map(|j| 1.5 * ((j as f64) * 0.9).cos()).collect();
-        let y: Vec<f64> = mat_vec(&x, &beta_true, p)
-            .into_iter()
-            .map(|mu| mu + sigma * normal())
-            .collect();
+        let RegressionData {
+            x,
+            y,
+            rows,
+            p,
+            tau,
+            sigma,
+        } = RegressionData::conjugate();
 
         // Posterior precision and the right-hand side X'y / sigma^2.
         let mut precision = vec![0.0; p * p];
@@ -239,6 +229,53 @@ impl GaussianTarget {
         let observed = graph.add_obs_data(self.c.clone());
         graph.normal_obs_logp(w, unit, observed);
         graph
+    }
+}
+
+/// The data and fixed scales of [`GaussianTarget::conjugate_regression`],
+/// for tests that write the same model another way.
+pub struct RegressionData {
+    /// Row-major `rows x p` design.
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    pub rows: usize,
+    pub p: usize,
+    /// Prior scale of every coefficient.
+    pub tau: f64,
+    /// Known noise scale.
+    pub sigma: f64,
+}
+
+impl RegressionData {
+    /// 100 rows and 10 columns on scales from 0.2 to 3 sharing a common
+    /// factor, with `tau = 2` and `sigma = 1`.
+    pub fn conjugate() -> Self {
+        let (rows, p, tau, sigma) = (100, 10, 2.0, 1.0);
+        let mut rng = ChaCha8Rng::seed_from_u64(20_261_014);
+        let mut normal = || -> f64 { StandardNormal.sample(&mut rng) };
+        let scales: Vec<f64> = (0..p)
+            .map(|j| 0.2 * (15.0_f64).powf(j as f64 / (p - 1) as f64))
+            .collect();
+        let mut x = vec![0.0; rows * p];
+        for i in 0..rows {
+            let common = normal();
+            for j in 0..p {
+                x[i * p + j] = scales[j] * (normal() + 0.6 * common);
+            }
+        }
+        let beta_true: Vec<f64> = (0..p).map(|j| 1.5 * ((j as f64) * 0.9).cos()).collect();
+        let y: Vec<f64> = mat_vec(&x, &beta_true, p)
+            .into_iter()
+            .map(|mu| mu + sigma * normal())
+            .collect();
+        Self {
+            x,
+            y,
+            rows,
+            p,
+            tau,
+            sigma,
+        }
     }
 }
 
