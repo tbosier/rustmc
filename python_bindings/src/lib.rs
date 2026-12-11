@@ -9,6 +9,7 @@ mod expressions;
 mod fit_result;
 mod generic_results;
 mod model_artifact;
+mod pathfinder;
 mod prediction_binding;
 mod sampling;
 // Shared with the forecasting modules, which name them from the crate root.
@@ -86,6 +87,7 @@ fn _rustmc(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<compiled::PyCompiledModel>()?;
     m.add_class::<compiled::PyBoundModel>()?;
     m.add_class::<batch::PyBatchFit>()?;
+    m.add_class::<pathfinder::PyPathfinderResult>()?;
     m.add("ParameterError", m.py().get_type::<ParameterError>())?;
     m.add("StateSpaceError", m.py().get_type::<StateSpaceError>())?;
     m.add("InferenceError", m.py().get_type::<InferenceError>())?;

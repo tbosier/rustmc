@@ -54,6 +54,18 @@ pub const POSTERIOR_PREDICT_SEED_DOMAIN: u64 = 0x5052_4544_5F47_454E;
 /// Domain separator for a prior-predictive stream, `"PRIOR_GN"`.
 pub const PRIOR_PREDICT_SEED_DOMAIN: u64 = 0x5052_494F_525F_474E;
 
+/// Domain separator for the random starting points of Pathfinder's paths,
+/// `"PF_INIT_"`.
+pub const PATHFINDER_INIT_SEED_DOMAIN: u64 = 0x5046_5F49_4E49_545F;
+
+/// Domain separator for the draws each Pathfinder path makes (its ELBO
+/// estimates and returned draws), `"PF_PATHS"`.
+pub const PATHFINDER_PATH_SEED_DOMAIN: u64 = 0x5046_5F50_4154_4853;
+
+/// Domain separator for multi-path Pathfinder's importance resampling,
+/// `"PF_PSIS_"`.
+pub const PATHFINDER_RESAMPLE_SEED_DOMAIN: u64 = 0x5046_5F50_5349_535F;
+
 /// Re-key a caller's seed into a named RNG stream.
 ///
 /// A simulation that seeded a generator with the raw integer would replay
@@ -99,6 +111,24 @@ mod tests {
             assert_ne!(predictive, chain_seed(42, chain, SAMPLER_FIT_SEED_DOMAIN));
             assert_ne!(predictive, chain_seed(42, chain, SAMPLER_INIT_SEED_DOMAIN));
         }
+    }
+
+    #[test]
+    fn pathfinder_streams_avoid_the_sampler_chains_on_the_same_seed() {
+        // A Pathfinder run and a fit of the same model are often given the
+        // same seed.
+        // Paths and chains are keyed per index; the resampling is one stream.
+        let mut seeds = vec![stream_seed(42, PATHFINDER_RESAMPLE_SEED_DOMAIN)];
+        for index in 0..64 {
+            seeds.push(chain_seed(42, index, PATHFINDER_INIT_SEED_DOMAIN));
+            seeds.push(chain_seed(42, index, PATHFINDER_PATH_SEED_DOMAIN));
+            seeds.push(chain_seed(42, index, SAMPLER_FIT_SEED_DOMAIN));
+            seeds.push(chain_seed(42, index, SAMPLER_INIT_SEED_DOMAIN));
+        }
+        let mut unique = seeds.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), seeds.len());
     }
 
     #[test]
