@@ -31,6 +31,13 @@ forecast = batch.forecast(12, seed=43, threads=4, errors="collect")
 paths = forecast["north"].observation_samples  # chain × draw × horizon
 ```
 
+Without `seed`, `batch.forecast()` forecasts each cell with that cell's own
+`default_forecast_seed`, derived from the cell's fit seed, so
+`batch.forecast(12)["north"]` has the same draws as `batch["north"].forecast(12)`.
+With `seed`, cell `id` forecasts with `forecast_cell_seed(seed, id, "forecast")`, as
+before. Either way a cell's seed depends only on the seeds and its ID, so its draws do
+not depend on `threads`, `chunk_size` or the other cells.
+
 `ids` are required, unique, exact UTF-8 strings; returned order matches input order.
 `models=[model_for_north, model_for_south]` supplies per-cell priors and structural
 configuration, including different seasonal periods or AR orders. An entry of

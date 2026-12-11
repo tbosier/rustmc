@@ -32,6 +32,7 @@ use rustmc_core::bayesian_forecast::{
 pub(crate) use rustmc_core::diagnostics::DiagnosticsReport;
 use rustmc_core::diagnostics::{fit_warnings, FitWarning, SamplerTelemetry};
 use rustmc_core::forecast_common::sorted_quantile;
+use rustmc_core::seeding::default_forecast_seed;
 use rustmc_core::state_space::StateSpaceError as CoreStateSpaceError;
 
 pub(crate) type PyIntervalArrays<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>);
@@ -318,6 +319,19 @@ pub(crate) fn summary_array<'py>(
     Ok(summary.map_err(bayesian_forecast_error)?.into_pyarray(py))
 }
 
+/// What a forecast made without a seed draws with when its fit does not know
+/// the seed it was sampled with: the fixed default every forecasting fit used
+/// through 0.16.0. Only a structural fit loaded from a version 1 artifact is
+/// in that position, and its default forecast is the one 0.16.0 drew for it.
+pub(crate) const UNSEEDED_FIT_FORECAST_SEED: u64 = 43;
+
+/// The seed a forecast draws with: `explicit` when the caller passed one,
+/// otherwise [`default_forecast_seed`] of the seed the fit was sampled with,
+/// or [`UNSEEDED_FIT_FORECAST_SEED`] for a fit that does not record its seed.
+pub(crate) fn forecast_seed(explicit: Option<u64>, fit_seed: Option<u64>) -> u64 {
+    explicit.unwrap_or_else(|| fit_seed.map_or(UNSEEDED_FIT_FORECAST_SEED, default_forecast_seed))
+}
+
 /// What the `summary`, `diagnostics`, `sampler_stats` and `to_arviz` methods
 /// every forecasting fit shares need to know about it. PyO3 cannot inherit
 /// methods between `#[pyclass]`es, so each class keeps one-line wrappers
@@ -330,6 +344,13 @@ pub(crate) trait ForecastFit {
     fn report(&self) -> DiagnosticsReport;
     /// `(chains, draws)` of the retained posterior.
     fn shape(&self) -> (usize, usize);
+    /// The seed the posterior was sampled with; for a batch cell, the cell's
+    /// own fit seed.
+    fn fit_seed(&self) -> u64;
+    /// The seed `forecast` draws with when the caller passes none.
+    fn default_forecast_seed(&self) -> u64 {
+        forecast_seed(None, Some(self.fit_seed()))
+    }
     /// Parameter draws keyed by name, each with leading `(chain, draw)` axes.
     fn posterior<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>>;
 

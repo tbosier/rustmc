@@ -390,14 +390,23 @@ impl PyStructuralFit {
                 .map_err(inference_error)?,
         ))
     }
-    #[pyo3(signature=(steps,*,exog=None,seed=43))]
+    /// The seed `forecast` draws with when no seed is passed: derived from
+    /// the seed this fit was sampled with, or 43, the fixed default through
+    /// 0.16.0, for a fit loaded from a version 1 artifact, which did not
+    /// record its seed.
+    #[getter]
+    fn default_forecast_seed(&self) -> u64 {
+        forecast_seed(None, self.inner.seed)
+    }
+    #[pyo3(signature=(steps,*,exog=None,seed=None))]
     fn forecast(
         &self,
         py: Python<'_>,
         steps: usize,
         exog: Option<&Bound<'_, PyAny>>,
-        seed: u64,
+        seed: Option<u64>,
     ) -> PyResult<PyStructuralForecast> {
+        let seed = forecast_seed(seed, self.inner.seed);
         let exog = optional_matrix(exog, "exog")?;
         let inner = py
             .allow_threads(|| self.inner.forecast(steps, exog.as_deref(), seed))

@@ -25,7 +25,7 @@ use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 
 /// Domain separator for the uniforms of a randomised PIT, `"PIT_RAND"`.
-const PIT_SEED_DOMAIN: u64 = 0x5049_545F_5241_4E44;
+pub(crate) const PIT_SEED_DOMAIN: u64 = 0x5049_545F_5241_4E44;
 
 /// The standard normal quantile at 0.975, for a 95% Wilson interval.
 const WILSON_Z: f64 = 1.959_963_984_540_054;

@@ -1,6 +1,7 @@
 //! Python conversion for the native joint dynamic GLM kernel.
 use crate::forecast_support::{
-    bayesian_forecast_error, interval_probabilities, optional_matrix, real_cube, real_matrix,
+    bayesian_forecast_error, forecast_seed, interval_probabilities, optional_matrix, real_cube,
+    real_matrix,
 };
 use crate::{arviz_from_groups, forecast_diagnostics};
 use ndarray::{Array2, Array4};
@@ -309,15 +310,22 @@ impl PyDynamicGLMFit {
         stats.set_item("joint_group_draws", true)?;
         Ok(stats)
     }
-    #[pyo3(signature=(steps, *, exog=None, exposure=None, seed=43))]
+    /// The seed `forecast` draws with when no seed is passed, derived from
+    /// the seed this fit was sampled with, which its artifact records.
+    #[getter]
+    fn default_forecast_seed(&self) -> u64 {
+        forecast_seed(None, Some(self.posterior.config.seed))
+    }
+    #[pyo3(signature=(steps, *, exog=None, exposure=None, seed=None))]
     fn forecast(
         &self,
         py: Python<'_>,
         steps: usize,
         exog: Option<&Bound<'_, PyAny>>,
         exposure: Option<&Bound<'_, PyAny>>,
-        seed: u64,
+        seed: Option<u64>,
     ) -> PyResult<PyDynamicGLMForecast> {
+        let seed = forecast_seed(seed, Some(self.posterior.config.seed));
         let (exog, exposure) = panel_inputs(exog, exposure)?;
         let inner = py
             .allow_threads(|| {
