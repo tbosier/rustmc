@@ -267,51 +267,159 @@ pub(crate) fn run_chain_with_evaluator(
 ) -> ChainResult {
     // Every caller has validated the configuration it was built from.
     debug_assert_eq!(config.validate(), Ok(()));
-    let dim = graph.param_count;
     let total_iters = config.num_warmup + config.num_draws;
-
-    let mut q = init;
-    let mut q_prop = vec![0.0; dim];
-    let mut p = vec![0.0; dim];
-    let mut p_prop = vec![0.0; dim];
-    let mut grad = vec![0.0; dim];
-    let mut velocity = vec![0.0; dim];
-    let mut scratch = vec![0.0; dim];
     let mut recorder = ChainRecorder::new(config.num_warmup, config.num_draws, progress);
-
-    let mut mass = MassMatrix::identity(graph);
-    // The same windowed schedule, dual averaging and step-size search as NUTS.
-    let (mut adapter, mut step_size) = WarmupAdapter::start(
-        graph,
-        config.num_warmup,
-        config.target_accept,
-        config.step_size,
-        config.metric,
-        evaluator,
-        &q,
-        &mass,
-        rng,
-        &mut scratch,
-    );
-
-    // The density and gradient at the current position are cached across
-    // iterations: a rejected proposal leaves them unchanged and an accepted
-    // one already evaluated them at its endpoint.
-    evaluator.compute(graph, &q);
-    let mut logp_current = evaluator.log_density();
-    let mut grad_current = evaluator.gradient().to_vec();
-
-    'iterations: for iter in 0..total_iters {
-        if evaluator.has_failed() {
+    let mut chain = HmcChain::start(graph, config, rng, init, evaluator);
+    for iter in 0..total_iters {
+        let Some(stats) = chain.transition(graph, evaluator, rng, iter) else {
             break;
+        };
+        // HMC's acceptance rate is the fraction of accepted proposals.
+        let accept = if stats.accepted { 1.0 } else { 0.0 };
+        recorder.record(chain.position(), stats, accept);
+    }
+    recorder.finish(chain.step_size())
+}
+
+/// One HMC chain's state between transitions: its position with the density
+/// and gradient there, its metric, step size and warmup adapter, and the
+/// integrator's buffers.
+///
+/// [`run_chain_with_evaluator`] drives one of these for a whole chain; the
+/// compound sampler in [`crate::kernels`] drives one per HMC block, a
+/// transition at a time, against the block's conditional target.
+pub(crate) struct HmcChain {
+    mass: MassMatrix,
+    adapter: WarmupAdapter,
+    step_size: f64,
+    num_warmup: usize,
+    num_leapfrog_steps: usize,
+    q: Vec<f64>,
+    q_prop: Vec<f64>,
+    p: Vec<f64>,
+    p_prop: Vec<f64>,
+    grad: Vec<f64>,
+    velocity: Vec<f64>,
+    scratch: Vec<f64>,
+    logp_current: f64,
+    grad_current: Vec<f64>,
+}
+
+impl HmcChain {
+    /// A chain at `init` with the unit metric and the step size of its first
+    /// transition, which a search may find. Evaluates the target at `init`.
+    pub(crate) fn start(
+        graph: &Graph,
+        config: &HmcConfig,
+        rng: &mut ChaCha8Rng,
+        init: Vec<f64>,
+        evaluator: &mut impl GradientEvaluator,
+    ) -> Self {
+        let dim = graph.param_count;
+        let q = init;
+        let mut scratch = vec![0.0; dim];
+
+        let mass = MassMatrix::identity(graph);
+        // The same windowed schedule, dual averaging and step-size search as NUTS.
+        let (adapter, step_size) = WarmupAdapter::start(
+            graph,
+            config.num_warmup,
+            config.target_accept,
+            config.step_size,
+            config.metric,
+            evaluator,
+            &q,
+            &mass,
+            rng,
+            &mut scratch,
+        );
+
+        // The density and gradient at the current position are cached across
+        // iterations: a rejected proposal leaves them unchanged and an accepted
+        // one already evaluated them at its endpoint.
+        evaluator.compute(graph, &q);
+        let logp_current = evaluator.log_density();
+        let grad_current = evaluator.gradient().to_vec();
+        Self {
+            mass,
+            adapter,
+            step_size,
+            num_warmup: config.num_warmup,
+            num_leapfrog_steps: config.num_leapfrog_steps,
+            q,
+            q_prop: vec![0.0; dim],
+            p: vec![0.0; dim],
+            p_prop: vec![0.0; dim],
+            grad: vec![0.0; dim],
+            velocity: vec![0.0; dim],
+            scratch,
+            logp_current,
+            grad_current,
         }
-        let is_warmup = iter < config.num_warmup;
+    }
+
+    /// The chain's current position.
+    pub(crate) fn position(&self) -> &[f64] {
+        &self.q
+    }
+
+    /// The step size the next transition takes; after warmup, the adapted
+    /// one.
+    pub(crate) fn step_size(&self) -> f64 {
+        self.step_size
+    }
+
+    /// Move the chain to `q` and evaluate the target there, for a caller
+    /// whose target has changed since the last transition. Returns the log
+    /// density at `q` as the evaluator reports it.
+    pub(crate) fn move_to(
+        &mut self,
+        graph: &Graph,
+        evaluator: &mut impl GradientEvaluator,
+        q: &[f64],
+    ) -> f64 {
+        self.q.copy_from_slice(q);
+        evaluator.compute(graph, &self.q);
+        self.logp_current = evaluator.log_density();
+        self.grad_current.copy_from_slice(evaluator.gradient());
+        self.logp_current
+    }
+
+    /// Run transition `iter` (warmup while `iter < num_warmup`), adapting
+    /// after it during warmup. `None` when the evaluator has failed before
+    /// or during the transition, warmup's step-size search included; the
+    /// chain then must not continue.
+    pub(crate) fn transition(
+        &mut self,
+        graph: &Graph,
+        evaluator: &mut impl GradientEvaluator,
+        rng: &mut ChaCha8Rng,
+        iter: usize,
+    ) -> Option<TransitionStats> {
+        if evaluator.has_failed() {
+            return None;
+        }
+        let dim = self.q.len();
+        let is_warmup = iter < self.num_warmup;
+        let step_size = self.step_size;
         let step_size_used = step_size;
+        let Self {
+            mass,
+            q,
+            q_prop,
+            p,
+            p_prop,
+            grad,
+            velocity,
+            scratch,
+            grad_current,
+            ..
+        } = self;
 
-        mass.sample_momentum_into(rng, &mut p, &mut scratch);
+        mass.sample_momentum_into(rng, p, scratch);
 
-        q_prop.copy_from_slice(&q);
-        p_prop.copy_from_slice(&p);
+        q_prop.copy_from_slice(q);
+        p_prop.copy_from_slice(p);
 
         for i in 0..dim {
             p_prop[i] += 0.5 * step_size * grad_current[i];
@@ -323,15 +431,15 @@ pub(crate) fn run_chain_with_evaluator(
         // would have ended.
         let mut steps_taken = 0;
         let mut left_support = false;
-        for step in 0..config.num_leapfrog_steps {
-            mass.velocity_into(&p_prop, &mut velocity, &mut scratch);
+        for step in 0..self.num_leapfrog_steps {
+            mass.velocity_into(p_prop, velocity, scratch);
             for i in 0..dim {
                 q_prop[i] += step_size * velocity[i];
             }
 
-            evaluator.compute(graph, &q_prop);
+            evaluator.compute(graph, q_prop);
             if evaluator.has_failed() {
-                break 'iterations;
+                return None;
             }
             steps_taken += 1;
             if !evaluator.log_density().is_finite() {
@@ -340,7 +448,7 @@ pub(crate) fn run_chain_with_evaluator(
             }
             grad.copy_from_slice(evaluator.gradient());
 
-            if step < config.num_leapfrog_steps - 1 {
+            if step < self.num_leapfrog_steps - 1 {
                 for i in 0..dim {
                     p_prop[i] += step_size * grad[i];
                 }
@@ -356,9 +464,9 @@ pub(crate) fn run_chain_with_evaluator(
         }
 
         let logp_prop = evaluator.log_density();
-        let ke_current = mass.kinetic_energy(&p, &mut scratch);
-        let ke_prop = mass.kinetic_energy(&p_prop, &mut scratch);
-        let h_current = -logp_current + ke_current;
+        let ke_current = mass.kinetic_energy(p, scratch);
+        let ke_prop = mass.kinetic_energy(p_prop, scratch);
+        let h_current = -self.logp_current + ke_current;
         let h_prop = -logp_prop + ke_prop;
         let log_accept_ratio = h_current - h_prop;
         // Outside the support the density is -inf, so the energy error is
@@ -376,52 +484,48 @@ pub(crate) fn run_chain_with_evaluator(
         let divergent = left_support || energy_error > MAX_DELTA_H || !energy_error.is_finite();
         let mut accepted_transition = false;
         if !divergent && rng.gen::<f64>().ln() < log_accept_ratio {
-            q.copy_from_slice(&q_prop);
-            grad_current.copy_from_slice(&grad);
-            logp_current = logp_prop;
+            q.copy_from_slice(q_prop);
+            grad_current.copy_from_slice(grad);
+            self.logp_current = logp_prop;
             accepted_transition = true;
         }
 
         if is_warmup {
-            step_size = adapter.after_transition(
+            self.step_size = self.adapter.after_transition(
                 iter,
                 accept_prob,
-                &q,
+                &self.q,
                 graph,
                 evaluator,
-                &mut mass,
+                &mut self.mass,
                 rng,
-                &mut scratch,
+                &mut self.scratch,
             );
         }
+        // The adapter's step-size search can evaluate the target too.
+        if evaluator.has_failed() {
+            return None;
+        }
 
-        // HMC's acceptance rate is the fraction of accepted proposals.
-        let accept = if accepted_transition { 1.0 } else { 0.0 };
-        recorder.record(
-            &q,
-            TransitionStats {
-                is_warmup,
-                accepted: accepted_transition,
-                accept_prob,
-                energy_error,
-                // Read off values the accept step already computed; no new
-                // evaluation and no RNG draw.
-                energy: if accepted_transition {
-                    h_prop
-                } else {
-                    h_current
-                },
-                divergent,
-                step_size: step_size_used,
-                num_leapfrog_steps: steps_taken,
-                tree_depth: None,
-                termination: None,
+        Some(TransitionStats {
+            is_warmup,
+            accepted: accepted_transition,
+            accept_prob,
+            energy_error,
+            // Read off values the accept step already computed; no new
+            // evaluation and no RNG draw.
+            energy: if accepted_transition {
+                h_prop
+            } else {
+                h_current
             },
-            accept,
-        );
+            divergent,
+            step_size: step_size_used,
+            num_leapfrog_steps: steps_taken,
+            tree_depth: None,
+            termination: None,
+        })
     }
-
-    recorder.finish(step_size)
 }
 
 #[cfg(test)]

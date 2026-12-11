@@ -201,7 +201,7 @@ pub fn fit_warnings(
     warnings
 }
 
-fn parameter_warnings(
+pub(crate) fn parameter_warnings(
     num_draws: usize,
     parameter: &super::ParamDiagnostics,
     hamiltonian: bool,
@@ -310,7 +310,10 @@ fn parameter_warnings(
     }
 }
 
-fn hamiltonian_warnings(transitions: &TransitionDiagnosticsReport, warnings: &mut Vec<FitWarning>) {
+pub(crate) fn hamiltonian_warnings(
+    transitions: &TransitionDiagnosticsReport,
+    warnings: &mut Vec<FitWarning>,
+) {
     use WarningCode::*;
     use WarningStatus::*;
     let draws = transitions.total_draw_transitions;

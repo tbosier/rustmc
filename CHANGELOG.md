@@ -6,6 +6,83 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Added
+
+- **Compound samplers in Rust (`rustmc_core::kernels`).** One chain can now update
+  different blocks of a custom `LogDensity` with different kernels: NUTS or HMC on some
+  coordinates, exact Gibbs draws on others, slice, random-walk Metropolis or elliptical
+  slice on the rest. `CompoundSampler::new(&target).block(indices, kernel)` assigns
+  disjoint blocks that must cover every coordinate, and one sweep runs every kernel once,
+  in the order added or in a fresh random order each sweep. Warmup is counted in sweeps
+  and ends for every kernel at the same sweep; each kernel adapts its own settings. A
+  `Gibbs` kernel takes a closure that receives the whole unconstrained state and the
+  chain's RNG and writes the block's new unconstrained values; its documentation spells
+  out that transforms and exactness are the caller's responsibility, and it evaluates
+  the target once at the values written so a draw outside the support stops the fit.
+  The output buffer arrives filled with NaN, so a value the closure forgets to write
+  stops the fit instead of keeping the old one.
+  Every kernel sees the same support: a point with a non-finite density or any
+  non-finite gradient element is outside it, as for the whole-vector samplers. Chains
+  run in parallel with the same per-chain seeding as `sample_target`, so draws do not
+  depend on the thread count as long as kernels and Gibbs closures take their random
+  numbers only from the generator they are passed. `CompoundResult` reports R-hat, ESS
+  and MCSE through `diagnostics::compute_diagnostics`, keeps every transition per kernel
+  (acceptance, divergences, step size, evaluations, and the full NUTS or HMC record with
+  tree depth), and gives fit warnings with each NUTS or HMC block's divergence and
+  tree-depth checks named by block. E-BFMI is not reported for a Hamiltonian block that
+  shares the target with other kernels, since they change its energy between its
+  transitions. It converts to a `SampleResult`: a single NUTS or HMC block over every
+  coordinate keeps its records, and a fit with several blocks gets one summary record
+  per sweep, divergent when any Hamiltonian block diverged, with energy and step size
+  left NaN, so the converted result's warnings still report divergences.
+  `CompoundResult::warnings` says more, naming the block of each check. Your own type
+  can own a block if it implements the `Kernel` trait and is `Clone + Sync + 'static`.
+  Rust only; the Python bindings do not expose it yet.
+- The NUTS and HMC blocks run the crate's only NUTS and HMC code. The chain loops in
+  `nuts.rs` and `hmc.rs` now drive a per-transition state (`NutsChain`, `HmcChain`)
+  that the blocks drive too. Seeded draws do not change: 48 seeded NUTS and HMC fits
+  (graph and custom targets, every metric kind, warmups from 20 to 500, a fixed and a
+  searched step size) and both experimental frozen and adapted fits give the same draws
+  and transition records to the bit before and after. The ignored test
+  `tests/sampler_fingerprints.rs` prints those fingerprints, and its module doc says how
+  to compare two revisions. A transition now also stops when the target fails during
+  warmup's step-size search, not only during the trajectory; this only changes fits
+  that already fail.
+
+### Tests
+
+- `tests/kernels_exactness.rs` holds compound fits to the exactness gate's moment checks
+  (4 MCSE on each mean and variance, bulk ESS at least 400, no divergences), at the
+  default settings except where noted. A normal model with unknown mean and variance
+  under the normal-inverse-gamma prior, sampled as `(mu, log sigma^2)`, passes with NUTS
+  on both, NUTS on the mean and an exact Gibbs draw of the log variance, slice on both,
+  Gibbs on both in random order, elliptical slice and Gibbs, random walk and slice, and
+  HMC on both (with 3 leapfrog steps; longer fixed paths resonate on this posterior: 7
+  steps gave a bulk ESS of 32), against the exact Student-t and inverse-gamma moments. A two-level
+  Gaussian hierarchy passes with exact Gibbs or elliptical slice updates of the group
+  effects and NUTS or slice on the hyperparameters (elliptical slice with NUTS at a
+  target acceptance of 0.95 and 5000 draws, since at the defaults it diverged and fell
+  short of the ESS floor), against moments from quadrature over the log scale that a
+  whole-vector NUTS fit also matches. NUTS on half of the 50-dimensional correlated
+  Gaussian and an exact block Gibbs update of the other half pass the full existing
+  gate, squared norm included, at one seed, as does elliptical slice with a dense prior
+  factor on a 6-dimensional correlated Gaussian. Slice draws on two plateaus match the
+  exact moments with a log density offset of 0 and of -1e16; the slice test used to
+  compare `log f(x)` with `log f(x0) + log u`, which rounds at that offset and put 27%
+  of the mass on the lower plateau instead of 11.9%. Elliptical slice passes the same
+  plateau check at both offsets; it now hands the slice test the likelihood relative to
+  the current point, where adding the prior term to a density near -1e16 had rounded the
+  slice level (15.7 MCSE off on the mean). Over 200 seeds for each
+  normal-inverse-gamma and hierarchy mix, a mix failed the gate on at most 2 fits:
+  random walk and slice on two (variance errors of 4.74 and 4.18 MCSE), Gibbs and NUTS
+  on the hierarchy on two (one divergence each), elliptical slice and NUTS on the
+  hierarchy on one (a variance error of 4.98 MCSE), and every other mix on none. The
+  average signed error over seeds stayed within 0.25 MCSE for every mix. Two wrong Gibbs
+  conditionals fail the gate on every seed: leaving out the log transform's Jacobian
+  (200 of 200 seeds, smallest error 11.9 MCSE at 1000 draws) and leaving out the prior's
+  term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
+  smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
+
 ## [0.16.0] - 2026-11-06
 
 ### Performance
