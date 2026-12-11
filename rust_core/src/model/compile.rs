@@ -29,9 +29,13 @@ fn append_raw_display_params(
     graph: &Graph,
     start_idx: usize,
 ) {
-    for raw_index in start_idx..graph.param_count {
+    for (raw_index, name) in graph.param_names[..graph.param_count]
+        .iter()
+        .enumerate()
+        .skip(start_idx)
+    {
         display_params.push(DisplayParamSpec::Raw {
-            name: graph.param_names[raw_index].clone(),
+            name: name.clone(),
             raw_index,
         });
     }

@@ -230,9 +230,8 @@ fn every_reader_matches_the_unfused_path_to_the_bit() {
         .unwrap()
         .1;
     let rows = training["y"].len();
-    for chain in 0..2 {
-        for draw in 0..30 {
-            let p = &samples.samples[chain][draw];
+    for (chain, draws) in samples.samples[..2].iter().enumerate() {
+        for (draw, p) in draws[..30].iter().enumerate() {
             for (i, (&y, &group)) in training["y"].iter().zip(&training["group"]).enumerate() {
                 let flat = (chain * 30 + draw) * rows + i;
                 let expected = p[mu] + p[tau] * p[z[group as usize]];
