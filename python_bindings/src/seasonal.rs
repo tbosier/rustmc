@@ -8,14 +8,18 @@ use pyo3::types::{PyDict, PyList};
 use rustmc_core::bayesian_regression::RegressionConfig;
 use rustmc_core::bayesian_seasonal::{
     fit_bayesian_seasonal_local_level,
-    BayesianSeasonalLocalLevelConfig as CoreBayesianSeasonalLocalLevelConfig,
+    BayesianSeasonalLocalLevelConfig as CoreBayesianSeasonalLocalLevelConfig, ObservationNoise,
     SeasonalLocalLevelPosterior as CoreSeasonalLocalLevelPosterior,
     SeasonalPosteriorPredictiveForecast as CoreSeasonalPosteriorPredictiveForecast,
 };
+use rustmc_core::forecast_common::ShiftedBetaPrior;
 use rustmc_core::state_space::LinearGaussianStateSpace as CoreLinearGaussianStateSpace;
 use std::sync::Arc;
 
-/// Bayesian structural seasonal local-level model using conjugate Gibbs/FFBS.
+/// Bayesian structural seasonal local-level model. With the default independent
+/// noise it samples by conjugate Gibbs/FFBS. With ``observation_noise="ma1"`` it
+/// integrates the states out with a square-root Kalman filter and updates the
+/// three variances and the MA(1) coefficient by slice steps.
 #[pyclass(name = "BayesianSeasonalLocalLevel", frozen, module = "rustmc")]
 #[derive(Clone)]
 pub(crate) struct PyBayesianSeasonalLocalLevel {
@@ -65,7 +69,7 @@ impl PyBayesianSeasonalLocalLevel {
     }
 
     #[new]
-    #[pyo3(signature = (period, level_variance_prior, seasonal_variance_prior, observation_variance_prior, initial_level=0.0, initial_seasonal_effects=None, initial_level_variance=100.0, initial_seasonal_variance=10.0))]
+    #[pyo3(signature = (period, level_variance_prior, seasonal_variance_prior, observation_variance_prior, initial_level=0.0, initial_seasonal_effects=None, initial_level_variance=100.0, initial_seasonal_variance=10.0, observation_noise="iid", ma_coefficient_prior=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         period: usize,
@@ -76,7 +80,26 @@ impl PyBayesianSeasonalLocalLevel {
         initial_seasonal_effects: Option<&Bound<'_, PyAny>>,
         initial_level_variance: f64,
         initial_seasonal_variance: f64,
+        observation_noise: &str,
+        ma_coefficient_prior: Option<PyRef<'_, PyShiftedBetaPrior>>,
     ) -> PyResult<Self> {
+        let observation_noise = match (observation_noise, ma_coefficient_prior) {
+            ("iid", None) => ObservationNoise::Iid,
+            ("iid", Some(_)) => {
+                return Err(InferenceError::new_err(
+                    "ma_coefficient_prior requires observation_noise='ma1'",
+                ))
+            }
+            ("ma1", prior) => ObservationNoise::Ma1 {
+                coefficient_prior: prior
+                    .map_or(ShiftedBetaPrior::MA_COEFFICIENT_DEFAULT, |p| p.inner),
+            },
+            (other, _) => {
+                return Err(InferenceError::new_err(format!(
+                    "observation_noise must be 'iid' or 'ma1'; got {other:?}"
+                )))
+            }
+        };
         let effects = match initial_seasonal_effects {
             Some(effects) => real_vector(effects, "initial_seasonal_effects")?,
             None => vec![0.0; period],
@@ -111,6 +134,7 @@ impl PyBayesianSeasonalLocalLevel {
                 level_variance_prior: level_variance_prior.inner,
                 seasonal_variance_prior: seasonal_variance_prior.inner,
                 observation_variance_prior: observation_variance_prior.inner,
+                observation_noise,
                 num_chains: chains,
                 num_warmup: warmup,
                 num_draws: draws,
@@ -131,6 +155,23 @@ impl PyBayesianSeasonalLocalLevel {
             .initial_seasonal_effects
             .clone()
             .into_pyarray(py)
+    }
+
+    /// `"iid"` or `"ma1"`.
+    #[getter]
+    fn observation_noise(&self) -> &'static str {
+        noise_name(self.config.observation_noise)
+    }
+
+    /// The prior on the MA(1) coefficient, or `None` for independent noise.
+    #[getter]
+    fn ma_coefficient_prior(&self) -> Option<PyShiftedBetaPrior> {
+        match self.config.observation_noise {
+            ObservationNoise::Iid => None,
+            ObservationNoise::Ma1 { coefficient_prior } => Some(PyShiftedBetaPrior {
+                inner: coefficient_prior,
+            }),
+        }
     }
 
     #[pyo3(signature = (observations, chains=4, draws=1000, warmup=500, thin=1, seed=42, *, exog=None, coefficient_prior=None))]
@@ -156,6 +197,11 @@ impl PyBayesianSeasonalLocalLevel {
             seed,
         });
         if let Some(exog) = exog {
+            if config.observation_noise != ObservationNoise::Iid {
+                return Err(InferenceError::new_err(
+                    "exog is not supported with observation_noise='ma1'",
+                ));
+            }
             return regression::fit(py, observations, exog, coefficient_prior, |prior| {
                 RegressionConfig::from_seasonal(&config, prior)
             });
@@ -178,10 +224,21 @@ impl PyBayesianSeasonalLocalLevel {
     }
 
     fn __repr__(&self) -> String {
+        let noise = match self.config.observation_noise {
+            ObservationNoise::Iid => String::new(),
+            ObservationNoise::Ma1 { .. } => ", observation_noise='ma1'".into(),
+        };
         format!(
-            "BayesianSeasonalLocalLevel(period={}, initial_level={})",
+            "BayesianSeasonalLocalLevel(period={}, initial_level={}{noise})",
             self.config.period, self.config.initial_level
         )
+    }
+}
+
+fn noise_name(noise: ObservationNoise) -> &'static str {
+    match noise {
+        ObservationNoise::Iid => "iid",
+        ObservationNoise::Ma1 { .. } => "ma1",
     }
 }
 
@@ -195,10 +252,14 @@ pub(crate) struct PyBayesianSeasonalLocalLevelFit {
 
 impl ForecastFit for PyBayesianSeasonalLocalLevelFit {
     fn sampler(&self) -> &'static str {
-        "conjugate Gibbs/FFBS"
+        self.posterior.sampler_name()
     }
     fn coverage(&self) -> &'static str {
-        "variance parameters and all terminal seasonal state coordinates; historical states are not retained"
+        if self.posterior.is_ma1() {
+            "variance parameters, the MA(1) coefficient, all terminal seasonal state coordinates and the terminal noise innovation; historical states are not retained"
+        } else {
+            "variance parameters and all terminal seasonal state coordinates; historical states are not retained"
+        }
     }
     fn report(&self) -> DiagnosticsReport {
         self.posterior.diagnostics()
@@ -248,6 +309,22 @@ impl ForecastFit for PyBayesianSeasonalLocalLevelFit {
             ),
         ] {
             samples.set_item(name, values)?;
+        }
+        if self.posterior.is_ma1() {
+            // A draw without the MA(1) part cannot come from a fit; NaN
+            // rather than a panic if one is ever built by hand.
+            samples.set_item(
+                "ma_coefficient",
+                draw_array(py, chains, |draw| {
+                    draw.ma1.map_or(f64::NAN, |noise| noise.coefficient)
+                }),
+            )?;
+            samples.set_item(
+                "terminal_noise_innovation",
+                draw_array(py, chains, |draw| {
+                    draw.ma1.map_or(f64::NAN, |noise| noise.terminal_innovation)
+                }),
+            )?;
         }
         Ok(samples)
     }
@@ -302,6 +379,11 @@ impl PyBayesianSeasonalLocalLevelFit {
     #[getter]
     fn thin(&self) -> usize {
         self.config.thinning
+    }
+    /// `"iid"` or `"ma1"`, as the model was configured.
+    #[getter]
+    fn observation_noise(&self) -> &'static str {
+        noise_name(self.config.observation_noise)
     }
 
     fn get_samples_2d<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -366,25 +448,12 @@ impl PyBayesianSeasonalForecast {
     fn seasonal_samples<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray3<f64>> {
         path_array(py, &self.inner.seasonal_paths)
     }
-    /// The expected observation of each path: level plus seasonal effect.
+    /// The expected observation of each path: level plus seasonal effect,
+    /// plus under MA(1) noise the carried `ma_coefficient` times the last
+    /// in-sample innovation at the first step.
     #[getter]
     fn mean_samples<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray3<f64>> {
-        let means: Vec<Vec<Vec<f64>>> = self
-            .inner
-            .level_paths
-            .iter()
-            .zip(&self.inner.seasonal_paths)
-            .map(|(levels, seasonals)| {
-                levels
-                    .iter()
-                    .zip(seasonals)
-                    .map(|(level, seasonal)| {
-                        level.iter().zip(seasonal).map(|(a, b)| a + b).collect()
-                    })
-                    .collect()
-            })
-            .collect();
-        path_array(py, &means)
+        path_array(py, &self.inner.mean_paths())
     }
     #[getter]
     fn observation_samples<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray3<f64>> {

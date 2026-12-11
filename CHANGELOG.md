@@ -6,6 +6,40 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Rust only: `BayesianSeasonalLocalLevelConfig` has a new `observation_noise` field,
+  `SeasonalLocalLevelPosteriorDraw` a new `ma1` field and
+  `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
+  literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
+  `carried_noise: None` to keep their old meaning. Python is unaffected.
+
+### Added
+
+- `BayesianSeasonalLocalLevel(observation_noise="ma1")` fits MA(1) observation errors,
+  `e[t] = eps[t] + theta * eps[t-1]`, with a prior on `theta` from the new
+  `ShiftedBetaPrior(alpha, beta)` (default `ShiftedBetaPrior(2.0, 2.0)`, density
+  proportional to `1 - theta^2`; both shapes must be between 1 and 1e6).
+  `observation_variance` is then the variance of `eps[t]`. The sampler integrates the
+  states out with a square-root Kalman filter on the state augmented by `eps` and takes
+  one slice step per variance and one for `theta` each sweep; a retained draw adds the
+  terminal state and `eps[T-1]`. Forecast paths carry `theta * eps[T-1]` into the first
+  step, and `mean_samples` includes it there. Fits report `ma_coefficient` and
+  `terminal_noise_innovation` in `get_samples_2d()`, `summary()`, `diagnostics()` and
+  `to_arviz()`, and `sampler_stats["sampler"]` names the sampler. The option refuses
+  `exog`, and a series with no two neighboring observed values, whose likelihood is the
+  same at `theta` and `-theta`. The filter loses precision when the variances are
+  roughly 27 or more orders of magnitude below the initial ones and part of the state is
+  never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
+  `observation_noise="iid"` gives the same seeded draws as before. In `benchmarks/state_variance_mixing.py`, simulated with
+  `theta` 0.4, the worst R-hat over the ten settings was 1.000 to 1.009 for every
+  parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
+  and the observation variance mixed slower (bulk ESS 148 to 497 of 2000 draws, R-hat
+  up to 1.032) in `benchmarks/seasonal_ma1_validation.py`. On one 14-step series with a
+  missing value and `ShiftedBetaPrior(2.5, 2.0)`, the draws match the moments of the
+  exact joint posterior of the four parameters, the terminal state and `eps[T-1]`,
+  integrated on a grid from the model's definition.
+
 ## [0.16.0] - 2026-11-06
 
 ### Performance

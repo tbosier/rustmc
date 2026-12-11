@@ -6,7 +6,7 @@
 //! pairing every retained draw with one simulated path. This module holds what
 //! they have in common: the size guard in front of every large allocation, the
 //! inverse-gamma conditional, a slice-sampling step for a positive parameter
-//! with no conjugate conditional, the chain driver with its warmup/thinning
+//! or one in (-1, 1) with no conjugate conditional, the chain driver with its warmup/thinning
 //! schedule and overdispersed starting points, the per-chain forecast loop,
 //! the empirical path summaries, and the error, prior and forecast types they
 //! share. [`crate::bayesian_forecast`] re-exports those types under their
@@ -60,6 +60,11 @@ pub(crate) fn validate_positive_variance(
         )));
     }
     Ok(())
+}
+
+/// Whether `value` lies strictly between -1 and 1; `NaN` does not.
+pub(crate) fn in_open_unit_interval(value: f64) -> bool {
+    value > -1.0 && value < 1.0
 }
 
 /// One standard normal draw.
@@ -127,6 +132,70 @@ impl InverseGammaPrior {
             self.scale + sum_of_squares / 2.0,
             rng,
         )
+    }
+}
+
+/// A Beta(`alpha`, `beta`) prior stretched from (0, 1) onto (-1, 1): the
+/// coefficient is `2 B - 1` with `B ~ Beta(alpha, beta)`.
+///
+/// Its density is proportional to `(1 + r)^(alpha - 1) (1 - r)^(beta - 1)`,
+/// its mean is `(alpha - beta) / (alpha + beta)`, and with both parameters
+/// above 1 it is zero at both ends of the interval.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShiftedBetaPrior {
+    pub alpha: f64,
+    pub beta: f64,
+}
+
+impl ShiftedBetaPrior {
+    /// The default prior on an MA(1) noise coefficient, Beta(2, 2) on
+    /// (-1, 1): density proportional to `1 - r^2`, mean 0, standard deviation
+    /// `sqrt(0.2)`, about 0.45, and a central 90% interval of about
+    /// (-0.73, 0.73). It is centered on independent noise and is zero at the
+    /// non-invertible ends, where the likelihood of a short series is flat.
+    pub const MA_COEFFICIENT_DEFAULT: Self = Self {
+        alpha: 2.0,
+        beta: 2.0,
+    };
+
+    pub fn new(alpha: f64, beta: f64) -> Result<Self, BayesianForecastError> {
+        let prior = Self { alpha, beta };
+        prior.validate("shifted beta")?;
+        Ok(prior)
+    }
+
+    /// Both shapes must lie in `[1, MAX_SHAPE]`. The sampler cannot hold
+    /// prior mass within about `2^-52` of -1 or 1, where a coefficient rounds
+    /// onto the end. A shape below 1 puts unbounded density there, and a
+    /// huge shape against a small one piles the mass there: Beta(1e20, 1)
+    /// has almost all of it within 1e-19 of 1. With both shapes in range the
+    /// mass that close to the ends is at most about 1.1e-10, the value at
+    /// shapes 1 and 1e6 (scipy's `betainc` over a grid of shapes).
+    pub(crate) fn validate(&self, name: &str) -> Result<(), BayesianForecastError> {
+        for (parameter, value) in [("alpha", self.alpha), ("beta", self.beta)] {
+            if !value.is_finite() || !(1.0..=Self::MAX_SHAPE).contains(&value) {
+                return Err(BayesianForecastError::InvalidConfiguration(format!(
+                    "{name} {parameter} must be finite, at least 1 and at most 1e6"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The largest shape [`Self::validate`] accepts.
+    pub const MAX_SHAPE: f64 = 1e6;
+
+    pub(crate) fn mean(self) -> f64 {
+        (self.alpha - self.beta) / (self.alpha + self.beta)
+    }
+
+    /// Log density at `value`, without its normalizing constant; `-inf`
+    /// outside (-1, 1).
+    pub(crate) fn log_density(self, value: f64) -> f64 {
+        if !in_open_unit_interval(value) {
+            return f64::NEG_INFINITY;
+        }
+        (self.alpha - 1.0) * value.ln_1p() + (self.beta - 1.0) * (-value).ln_1p()
     }
 }
 
@@ -369,7 +438,8 @@ pub(crate) fn sample_inverse_gamma<R: Rng + ?Sized>(
     Ok(variance)
 }
 
-/// Width, on the log scale, of the slice sampler's first bracket.
+/// Width of the slice sampler's first bracket on its unbounded coordinate:
+/// `log q` for a positive parameter, `atanh r` for one in (-1, 1).
 const SLICE_WIDTH: f64 = 1.0;
 
 /// Most brackets the slice sampler may step out across, over both sides
@@ -400,21 +470,68 @@ where
     R: Rng + ?Sized,
     F: FnMut(f64) -> f64,
 {
-    let numerical = |message: &str| BayesianForecastError::NumericalFailure(message.into());
     // A point whose parameter overflows or underflows lands outside every slice.
-    let mut log_target = |log_value: f64| {
+    let log_target = |log_value: f64| {
         let value = log_value.exp();
         if !value.is_finite() || value <= 0.0 {
             return f64::NEG_INFINITY;
         }
-        let density = log_density(value) + log_value;
+        log_density(value) + log_value
+    };
+    slice_step(current.ln(), log_target, rng).map(f64::exp)
+}
+
+/// Take one slice-sampling step, as [`slice_sample_positive`] does, for a
+/// parameter `r` strictly between -1 and 1 whose log density, up to a
+/// constant, is `log_density(r)`.
+///
+/// The step works on `atanh r` and adds its Jacobian `log(1 - r^2)`. A point
+/// whose `tanh` rounds to -1 or 1 lies outside every slice.
+pub(crate) fn slice_sample_unit_interval<R, F>(
+    current: f64,
+    mut log_density: F,
+    rng: &mut R,
+) -> Result<f64, BayesianForecastError>
+where
+    R: Rng + ?Sized,
+    F: FnMut(f64) -> f64,
+{
+    if !in_open_unit_interval(current) {
+        return Err(BayesianForecastError::NumericalFailure(
+            "slice sampler started outside (-1, 1)".into(),
+        ));
+    }
+    let log_target = |unbounded: f64| {
+        let value = unbounded.tanh();
+        if !in_open_unit_interval(value) {
+            return f64::NEG_INFINITY;
+        }
+        log_density(value) + value.ln_1p() + (-value).ln_1p()
+    };
+    slice_step(current.atanh(), log_target, rng).map(f64::tanh)
+}
+
+/// One slice-sampling step from `start` on an unbounded coordinate whose log
+/// density, up to a constant, is `log_target`. A `NaN` from `log_target`
+/// counts as `-inf`. Returns the new coordinate.
+fn slice_step<R, F>(
+    start: f64,
+    mut log_target: F,
+    rng: &mut R,
+) -> Result<f64, BayesianForecastError>
+where
+    R: Rng + ?Sized,
+    F: FnMut(f64) -> f64,
+{
+    let numerical = |message: &str| BayesianForecastError::NumericalFailure(message.into());
+    let mut log_target = |point: f64| {
+        let density = log_target(point);
         if density.is_nan() {
             f64::NEG_INFINITY
         } else {
             density
         }
     };
-    let start = current.ln();
     let height = log_target(start);
     if !height.is_finite() {
         return Err(numerical(
@@ -444,7 +561,7 @@ where
     for _ in 0..SLICE_MAX_SHRINKS {
         let proposal = left + rng.gen::<f64>() * (right - left);
         if log_target(proposal) >= level {
-            return Ok(proposal.exp());
+            return Ok(proposal);
         }
         if proposal < start {
             left = proposal;
@@ -521,6 +638,21 @@ pub(crate) fn overdispersed_positive<R: Rng + ?Sized>(reference: f64, rng: &mut 
     } else {
         reference
     }
+}
+
+/// An overdispersed starting value for a parameter in (-1, 1):
+/// `tanh(atanh(center) + U(-1, 1))`, so a start about a center of 0 lies
+/// anywhere from about -0.76 to 0.76. A center at or beyond the ends of the
+/// interval, which no valid prior has, is moved just inside them.
+pub(crate) fn overdispersed_unit_interval<R: Rng + ?Sized>(center: f64, rng: &mut R) -> f64 {
+    let bound = 1.0 - f64::EPSILON;
+    let center = if center.is_nan() {
+        0.0
+    } else {
+        center.clamp(-bound, bound)
+    };
+    let start = (center.atanh() + rng.gen_range(-1.0..1.0)).tanh();
+    start.clamp(-bound, bound)
 }
 
 /// An overdispersed starting value for a location: `center + scale U(-2, 2)`.
@@ -1245,6 +1377,55 @@ mod tests {
             value = slice_sample_positive(value, concentrated, &mut rng).unwrap();
             assert!((value - 1.0).abs() < 1e-5, "{value}");
         }
+    }
+
+    /// Chained unit-interval slice steps on the shifted-beta density reproduce
+    /// the moments of `2 B - 1` with `B ~ Beta(3, 1.5)`, from the beta
+    /// distribution's closed forms: mean `(a - b) / (a + b)` = 1/3, so
+    /// `alpha` pulls toward 1, and variance `4 a b / ((a + b)^2 (a + b + 1))`.
+    /// That checks the density's orientation and the step's `atanh` Jacobian.
+    #[test]
+    fn unit_interval_slice_steps_reproduce_the_shifted_beta_moments() {
+        let mut rng = ChaCha8Rng::seed_from_u64(5);
+        let prior = ShiftedBetaPrior::new(3.0, 1.5).unwrap();
+        let (a, b) = (3.0, 1.5);
+        let exact_mean = (a - b) / (a + b);
+        let exact_variance = 4.0 * a * b / ((a + b) * (a + b) * (a + b + 1.0));
+        let mut value = -0.9;
+        let draws = 40_000;
+        let (mut sum, mut sum_sq) = (0.0, 0.0);
+        for _ in 0..draws {
+            value = slice_sample_unit_interval(value, |r| prior.log_density(r), &mut rng).unwrap();
+            assert!(in_open_unit_interval(value));
+            sum += value;
+            sum_sq += value * value;
+        }
+        let mean = sum / draws as f64;
+        let variance = sum_sq / draws as f64 - mean * mean;
+        assert!(
+            (mean - exact_mean).abs() < 0.02,
+            "{mean} against {exact_mean}"
+        );
+        assert!(
+            (variance - exact_variance).abs() < 0.02,
+            "{variance} against {exact_variance}"
+        );
+        assert!((prior.mean() - exact_mean).abs() < 1e-15);
+
+        for (alpha, beta) in [
+            (0.5, 2.0),
+            (2.0, 0.99),
+            (0.0, 1.0),
+            (f64::NAN, 2.0),
+            (1e20, 1.0),
+            (1.0, 2e6),
+            (f64::INFINITY, 1.0),
+        ] {
+            assert!(ShiftedBetaPrior::new(alpha, beta).is_err());
+        }
+        assert!(ShiftedBetaPrior::new(1.0, 1.0).is_ok());
+        assert!(ShiftedBetaPrior::new(1.0, ShiftedBetaPrior::MAX_SHAPE).is_ok());
+        assert!(slice_sample_unit_interval(1.0, |_| 0.0, &mut rng).is_err());
     }
 
     #[test]

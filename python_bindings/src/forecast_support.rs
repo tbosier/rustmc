@@ -31,7 +31,7 @@ use rustmc_core::bayesian_forecast::{
 };
 pub(crate) use rustmc_core::diagnostics::DiagnosticsReport;
 use rustmc_core::diagnostics::{fit_warnings, FitWarning, SamplerTelemetry};
-use rustmc_core::forecast_common::sorted_quantile;
+use rustmc_core::forecast_common::{sorted_quantile, ShiftedBetaPrior as CoreShiftedBetaPrior};
 use rustmc_core::state_space::StateSpaceError as CoreStateSpaceError;
 
 pub(crate) type PyIntervalArrays<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>);
@@ -257,6 +257,43 @@ impl PyInverseGammaPrior {
     }
 }
 
+/// Prior on a coefficient in (-1, 1): Beta(alpha, beta) stretched onto
+/// (-1, 1), so the coefficient is 2 B - 1 with B ~ Beta(alpha, beta). The
+/// density is proportional to (1 + r)^(alpha - 1) (1 - r)^(beta - 1). Both
+/// shapes must be finite, at least 1 and at most 1e6.
+#[pyclass(name = "ShiftedBetaPrior", frozen, module = "rustmc")]
+#[derive(Clone, Copy)]
+pub(crate) struct PyShiftedBetaPrior {
+    pub(crate) inner: CoreShiftedBetaPrior,
+}
+
+#[pymethods]
+impl PyShiftedBetaPrior {
+    #[new]
+    fn new(alpha: f64, beta: f64) -> PyResult<Self> {
+        Ok(Self {
+            inner: CoreShiftedBetaPrior::new(alpha, beta).map_err(bayesian_forecast_error)?,
+        })
+    }
+
+    #[getter]
+    fn alpha(&self) -> f64 {
+        self.inner.alpha
+    }
+
+    #[getter]
+    fn beta(&self) -> f64 {
+        self.inner.beta
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ShiftedBetaPrior(alpha={}, beta={})",
+            self.inner.alpha, self.inner.beta
+        )
+    }
+}
+
 pub(crate) fn validate_interval_level(level: f64) -> PyResult<()> {
     if !level.is_finite() || level <= 0.0 || level >= 1.0 {
         return Err(PyValueError::new_err(
@@ -448,6 +485,7 @@ fn empirical_quantiles<'py>(
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(empirical_quantiles, m)?)?;
     m.add_class::<PyInverseGammaPrior>()?;
+    m.add_class::<PyShiftedBetaPrior>()?;
     Ok(())
 }
 

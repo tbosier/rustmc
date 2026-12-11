@@ -1602,7 +1602,7 @@ fn positive_semidefinite_factor(matrix: &[f64], d: usize) -> Result<Vec<f64>, ()
 
 /// Draw from `N(mean, covariance)`; `name` identifies the covariance in the
 /// error when it cannot be factored.
-fn sample_multivariate_normal<R: Rng + ?Sized>(
+pub(crate) fn sample_multivariate_normal<R: Rng + ?Sized>(
     name: &str,
     mean: &[f64],
     covariance: &[f64],

@@ -73,24 +73,28 @@ fn all_means(columns: &[&[f64]]) -> Vec<(&'static str, Vec<f64>)> {
         seasonal_paths: decoy.clone(),
         observation_paths: decoy.clone(),
         cumulative_observation_paths: decoy.clone(),
+        carried_noise: None,
     };
     let seasonal_seasonal = SeasonalPosteriorPredictiveForecast {
         level_paths: decoy.clone(),
         seasonal_paths: paths.clone(),
         observation_paths: decoy.clone(),
         cumulative_observation_paths: decoy.clone(),
+        carried_noise: None,
     };
     let seasonal_obs = SeasonalPosteriorPredictiveForecast {
         level_paths: decoy.clone(),
         seasonal_paths: decoy.clone(),
         observation_paths: paths.clone(),
         cumulative_observation_paths: decoy.clone(),
+        carried_noise: None,
     };
     let seasonal_cumulative = SeasonalPosteriorPredictiveForecast {
         level_paths: decoy.clone(),
         seasonal_paths: decoy.clone(),
         observation_paths: decoy.clone(),
         cumulative_observation_paths: paths.clone(),
+        carried_noise: None,
     };
     let ar = BayesianArForecast {
         conditional_mean_paths: paths.clone(),
