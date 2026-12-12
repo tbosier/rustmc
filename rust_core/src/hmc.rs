@@ -107,13 +107,15 @@ impl Default for HmcConfig {
 impl HmcConfig {
     /// Check the settings the kernel cannot run with: a non-finite or negative
     /// step size (0 asks warmup to find one), `target_accept` outside (0, 1),
-    /// and no leapfrog steps. `num_warmup` may be 0, which samples
+    /// no leapfrog steps, and metric settings that [`MetricKind::validate`]
+    /// refuses. `num_warmup` may be 0, which samples
     /// with the given step size (or the one a search finds, for 0) and the
     /// unit metric.
     pub fn validate(&self) -> Result<(), String> {
         validate_step_size(self.step_size)?;
         validate_target_accept(self.target_accept)?;
-        validate_leapfrog_steps(self.num_leapfrog_steps)
+        validate_leapfrog_steps(self.num_leapfrog_steps)?;
+        self.metric.validate()
     }
 }
 
@@ -289,7 +291,7 @@ pub(crate) fn run_chain_with_evaluator(
         config.metric,
         evaluator,
         &q,
-        &mass,
+        &mut mass,
         rng,
         &mut scratch,
     );
@@ -387,6 +389,7 @@ pub(crate) fn run_chain_with_evaluator(
                 iter,
                 accept_prob,
                 &q,
+                &grad_current,
                 graph,
                 evaluator,
                 &mut mass,

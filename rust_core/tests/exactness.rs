@@ -46,11 +46,12 @@
 mod exactness_support;
 
 use exactness_support::{
-    check, default_config, fit, fit_with, gate_cases, label, nominal_false_alarm_rate,
-    with_sampler, within, Check, GaussianTarget, Outcome, Path, MAX_MCSE, NOMINAL_EXCEEDANCE,
+    check, default_config, fit, fit_with, gate_cases, label, metric_from_env,
+    nominal_false_alarm_rate, with_sampler, within, Check, GaussianTarget, Outcome, Path, MAX_MCSE,
+    NOMINAL_EXCEEDANCE,
 };
 use rayon::prelude::*;
-use rustmc_core::mass_matrix::MetricKind;
+use rustmc_core::mass_matrix::{LowRankSettings, MetricKind};
 use rustmc_core::sampler::{SamplerConfig, SamplerType};
 use std::collections::BTreeMap;
 
@@ -88,6 +89,65 @@ fn nuts_matches_the_exact_moments_of_an_ill_conditioned_fifty_dimensional_gaussi
 #[test]
 fn nuts_matches_the_exact_posterior_of_a_conjugate_regression() {
     gate(GaussianTarget::conjugate_regression(), Path::Graph, 2301);
+}
+
+/// The gate under `metric` on the gate cases `keep` accepts, at the gate's
+/// seeds and otherwise the shipped defaults. Run in parallel; every summary
+/// is printed before any assertion.
+fn gate_under(metric: MetricKind, keep: impl Fn(&GaussianTarget) -> bool + Sync + Send) {
+    let outcomes: Vec<Outcome> = gate_cases()
+        .into_par_iter()
+        .filter(|(target, _, _)| keep(target))
+        .map(|(target, path, seed)| {
+            let config = SamplerConfig {
+                metric,
+                ..default_config(seed)
+            };
+            check(
+                &format!("{metric:?}: {}", label(&target, path)),
+                &fit_with(&target, path, config),
+                &target,
+            )
+        })
+        .collect();
+    for outcome in &outcomes {
+        println!("{}", outcome.summary());
+    }
+    for outcome in &outcomes {
+        outcome.assert_passed();
+    }
+}
+
+/// Whether a gate case is the AR(1) Gaussian with correlation 0.95.
+fn is_rho_095(target: &GaussianTarget) -> bool {
+    target.name.ends_with("rho 0.95")
+}
+
+/// The Fisher diagonal on the gate cases other than the rho 0.95 Gaussian;
+/// see the ignored test below for that one.
+#[test]
+fn nuts_with_the_fisher_diagonal_metric_passes_the_gate() {
+    gate_under(MetricKind::FisherDiagonal, |target| !is_rho_095(target));
+}
+
+/// A negative result, kept out of the regular run: on the AR(1) Gaussian
+/// with correlation 0.95, no diagonal metric removes the correlation, and
+/// at the shipped 1000 draws the Fisher diagonal's smallest bulk ESS sits
+/// at the gate's floor of 400. Over 200 seeds it fell under the floor in
+/// 59 fits on the custom path and 55 on the graph path, where 2 more failed
+/// a variance check. At the gate seeds
+/// it reached 402 and 447 and passes, so this test passing says nothing
+/// about the rate. `LowRank` passes this case at the gate seeds with a
+/// smallest bulk ESS of 7664 on the custom path and 8285 on the graph path.
+#[test]
+#[ignore = "negative result: the Fisher diagonal is at the ESS floor on the rho 0.95 Gaussian"]
+fn nuts_with_the_fisher_diagonal_metric_on_the_rho_095_gaussian() {
+    gate_under(MetricKind::FisherDiagonal, is_rho_095);
+}
+
+#[test]
+fn nuts_with_the_low_rank_metric_passes_every_gate_case() {
+    gate_under(MetricKind::LowRank(LowRankSettings::default()), |_| true);
 }
 
 /// The study and the cost report below take their cases from `gate_cases`;
@@ -146,6 +206,41 @@ fn hmc_matches_the_exact_moments_of_a_correlated_fifty_dimensional_gaussian() {
     outcome.assert_passed();
 }
 
+/// How often static HMC passes the gate on the rho 0.8 target under the
+/// diagonal and the two gradient-based metrics, over seeds 2202 to 2221, so
+/// that one seed's pass or fail under a metric is not read as a finding.
+///
+/// ```text
+/// cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture \
+///     static_hmc_over_seeds_on_the_rho_08_gaussian
+/// ```
+#[test]
+#[ignore = "measurement: prints each fit's summary; run by hand"]
+fn static_hmc_over_seeds_on_the_rho_08_gaussian() {
+    let target = GaussianTarget::correlated(50, 0.8);
+    for metric in [
+        MetricKind::Diagonal,
+        MetricKind::FisherDiagonal,
+        MetricKind::LowRank(LowRankSettings::default()),
+    ] {
+        let mut passed = 0;
+        for seed in 2202..2222 {
+            let config = SamplerConfig {
+                metric,
+                ..with_sampler(seed, SamplerType::Hmc)
+            };
+            let outcome = check(
+                &format!("{metric:?}, seed {seed}"),
+                &fit_with(&target, Path::Custom, config),
+                &target,
+            );
+            passed += usize::from(outcome.passed());
+            println!("{}", outcome.summary());
+        }
+        println!("SUMMARY {metric:?}: {passed} of 20 fits pass the gate");
+    }
+}
+
 /// What the auto metric buys on the ill-conditioned target's graph path,
 /// against a diagonal and a dense metric, at the shipped defaults otherwise.
 /// Prints each fit's summary for three seeds per metric.
@@ -158,7 +253,13 @@ fn hmc_matches_the_exact_moments_of_a_correlated_fifty_dimensional_gaussian() {
 #[ignore = "measurement: prints the cost of each metric; run by hand"]
 fn metric_choice_on_the_ill_conditioned_graph_target() {
     let target = GaussianTarget::correlated(50, 0.95);
-    for metric in [MetricKind::Auto, MetricKind::Diagonal, MetricKind::Dense] {
+    for metric in [
+        MetricKind::Auto,
+        MetricKind::Diagonal,
+        MetricKind::Dense,
+        MetricKind::FisherDiagonal,
+        MetricKind::LowRank(LowRankSettings::default()),
+    ] {
         for seed in 2211..2214 {
             let config = SamplerConfig {
                 metric,
@@ -170,6 +271,82 @@ fn metric_choice_on_the_ill_conditioned_graph_target() {
                 &target,
             );
             println!("{}", outcome.summary());
+        }
+    }
+}
+
+/// The diagonal, auto, dense, Fisher diagonal and low-rank metrics on two
+/// 100-dimensional Gaussians that a diagonal metric cannot whiten: one with
+/// four directions of variance 1e4 times the rest and one with eigenvalues
+/// spread from 1e-2 to 1e2, each rotated at random
+/// and then scaled per coordinate from 0.1 to 10 (see
+/// `GaussianTarget::spiked` and `GaussianTarget::log_spectrum`). Prints the
+/// gate's verdict and the cost per fit, and per metric the median over
+/// seeds of the smallest bulk ESS per gradient evaluation (leapfrog steps
+/// of warmup and draws; the step-size searches are not counted), both
+/// paths.
+///
+/// ```text
+/// RUSTMC_METRIC_SEEDS=5 cargo test --release -p rustmc_core --test exactness \
+///     -- --ignored --nocapture metric_cost_on_ill_conditioned_gaussians
+/// ```
+#[test]
+#[ignore = "measurement: prints the cost of each metric; run by hand"]
+fn metric_cost_on_ill_conditioned_gaussians() {
+    let seeds = env_usize("RUSTMC_METRIC_SEEDS", 5).max(1) as u64;
+    let metrics = [
+        MetricKind::Diagonal,
+        MetricKind::Auto,
+        MetricKind::Dense,
+        MetricKind::FisherDiagonal,
+        MetricKind::LowRank(LowRankSettings::default()),
+    ];
+    for target in [
+        GaussianTarget::spiked(100, 4),
+        GaussianTarget::log_spectrum(100),
+    ] {
+        for path in [Path::Custom, Path::Graph] {
+            for metric in metrics {
+                let outcomes: Vec<Outcome> = (0..seeds)
+                    .into_par_iter()
+                    .map(|k| {
+                        let seed = 2401 + k;
+                        let config = SamplerConfig {
+                            metric,
+                            ..default_config(seed)
+                        };
+                        check(
+                            &format!("{metric:?}, {}, seed {seed}", label(&target, path)),
+                            &fit_with(&target, path, config),
+                            &target,
+                        )
+                    })
+                    .collect();
+                let mut per_gradient: Vec<f64> = outcomes
+                    .iter()
+                    .map(|o| {
+                        o.min_ess_bulk() / (o.warmup_leapfrog_steps + o.draw_leapfrog_steps) as f64
+                    })
+                    .collect();
+                for outcome in &outcomes {
+                    println!("{}", outcome.summary());
+                }
+                per_gradient.sort_by(f64::total_cmp);
+                // The two middle values, which are the same one for an odd
+                // count.
+                let len = per_gradient.len();
+                let median = 0.5 * (per_gradient[(len - 1) / 2] + per_gradient[len / 2]);
+                println!(
+                    "SUMMARY {metric:?}, {}: min bulk ESS per gradient, median {:.5}, range \
+                     {:.5} to {:.5}; {} of {} fits pass the gate",
+                    label(&target, path),
+                    median,
+                    per_gradient[0],
+                    per_gradient[per_gradient.len() - 1],
+                    outcomes.iter().filter(|o| o.passed()).count(),
+                    outcomes.len()
+                );
+            }
         }
     }
 }
@@ -330,6 +507,7 @@ fn false_alarm_rate_over_seeds() {
                  --release -p rustmc_core --test exactness -- --ignored --nocapture \
                  false_alarm_rate_over_seeds"
             ),
+            "metric": format!("{:?}", metric_from_env()),
             "nominal_exceedance_per_check": NOMINAL_EXCEEDANCE,
             "cases": records,
             "wall_seconds": started.elapsed().as_secs_f64(),
@@ -452,14 +630,14 @@ fn exactness_cost_report() {
             "warmup": 500,
             "draws": 1000,
             "target_accept": 0.8,
-            "metric": "auto",
+            "metric": format!("{:?}", metric_from_env()),
             "max_tree_depth": 10,
             "threads_per_fit": 1,
         },
         "definition": "leapfrog steps recorded in every transition of all four chains, \
                        warmup and draws, divided by the smallest bulk ESS over \
                        coordinates; the step-size searches at the start of warmup and \
-                       after each metric update are not transitions and are not counted",
+                       after metric updates are not transitions and are not counted",
         "not_measured": "other engines (this is a rustmc-only cost record, so the \
                          template's PyMC, nutpie, NumPyro, JAX, ArviZ, NumPy and Python \
                          fields do not apply), compilation and post-processing time \

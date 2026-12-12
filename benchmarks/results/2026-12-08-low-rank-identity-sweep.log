@@ -1,0 +1,85 @@
+# 2026-12-08, commit 16f0661 on feat/low-rank-metric, extension built by scripts/dev_pytest.sh from the
+# working tree that became 16f0661 (only comments changed after); arm64 Mac, 18 logical CPUs.
+# The same sweep gave 0 of 243 at f55f97f too.
+# Diagonal Gaussians whose exact low-rank correction is the identity: 3 dimensions x 3 scales x
+# 3 starts x 3 warmup lengths x 3 seeds, one chain each, under low_rank. A fit fails if it installs
+# a dense metric; the script prints each one. The script, run as PYTHONPATH=$PWD/.pybuild python identity_sweep.py:
+#   """Diagonal Gaussians at extreme scales and starts: the exact correction is I."""
+#   import numpy as np
+#   import rustmc as r
+#   
+#   bad, total, worst = 0, 0, 0.0
+#   rng = np.random.default_rng(0)
+#   for d in (4, 10, 30):
+#       for scale in (1e-9, 1.1, 1e6):
+#           sds = scale * np.exp(rng.uniform(-2, 2, size=d))
+#           b = r.ModelBuilder()
+#           for i, sd in enumerate(sds):
+#               b.normal_prior(f"x{i}", 0.0, float(sd))
+#           model = b.compile()
+#           for start in (None, 1e3, 1e8):
+#               for warmup in (24, 50, 100):
+#                   for seed in range(3):
+#                       init = None if start is None else [list(start * sds)]
+#                       out = model._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=seed,
+#                                                      metric="low_rank", init=init)
+#                       (block,) = out["chains"][0]["inverse_metric"]
+#                       total += 1
+#                       if block["dense"]:
+#                           v = np.asarray(block["values"]).reshape(d, d)
+#                           s = np.sqrt(np.diag(v))
+#                           w = np.linalg.eigvalsh(v / np.outer(s, s))
+#                           dev = max(abs(np.log(w.min())), abs(np.log(w.max())))
+#                           worst = max(worst, dev)
+#                           bad += 1
+#                           print("dense", d, scale, start, warmup, seed, w.min(), w.max())
+#   print(f"{bad} of {total} fits installed a correction; worst |log eigenvalue| {worst:.3g}")
+
+0 of 243 fits installed a correction; worst |log eigenvalue| 0
+# Rerun on the commit that added this version of the file (parent 018e295), whose ridge floor is
+# relative to the larger Frobenius norm of the two products: the same line.
+# Both sweeps read only the metric each fit ends warmup with, so a correction that an earlier
+# update installed and a later one dropped would not be counted.
+
+# A second sweep starts only the last coordinate far out, so a window spreads along one axis far
+# more than along the others, in the draws and the gradients alike. 3 dimensions x 3 scales x 3
+# starts x 3 warmup lengths x 3 seeds. Run as PYTHONPATH=$PWD/.pybuild python identity_sweep_graded.py:
+#   """Diagonal Gaussians with one coordinate started far out: the exact correction is I."""
+#   import numpy as np
+#   import rustmc as r
+#
+#   bad, total = 0, 0
+#   rng = np.random.default_rng(1)
+#   for d in (2, 4, 10):
+#       for scale in (1e-9, 1.0, 1e6):
+#           sds = scale * np.exp(rng.uniform(-2, 2, size=d))
+#           b = r.ModelBuilder()
+#           for i, sd in enumerate(sds):
+#               b.normal_prior(f"x{i}", 0.0, float(sd))
+#           model = b.compile()
+#           for start in (1e3, 1e6, 1e10):
+#               for warmup in (24, 50, 100):
+#                   for seed in range(3):
+#                       init = [list(sds * np.where(np.arange(d) == d - 1, start, 1.0))]
+#                       out = model._experimental_nuts({}, chains=1, draws=1, warmup=warmup, seed=seed,
+#                                                      metric="low_rank", init=init)
+#                       (block,) = out["chains"][0]["inverse_metric"]
+#                       total += 1
+#                       if block["dense"]:
+#                           bad += 1
+#                           v = np.asarray(block["values"]).reshape(d, d)
+#                           s = np.sqrt(np.diag(v))
+#                           w = np.linalg.eigvalsh(v / np.outer(s, s))
+#                           print("dense", d, scale, start, warmup, seed, w.min(), w.max())
+#   print(f"{bad} of {total} fits installed a correction")
+# On an earlier build with a floor on each diagonal entry and no residual check, as in f55f97f
+# (instrumented with a line of logging where that floor bound), this sweep printed:
+#   dense 2 1.0 10000000000.0 50 2 0.9999999825486636 1.0000000174513366
+#   dense 2 1000000.0 10000000000.0 50 0 0.999999839227848 1.000000160772152
+#   dense 2 1000000.0 10000000000.0 100 2 0.9999998419830036 1.0000001580169964
+#   dense 4 1.0 10000000000.0 100 0 0.7323025675960759 1.241535184364375
+#   4 of 243 fits installed a correction
+# On 16f0661:
+0 of 243 fits installed a correction
+# On the commit that added this version of the file (parent 018e295):
+0 of 243 fits installed a correction

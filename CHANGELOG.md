@@ -6,6 +6,65 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Added
+
+- Experimental, opt-in: `metric="fisher_diag"` and `metric="low_rank"`, nutpie's
+  gradient-based metrics (Seyboldt, Carlson and Carpenter, arXiv:2603.18845). On
+  non-centered hierarchical models `low_rank` diverges more than `"auto"`, `"diag"` and
+  `fisher_diag`: in the recovery suite at eight seed offsets it left divergences in 19 of
+  24 runs of three non-centered models, against 5 under `fisher_diag` and 2 under
+  `"diag"` (the suite was not run under `"dense"`). They
+  are in `sample()`, `sample_batch()`, streaming batches and the Rust `sample_target`, as
+  `MetricKind::FisherDiagonal` and `MetricKind::LowRank(LowRankSettings)`. Both
+  estimate the metric from the draws and the gradients at them on nutpie's warmup
+  schedule. `fisher_diag` is diagonal.
+  `low_rank` adds a correction along the directions, across all parameters, where the
+  diagonal metric is furthest off; applying it costs O(d (k + 1)) per leapfrog step for
+  `k` directions, on top of the gradient. `LowRankSettings` sets the rank cap,
+  eigenvalue cutoff and ridge (nutpie's defaults: none, 2 and 1e-5); Python uses the
+  defaults. The default metric is still `"auto"`, and seeded draws under `"auto"`,
+  `"diag"` and `"dense"` do not change: 72 seeded graph-model fits (NUTS and HMC, four
+  warmup and step-size settings) gave byte-identical draws and transition summaries
+  against 6aa0da3 (`benchmarks/results/2026-12-08-fingerprint.log`), as did an earlier
+  comparison on this change's first commit that also covered custom targets. Saved fits
+  under the new metrics load, and their stored energies pass the loader's check against
+  the potential energy.
+- What they did in our runs, with the details in `docs/statistical-validation.md` and
+  the records in `benchmarks/results/2026-12-08-*`. `low_rank` passed every exactness
+  gate case, with medians of 7.5 to 9.5 leapfrog steps per unit of the smallest bulk ESS
+  over ten seeds, against 12.5 to 549 for the default on the same build. Fewer steps did
+  not always mean less time: on 100 independent normals in a graph model, where there is
+  nothing to correct, a `low_rank` fit took 2.6 to 3.5 times the default's wall time, or
+  1.9 to 2.5 times per unit of smallest ESS, on every seed. On 100-dimensional
+  correlated Gaussians it drew 17.6 to 22.6 times the effective draws per leapfrog step
+  of `"diag"`, seed by seed, on a spread spectrum and roughly a thousand times on a
+  spiked one, where `"diag"` failed the gate. On the head-to-head study's
+  varying-intercept model with 100 groups, its fits and `"dense"`'s passed the
+  benchmark's gate (6 of 6 each) and `"diag"`'s and `"auto"`'s did not (0 of 6). A
+  `low_rank` fit took 3.8 to 4.8 times as long as the `"diag"` fit on the same data and
+  0.44 to 0.51 times as long as the `"dense"` one. It also diverged more: in all 16 fits
+  of two non-centered hierarchical recovery models, 1 to 147 divergences each, where
+  `"diag"` diverged in one of the same fits, and in 2 of 6 of the benchmark's
+  eight-schools fits, where `"diag"` had none. `fisher_diag` cost about what `"diag"`
+  did on the correlated exactness targets. 114 of its 400 fits of the 0.95 correlated
+  Gaussian (28.5%) fell below the exactness gate's ESS floor, and 1 of its 12
+  varying-intercept fits passed. Under static HMC the 0.8 correlated case failed at its
+  gate seed under both metrics; over 20 seeds it passed in 7 under `low_rank`, 4 under
+  `fisher_diag` and 2 under `"diag"`. Neither metric adapts to every gap in
+  scale, since each has a smallest variance it can hold: next to a parameter of
+  standard deviation 1e-16, a unit-scale one mixed poorly under `low_rank` (bulk ESS 66,
+  R-hat 1.02), and next to 1e-20 its chains stopped mixing, with no divergence (1e-16
+  for `fisher_diag`, 1e-8 for `"diag"`, one seed). Two safeguards that nutpie's settings
+  do not include: the `low_rank` ridge is at least 1e-10 of the larger Frobenius norm of
+  the window's two products, so that rounding in a window far from the mode does not
+  install a correction, and each update checks that its geometric mean solves its
+  equation to a relative 1e-3 in every direction and installs the diagonal alone if
+  not. No update in our studies failed that check.
+- `RUSTMC_EXACTNESS_METRIC` and `RUSTMC_RECOVERY_METRIC` rerun the exactness and
+  recovery suites under another metric (tests that set their own metric keep it), and
+  `benchmarks/metric_comparison.py` compares the metrics on the head-to-head
+  hierarchical models.
+
 ## [0.16.0] - 2026-11-06
 
 ### Performance

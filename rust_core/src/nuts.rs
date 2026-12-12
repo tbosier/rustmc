@@ -60,13 +60,15 @@ impl Default for NutsConfig {
 impl NutsConfig {
     /// Check the settings the kernel cannot run with: a non-finite or negative
     /// step size (0 asks warmup to find one), `target_accept` outside (0, 1),
-    /// and a tree depth outside 1..=63. `num_warmup` may be 0, which samples
+    /// a tree depth outside 1..=63, and metric settings that
+    /// [`MetricKind::validate`] refuses. `num_warmup` may be 0, which samples
     /// with the given step size (or the one a search finds, for 0) and the
     /// unit metric.
     pub fn validate(&self) -> Result<(), String> {
         validate_step_size(self.step_size)?;
         validate_target_accept(self.target_accept)?;
-        validate_max_tree_depth(self.max_tree_depth)
+        validate_max_tree_depth(self.max_tree_depth)?;
+        self.metric.validate()
     }
 }
 
@@ -257,7 +259,7 @@ pub(crate) fn run_chain_reporting_metric(
             (frozen.mass.clone(), None, frozen.step_size)
         }
         None => {
-            let mass = MassMatrix::identity(graph);
+            let mut mass = MassMatrix::identity(graph);
             let (adapter, step_size) = WarmupAdapter::start(
                 graph,
                 config.num_warmup,
@@ -266,7 +268,7 @@ pub(crate) fn run_chain_reporting_metric(
                 config.metric,
                 evaluator,
                 &q,
-                &mass,
+                &mut mass,
                 rng,
                 &mut scratch,
             );
@@ -326,6 +328,7 @@ pub(crate) fn run_chain_reporting_metric(
                 iter,
                 accept_stat,
                 &current.q,
+                &current.grad,
                 graph,
                 evaluator,
                 &mut mass,

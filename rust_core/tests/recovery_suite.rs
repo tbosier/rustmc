@@ -22,6 +22,7 @@ use rand_distr::{
 use rustmc_core::diagnostics::{DiagnosticsReport, ParamDiagnostics};
 use rustmc_core::distributions::{HalfNormal, Normal};
 use rustmc_core::graph::Graph;
+use rustmc_core::mass_matrix::MetricKind;
 use rustmc_core::sampler::{sample as run_sample, SamplerConfig, SamplerType};
 
 const CHAIN_COUNT: usize = 4;
@@ -67,6 +68,42 @@ const TARGET_ACCEPT_VAR: &str = "RUSTMC_RECOVERY_TARGET_ACCEPT";
 /// result holds beyond the one seeded run. The negative controls' comments
 /// say which of their signals are seed-specific.
 const SEED_OFFSET_VAR: &str = "RUSTMC_RECOVERY_SEED_OFFSET";
+
+/// Environment variable that reruns every case under another metric
+/// (`auto`, `diag`, `dense`, `fisher_diag` or `low_rank`, as
+/// `MetricKind::parse` reads it); the shipped `auto` without it:
+///
+/// ```text
+/// RUSTMC_RECOVERY_METRIC=low_rank cargo test --release -p rustmc_core \
+///     --test recovery_suite -- --nocapture
+/// ```
+const METRIC_VAR: &str = "RUSTMC_RECOVERY_METRIC";
+
+/// Under `RUSTMC_RECOVERY_METRIC=low_rank`, these replace the eigenvalue
+/// cutoff and set a rank cap (`LowRankSettings::eigenvalue_cutoff` and
+/// `max_rank`), to measure how the suite depends on them.
+const LOW_RANK_CUTOFF_VAR: &str = "RUSTMC_RECOVERY_LOW_RANK_CUTOFF";
+const LOW_RANK_MAX_RANK_VAR: &str = "RUSTMC_RECOVERY_LOW_RANK_MAX_RANK";
+
+fn suite_metric() -> MetricKind {
+    let metric = std::env::var(METRIC_VAR).map_or(MetricKind::default(), |name| {
+        MetricKind::parse(&name).unwrap_or_else(|error| panic!("{METRIC_VAR}: {error}"))
+    });
+    let MetricKind::LowRank(mut settings) = metric else {
+        return metric;
+    };
+    if let Ok(value) = std::env::var(LOW_RANK_CUTOFF_VAR) {
+        settings.eigenvalue_cutoff = value
+            .parse()
+            .unwrap_or_else(|_| panic!("{LOW_RANK_CUTOFF_VAR} must be a number, not {value:?}"));
+    }
+    if let Ok(value) = std::env::var(LOW_RANK_MAX_RANK_VAR) {
+        settings.max_rank = Some(value.parse().unwrap_or_else(|_| {
+            panic!("{LOW_RANK_MAX_RANK_VAR} must be a whole number, not {value:?}")
+        }));
+    }
+    MetricKind::LowRank(settings)
+}
 
 fn sampler_seed_offset() -> u64 {
     std::env::var(SEED_OFFSET_VAR).map_or(0, |value| {
@@ -114,7 +151,7 @@ fn sample_graph(
             seed,
             num_threads: 1,
             show_progress: false,
-            ..Default::default()
+            metric: suite_metric(),
         },
     )
     .expect("sampling failed");

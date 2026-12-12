@@ -989,7 +989,7 @@ class CompiledModel:
         num_leapfrog_steps: int = 15,
         show_progress: bool = True,
         init: ArrayLike | None = None,
-        metric: Literal["auto", "diag", "dense"] = "auto",
+        metric: Literal["auto", "diag", "dense", "fisher_diag", "low_rank"] = "auto",
     ) -> FitResult: ...
     def sample_iter(
         self, datasets: Iterable[tuple[str, _Data | BoundModel]], **options: Any
@@ -1014,7 +1014,7 @@ class CompiledModel:
         errors: Literal["raise", "collect"] = "raise",
         seed_policy: Literal["cell_id_v1", "position_v0"] = "cell_id_v1",
         init: dict[str, ArrayLike] | None = None,
-        metric: Literal["auto", "diag", "dense"] = "auto",
+        metric: Literal["auto", "diag", "dense", "fisher_diag", "low_rank"] = "auto",
     ) -> BatchFit: ...
     def __enter__(self) -> CompiledModel: ...
     def __exit__(self, _exc_type: Any, _exc_value: Any, _traceback: Any) -> bool: ...
@@ -1784,7 +1784,7 @@ def sample(
     num_leapfrog_steps: int = 15,
     show_progress: bool = True,
     init: ArrayLike | None = None,
-    metric: Literal["auto", "diag", "dense"] = "auto",
+    metric: Literal["auto", "diag", "dense", "fisher_diag", "low_rank"] = "auto",
 ) -> FitResult: ...
 
 def batch_sample(
@@ -1799,7 +1799,7 @@ def batch_sample(
     max_tree_depth: int = 8,
     num_leapfrog_steps: int = 15,
     show_progress: bool = True,
-    metric: Literal["auto", "diag", "dense"] = "auto",
+    metric: Literal["auto", "diag", "dense", "fisher_diag", "low_rank"] = "auto",
 ) -> list[BatchResult]: ...
 
 def _fused_grouped_normal_passes() -> tuple[int, int]: ...

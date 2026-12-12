@@ -1,0 +1,18 @@
+# 2026-12-08, feat/low-rank-metric at the commit that added this version of the file (parent 018e295);
+# arm64 Mac, 18 logical CPUs. Run on its working tree (only comments changed after); the JSON names
+# 018e295, dirty. The auto and low_rank reports ran back to back, without logging, once the 1-minute
+# load average was below 3 (uptime before, between and after: 2.34 13.69 15.75; 2.99 13.29 15.57; 2.62 12.70 15.32).
+# Every statistic other than fit_wall_seconds is the same as in the 309a88b run of this record. The
+# JSON date, 2026-12-09, is in UTC.
+# Command: RUSTMC_EXACTNESS_METRIC=low_rank RUSTMC_EXACTNESS_JSON=$PWD/benchmarks/results/2026-12-08-exactness-cost-low-rank.json cargo test --release -p rustmc_core --test exactness -- --ignored --nocapture exactness_cost_report
+running 1 test
+independent normals (100 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 9.5, range 8.9 to 11.1 over 10 seeds
+independent normals (100 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 9.0, range 8.3 to 10.0 over 10 seeds
+correlated Gaussian, rho 0.8 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 8.1, range 7.5 to 8.7 over 10 seeds
+correlated Gaussian, rho 0.95 (50 dimensions), custom target path: leapfrog steps per min bulk ESS, warmup included: median 8.4, range 7.6 to 9.8 over 10 seeds
+correlated Gaussian, rho 0.95 (50 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 7.9, range 7.1 to 9.8 over 10 seeds
+conjugate regression (10 dimensions), graph path: leapfrog steps per min bulk ESS, warmup included: median 7.5, range 7.2 to 8.9 over 10 seeds
+test exactness_cost_report ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 15.10s
+

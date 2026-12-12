@@ -34,6 +34,7 @@ use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal};
 use rustmc_core::diagnostics::compute_diagnostics;
 use rustmc_core::graph::Graph;
+use rustmc_core::mass_matrix::MetricKind;
 use rustmc_core::sampler::{sample, SampleResult, SamplerConfig, SamplerType};
 use rustmc_core::target::{sample_target, LogDensity};
 
@@ -225,6 +226,94 @@ impl GaussianTarget {
         }
     }
 
+    /// A Gaussian with covariance `S Q diag(eigenvalues) Q^T S`: a random
+    /// rotation `Q` (Gram-Schmidt on a seeded Gaussian matrix) of the
+    /// given `eigenvalues`, then per-coordinate scales `S` spread
+    /// log-uniformly from 0.1 to 10. The whitening map is
+    /// `A = diag(eigenvalues)^-1/2 Q^T S^-1`, dense, so the graph path is a
+    /// dense `mat_vec_mul`.
+    fn rotated(name: String, eigenvalues: &[f64], seed: u64) -> Self {
+        let n = eigenvalues.len();
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        // Columns of Q, by modified Gram-Schmidt.
+        let mut columns: Vec<Vec<f64>> = Vec::with_capacity(n);
+        while columns.len() < n {
+            let mut v: Vec<f64> = (0..n).map(|_| StandardNormal.sample(&mut rng)).collect();
+            for u in &columns {
+                let projection: f64 = u.iter().zip(&v).map(|(a, b)| a * b).sum();
+                for (vi, ui) in v.iter_mut().zip(u) {
+                    *vi -= projection * ui;
+                }
+            }
+            let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            assert!(norm > 1e-8, "degenerate rotation");
+            v.iter_mut().for_each(|x| *x /= norm);
+            columns.push(v);
+        }
+        let scales: Vec<f64> = (0..n)
+            .map(|i| 10f64.powf(-1.0 + 2.0 * i as f64 / (n - 1) as f64))
+            .collect();
+        // Spread the scales so neighboring coordinates differ.
+        let scales: Vec<f64> = (0..n).map(|i| scales[(i * 37) % n]).collect();
+        let means: Vec<f64> = (0..n).map(|i| (i as f64 * 0.21).cos() * 2.0).collect();
+        let mut a = vec![0.0; n * n];
+        for (j, (u, &lambda)) in columns.iter().zip(eigenvalues).enumerate() {
+            for i in 0..n {
+                a[j * n + i] = u[i] / (lambda.sqrt() * scales[i]);
+            }
+        }
+        let c = mat_vec(&a, &means, n);
+        let sds = (0..n)
+            .map(|i| {
+                let variance: f64 = columns
+                    .iter()
+                    .zip(eigenvalues)
+                    .map(|(u, lambda)| u[i] * u[i] * lambda)
+                    .sum();
+                scales[i] * variance.sqrt()
+            })
+            .collect();
+        Self {
+            name,
+            a,
+            c,
+            means,
+            sds,
+            graph: None,
+        }
+    }
+
+    /// A `dimension`-dimensional Gaussian whose rotated part has `spikes`
+    /// eigenvalues of 1e4 and the rest 1, so its condition number is 1e4
+    /// before the per-coordinate scales: a few strong correlations shared by
+    /// every coordinate, which a diagonal metric cannot remove and a
+    /// low-rank correction can.
+    pub fn spiked(dimension: usize, spikes: usize) -> Self {
+        let eigenvalues: Vec<f64> = (0..dimension)
+            .map(|i| if i < spikes { 1e4 } else { 1.0 })
+            .collect();
+        Self::rotated(
+            format!("spiked Gaussian, {spikes} eigenvalues of 1e4"),
+            &eigenvalues,
+            20_261_207,
+        )
+    }
+
+    /// A `dimension`-dimensional Gaussian whose rotated part has eigenvalues
+    /// spread log-uniformly from 1e-2 to 1e2 (condition number 1e4 before
+    /// the per-coordinate scales): every direction is correlated, so a
+    /// correction of low rank can only reach its extremes.
+    pub fn log_spectrum(dimension: usize) -> Self {
+        let eigenvalues: Vec<f64> = (0..dimension)
+            .map(|i| 10f64.powf(-2.0 + 4.0 * i as f64 / (dimension - 1) as f64))
+            .collect();
+        Self::rotated(
+            String::from("rotated Gaussian, eigenvalues 1e-2 to 1e2"),
+            &eigenvalues,
+            20_261_208,
+        )
+    }
+
     /// The graph the graph path samples.
     pub fn graph(&self) -> Graph {
         if let Some(graph) = &self.graph {
@@ -328,13 +417,27 @@ fn spd_inverse(a: &[f64], n: usize) -> Vec<f64> {
 /// The shipped defaults (`SamplerConfig::default()`: NUTS, 4 chains, 500
 /// warmup, 1000 draws, target acceptance 0.80, metric auto, tree depth 10),
 /// apart from the seed, a single worker thread and no progress bar.
+///
+/// `RUSTMC_EXACTNESS_METRIC` (`auto`, `diag`, `dense`, `fisher_diag` or
+/// `low_rank`, as `MetricKind::parse` reads it) replaces the metric, so
+/// that the tests in `exactness.rs` and `exactness_power.rs` that take
+/// their metric from here, the ignored ones included, can be run under
+/// another metric. Tests that set a metric of their own keep it.
 pub fn default_config(seed: u64) -> SamplerConfig {
     SamplerConfig {
         seed,
         num_threads: 1,
         show_progress: false,
+        metric: metric_from_env(),
         ..Default::default()
     }
+}
+
+/// The metric `RUSTMC_EXACTNESS_METRIC` names; the shipped default without it.
+pub fn metric_from_env() -> MetricKind {
+    std::env::var("RUSTMC_EXACTNESS_METRIC").map_or(MetricKind::default(), |name| {
+        MetricKind::parse(&name).unwrap_or_else(|error| panic!("RUSTMC_EXACTNESS_METRIC: {error}"))
+    })
 }
 
 /// Fit `target` through `path` at `config`.
