@@ -479,7 +479,16 @@ pub(crate) fn tanh_slope(a: f64) -> f64 {
 /// constant in `b`; forming `0 * ln(0)` would give a false NaN.
 #[inline]
 pub(crate) fn pow_derivatives(a: f64, b: f64, value: f64, log_a: f64) -> (f64, f64) {
-    let da = if b == 0.0 { 0.0 } else { b * a.powf(b - 1.0) };
+    let da = if b == 0.0 {
+        0.0
+    } else if b.abs() >= 9007199254740992.0 && a != 0.0 && a.is_finite() {
+        // From 2^53 up, `b - 1` can round to an integer of the wrong parity
+        // (`-2^53 - 1` rounds to `-2^53`), which flips the sign of `a^(b-1)`
+        // for a negative base. `a^b / a` has the right sign.
+        b * (value / a)
+    } else {
+        b * a.powf(b - 1.0)
+    };
     let db = if a == 0.0 && b > 0.0 {
         0.0
     } else {
@@ -587,7 +596,7 @@ pub(crate) fn softplus(x: f64) -> f64 {
 
 /// Lanczos approximation to ln(Γ(x)) for x > 0.
 pub fn ln_gamma(x: f64) -> f64 {
-    if x <= 0.0 {
+    if x <= 0.0 || x == f64::INFINITY {
         return f64::INFINITY;
     }
     let coeffs = [
@@ -605,7 +614,22 @@ pub fn ln_gamma(x: f64) -> f64 {
     for (i, &c) in coeffs.iter().enumerate() {
         ser += c / (y + 1.0 + i as f64);
     }
-    (std::f64::consts::TAU.sqrt() * ser / y).ln() - tmp
+    let scale = std::f64::consts::TAU.sqrt() * ser;
+    let ratio = scale / y;
+    // Below about 6e-307 the ratio overflows although its logarithm (about
+    // -ln x) is ordinary.
+    let log_ratio = if ratio.is_finite() {
+        ratio.ln()
+    } else {
+        scale.ln() - y.ln()
+    };
+    // Above about 2.556e305, (x + 0.5) ln(x + 5.5) overflows and this
+    // returns +inf, although ln Γ(x) itself stays in range up to about
+    // 2.560e305. Leaving that is deliberate: callers subtract ln Γ values of
+    // this size (the Beta and Student-t normalizers), and a finite result
+    // would carry an absolute error far larger than their answer. (Somewhat
+    // below 2.556e305 they already do; that is not changed here.)
+    log_ratio - tmp
 }
 
 /// Digamma function ψ(x) = d/dx ln(Γ(x)), via asymptotic series + recurrence.
@@ -625,7 +649,11 @@ pub(crate) fn digamma(mut x: f64) -> f64 {
         if x == x.floor() {
             return f64::NAN;
         }
-        return digamma(1.0 - x) - std::f64::consts::PI / (std::f64::consts::PI * x).tan();
+        // tan has period pi, so tan(pi x) = tan(pi r) for r = x - round(x),
+        // which is exact. Forming `pi x` first would round away the distance
+        // to the pole.
+        let r = x - x.round();
+        return digamma(1.0 - x) - std::f64::consts::PI / (std::f64::consts::PI * r).tan();
     }
     let mut result = 0.0;
     while x < 8.0 {
@@ -677,10 +705,17 @@ mod tests {
             }
         }
         // `derivatives` keeps the formula it had before it was routed through
-        // `pow_derivatives`.
+        // `pow_derivatives`, except above 2^53, where `b - 1` is inexact and
+        // the base derivative goes through `a^b / a` instead.
         for &a in &points {
             for &b in &points {
-                let da = if b == 0.0 { 0.0 } else { b * a.powf(b - 1.0) };
+                let da = if b == 0.0 {
+                    0.0
+                } else if b.abs() >= 9007199254740992.0 && a != 0.0 && a.is_finite() {
+                    b * (a.powf(b) / a)
+                } else {
+                    b * a.powf(b - 1.0)
+                };
                 let db = if a == 0.0 && b > 0.0 {
                     0.0
                 } else {
@@ -726,6 +761,91 @@ mod tests {
             assert_eq!(softplus(a).to_bits(), branch_free(a).to_bits(), "{a}");
         }
         assert!(softplus(f64::NAN).is_nan() && branch_free(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn ln_gamma_is_finite_down_to_the_smallest_arguments_and_infinite_at_infinity() {
+        // mpmath at 50 digits: loggamma(1e-307) = 706.893623549172. Below
+        // about 6e-307 the Lanczos ratio used to overflow to infinity.
+        let value = ln_gamma(1e-307);
+        assert!(
+            (value - 706.893623549172).abs() <= 1e-15 * 706.893623549172,
+            "{value}"
+        );
+        assert!(ln_gamma(f64::MIN_POSITIVE).is_finite());
+        assert!(ln_gamma(5e-324).is_finite());
+        // inf - inf used to give NaN.
+        assert_eq!(ln_gamma(f64::INFINITY), f64::INFINITY);
+        // Unchanged elsewhere: the old expression where it was finite.
+        for x in [1e-300f64, 1e-10, 0.5, 1.0, 3.7, 1e3, 1e300] {
+            let coeffs = [
+                76.18009172947146,
+                -86.50532032941677,
+                24.01409824083091,
+                -1.231739572450155,
+                0.001208650973866179,
+                -0.000005395239384953,
+            ];
+            let tmp = x + 5.5;
+            let tmp = tmp - (x + 0.5) * tmp.ln();
+            let mut ser = 1.000000000190015f64;
+            for (i, &c) in coeffs.iter().enumerate() {
+                ser += c / (x + 1.0 + i as f64);
+            }
+            let old = (std::f64::consts::TAU.sqrt() * ser / x).ln() - tmp;
+            assert_eq!(ln_gamma(x).to_bits(), old.to_bits(), "{x}");
+        }
+    }
+
+    #[test]
+    fn ln_gamma_overflows_to_infinity_near_the_top_of_its_range() {
+        // ln Γ(2.558e305) = 1.7962984030516992e308 is in range, but a finite
+        // value there cannot be subtracted from another without losing far
+        // more than the difference, so the overflow to +inf is kept on
+        // purpose. See `ln_gamma`.
+        assert_eq!(ln_gamma(2.558e305), f64::INFINITY);
+        assert_eq!(ln_gamma(f64::MAX), f64::INFINITY);
+        assert!(ln_gamma(2.5e305).is_finite());
+    }
+
+    #[test]
+    fn the_pow_base_derivative_keeps_its_sign_when_the_exponent_is_huge() {
+        // d/da a^b = b a^(b - 1). At a = -1 and an even b above 2^53,
+        // b - 1 rounds to an even integer, so a^(b - 1) came out +1 instead
+        // of -1.
+        let b = 9007199254740994.0; // 2^53 + 2
+        let (da, _) = pow_derivatives(-1.0, b, (-1.0f64).powf(b), (-1.0f64).ln());
+        assert_eq!(da, -b);
+        let (da, _) = pow_adjoints(1.0, -1.0, b, (-1.0f64).powf(b));
+        assert_eq!(da, -b);
+        // b = -2^53: b - 1 rounds back to b, so the old expression gave -2^53
+        // where the derivative is b (-1)^(b - 1) = +2^53.
+        let b = -9007199254740992.0;
+        let (da, _) = pow_derivatives(-1.0, b, (-1.0f64).powf(b), (-1.0f64).ln());
+        assert_eq!(da, -b);
+        // Below 2^53 the old expression is kept, to the bit.
+        for (a, b) in [(-1.5f64, 3.0f64), (2.0, 0.5), (0.3, -2.25), (-2.0, 1e15)] {
+            let (da, _) = pow_derivatives(a, b, a.powf(b), a.ln());
+            assert_eq!(da.to_bits(), (b * a.powf(b - 1.0)).to_bits(), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn digamma_keeps_the_distance_to_a_negative_pole() {
+        // mpmath at 50 digits. Forming pi x before the tangent rounded away
+        // the distance to the pole: the first case came out 38% low.
+        for (x, expected) in [
+            (-0.9999999999999999, -9007199254740992.0),
+            (-2.5000000000000004, 1.1031566406452389),
+            (-1000000.1, 23.4843391508346),
+        ] {
+            let value = digamma(x);
+            // The series error (about 2.4e-10 absolute) still applies.
+            assert!(
+                (value - expected).abs() <= 3e-10 * expected.abs().max(1.0),
+                "{x}: {value} against {expected}"
+            );
+        }
     }
 
     #[test]
