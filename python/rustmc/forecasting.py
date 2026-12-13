@@ -215,9 +215,18 @@ class ScenarioForecast:
 
 
 def forecast_scenarios(fit: Any, scenarios: Mapping[str, Any], *, probabilities: Mapping[str, float] | None = None,
-    seed: int = 43, dates: Sequence[Any] | None = None, **kwargs: Any) -> ScenarioForecast:
-    """Forecast each specified future design and retain conditional scenario results."""
+    seed: int | None = None, dates: Sequence[Any] | None = None, **kwargs: Any) -> ScenarioForecast:
+    """Forecast each specified future design and retain conditional scenario results.
+
+    Scenario ``label`` is forecast with ``forecast_cell_seed(seed, label, "forecast")``.
+    Without ``seed`` the base is the fit's ``default_forecast_seed``, derived from
+    the seed it was fitted with, so calling this twice on one fit gives the same
+    draws. An object without that attribute uses 43, the earlier fixed default.
+    """
     from ._rustmc import forecast_cell_seed
+    if seed is None:
+        fitted = fit.fit if isinstance(fit, ForecastSession) else fit
+        seed = getattr(fitted, "default_forecast_seed", 43)
     if not scenarios or any(not isinstance(label, str) or not label for label in scenarios):
         raise ValueError("scenarios must have nonempty string names")
     outputs = {}

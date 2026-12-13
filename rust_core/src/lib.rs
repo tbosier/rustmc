@@ -1,3 +1,4 @@
+pub mod ad;
 mod adaptation;
 pub mod autodiff;
 pub mod bayesian_ar;
@@ -28,6 +29,7 @@ pub mod hurdle;
 pub mod kernels;
 pub mod mass_matrix;
 pub mod model;
+pub mod modeling;
 mod negative_binomial;
 mod numerics;
 pub mod nuts;

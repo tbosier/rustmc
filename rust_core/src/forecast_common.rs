@@ -1032,20 +1032,20 @@ mod tests {
         assert_ne!(first[0], other[0], "chain 0's start must follow the seed");
     }
 
-    #[test]
-    fn every_seed_domain_in_the_crate_is_distinct() {
-        // `chain_seed` is a bijection in the domain for a fixed seed and
-        // chain, so distinct domains give every stage its own stream for any
-        // caller seed and chain index.
+    /// Every seed domain in the crate: each stage that keys a stream from a
+    /// caller's seed passes one of these to `chain_seed` (or `stream_seed`).
+    fn every_seed_domain() -> Vec<u64> {
+        use crate::forecast_evaluation::PIT_SEED_DOMAIN;
         use crate::seeding::{
-            POSTERIOR_PREDICT_SEED_DOMAIN, PRIOR_PREDICT_SEED_DOMAIN, SAMPLER_FIT_SEED_DOMAIN,
-            SAMPLER_INIT_SEED_DOMAIN,
+            DEFAULT_FORECAST_SEED_DOMAIN, POSTERIOR_PREDICT_SEED_DOMAIN, PRIOR_PREDICT_SEED_DOMAIN,
+            SAMPLER_FIT_SEED_DOMAIN, SAMPLER_INIT_SEED_DOMAIN,
         };
-        let domains = [
+        vec![
             SAMPLER_FIT_SEED_DOMAIN,
             SAMPLER_INIT_SEED_DOMAIN,
             POSTERIOR_PREDICT_SEED_DOMAIN,
             PRIOR_PREDICT_SEED_DOMAIN,
+            DEFAULT_FORECAST_SEED_DOMAIN,
             START_SEED_DOMAIN,
             LOCAL_LEVEL_FIT_SEED_DOMAIN,
             LOCAL_LEVEL_FORECAST_SEED_DOMAIN,
@@ -1069,7 +1069,16 @@ mod tests {
             DYNAMIC_GLM_PRIOR_SEED_DOMAIN,
             DYNAMIC_GLM_PRIOR_FORECAST_SEED_DOMAIN,
             RUNOFF_FIT_SEED_DOMAIN,
-        ];
+            PIT_SEED_DOMAIN,
+        ]
+    }
+
+    #[test]
+    fn every_seed_domain_in_the_crate_is_distinct() {
+        // `chain_seed` is a bijection in the domain for a fixed seed and
+        // chain, so distinct domains give every stage its own stream for any
+        // caller seed and chain index.
+        let domains = every_seed_domain();
         let unique: std::collections::HashSet<u64> = domains.iter().copied().collect();
         assert_eq!(
             unique.len(),
@@ -1082,6 +1091,56 @@ mod tests {
                 .map(|&domain| chain_seed(42, chain, domain))
                 .collect();
             assert_eq!(keys.len(), domains.len(), "chain {chain}");
+        }
+    }
+
+    #[test]
+    fn default_forecasts_avoid_the_streams_their_fits_sampled_from() {
+        // A forecast made without a seed keys chain `c` of the model's forecast
+        // stage from `default_forecast_seed(fit_seed)`. None of those keys may
+        // be a key that any stage derives from the fit seed itself: every
+        // domain's chain keys (fits, forecasts and prior predictive with
+        // `seed=fit_seed`, the HMC/NUTS sampler and its starts, graph posterior
+        // and prior prediction, randomized PIT), the start key a Gibbs chain
+        // derives from its chain key, and the forecast keys a structural prior
+        // prediction nests under its prior key.
+        use crate::seeding::default_forecast_seed;
+        let forecast_stages = [
+            LOCAL_LEVEL_FORECAST_SEED_DOMAIN,
+            TREND_FORECAST_SEED_DOMAIN,
+            SEASONAL_FORECAST_SEED_DOMAIN,
+            AR_FORECAST_SEED_DOMAIN,
+            REGRESSION_FORECAST_SEED_DOMAIN,
+            STRUCTURAL_FORECAST_SEED_DOMAIN,
+            HURDLE_FORECAST_SEED_DOMAIN,
+            HIERARCHICAL_FORECAST_SEED_DOMAIN,
+            DYNAMIC_GLM_FORECAST_SEED_DOMAIN,
+        ];
+        // The default's own domain is the derivation itself; no stage seeds a
+        // generator from it directly.
+        let domains: Vec<u64> = every_seed_domain()
+            .into_iter()
+            .filter(|&domain| domain != crate::seeding::DEFAULT_FORECAST_SEED_DOMAIN)
+            .collect();
+        for fit_seed in [0u64, 1, 42, 43, 1 << 40, u64::MAX] {
+            let mut taken = std::collections::HashSet::new();
+            for chain in 0..8 {
+                for &domain in &domains {
+                    let key = chain_seed(fit_seed, chain, domain);
+                    taken.insert(key);
+                    taken.insert(chain_seed(key, 0, START_SEED_DOMAIN));
+                }
+                let prior = chain_seed(fit_seed, 0, STRUCTURAL_PRIOR_SEED_DOMAIN);
+                taken.insert(chain_seed(prior, chain, STRUCTURAL_FORECAST_SEED_DOMAIN));
+            }
+            let default = default_forecast_seed(fit_seed);
+            assert!(!taken.contains(&default), "seed {fit_seed}");
+            for chain in 0..8 {
+                for &domain in &forecast_stages {
+                    let key = chain_seed(default, chain, domain);
+                    assert!(!taken.contains(&key), "seed {fit_seed} chain {chain}");
+                }
+            }
         }
     }
 
