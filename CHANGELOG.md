@@ -13,13 +13,29 @@ versioning while the public API is stabilized.
   HalfNormal, HalfCauchy, HalfStudentT, Exponential, Gamma, InverseGamma, Weibull,
   LogNormal, Beta and Uniform, and the discrete Bernoulli, BernoulliLogit, Binomial,
   BinomialLogit, Poisson, PoissonLog, NegativeBinomial (mean and size), BetaBinomial
-  and Geometric. Each has `lpdf` or `lpmf` and a seeded `sample`; those whose
-  distribution function needs no incomplete gamma or beta function also have `lcdf`
-  and `lccdf`, for censored data. Counts can be integers or `f64`. Arguments can be `R`, `f64` or slices of either,
+  and Geometric. Each has `lpdf` or `lpmf` and a seeded `sample`. All but SkewNormal
+  and BetaBinomial also have `lcdf` and `lccdf`, for censored data; those built on the
+  regularized incomplete gamma and beta functions (StudentT, HalfStudentT, Gamma,
+  InverseGamma, Beta, Binomial, Poisson, NegativeBinomial and their variants) have
+  partials with respect to every real parameter, including shapes, degrees of freedom
+  and the negative binomial size, from forward-mode derivatives of the series and
+  continued fractions. Counts can be integers or `f64`. Arguments can be `R`, `f64` or slices of either,
   broadcast against each other, and a log density over many elements is one tape node
   with analytic partials. Normalizing constants are always included. Values match
   mpmath to within 1e-14 at typical and tail points, apart from a few inputs that are
-  ill-conditioned or cancel (documented in the module); partials pass finite-difference checks,
+  ill-conditioned or cancel, and the incomplete-function distribution functions, which
+  lose precision at the ends of the shape range: up to 3.5e-12 at the tested shapes
+  (a gamma shape of 0.01), progressively more below a shape of 1e-6 (3e-4 at 1e-12),
+  and at large shapes (1.3e-11 at `x = 1/2` and 8.1e-11 just off it at shapes of 1e10,
+  up to 4e-8 at 1e15 and 1e16), with the gamma series (below `x = a + 1`) NaN near the mean from a
+  shape of about 2e10 and the beta function from about 1e17, and with infinite or
+  endpoint results at some arguments near the ends of the floating-point range, all
+  measured and documented in the module;
+  partials match mpmath's numerical derivatives by their effect on the value (each
+  partial's error times the size of its argument, or 1 for an argument of 0, relative
+  to the largest such product; a partial
+  tiny next to the others can be off by more relative to itself, as the module
+  documents) and pass finite-difference checks,
   draws pass seeded moment and Kolmogorov-Smirnov tests, and NUTS fits of normal
   means, a normal scale with an inverse-gamma prior, right-censored exponential data,
   gamma-Poisson rates and beta-binomial probabilities match their exact posteriors

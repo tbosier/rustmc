@@ -108,6 +108,14 @@ fn student_t_draws() {
     let nu: f64 = 10.0;
     let x = draws(2, |r| StudentT::sample(nu, -1.0, 0.5, r));
     check_moments("StudentT", &x, -1.0, 0.25 * nu / (nu - 2.0));
+    check_ks("StudentT(10)", &x, |v| {
+        super::student_t_lcdf::<f64>(&[v, nu, -1.0, 0.5])
+    });
+    // nu = 2.5 has no fourth moment, so only the distribution function.
+    let x = draws(23, |r| StudentT::sample(2.5, 0.5, 2.0, r));
+    check_ks("StudentT(2.5)", &x, |v| {
+        super::student_t_lcdf::<f64>(&[v, 2.5, 0.5, 2.0])
+    });
 }
 
 #[test]
@@ -188,6 +196,13 @@ fn half_student_t_draws() {
     let mean = sigma * abs_mean;
     let variance = sigma * sigma * (nu / (nu - 2.0) - abs_mean * abs_mean);
     check_moments("HalfStudentT", &x, mean, variance);
+    check_ks("HalfStudentT(10)", &x, |v| {
+        super::half_student_t_lcdf::<f64>(&[v, nu, sigma])
+    });
+    let x = draws(24, |r| HalfStudentT::sample(1.5, 0.7, r));
+    check_ks("HalfStudentT(1.5)", &x, |v| {
+        super::half_student_t_lcdf::<f64>(&[v, 1.5, 0.7])
+    });
 }
 
 #[test]
@@ -209,6 +224,9 @@ fn gamma_draws() {
             alpha / beta,
             alpha / (beta * beta),
         );
+        check_ks(&format!("Gamma({alpha}, {beta})"), &x, |v| {
+            super::gamma_lcdf::<f64>(&[v, alpha, beta])
+        });
     }
 }
 
@@ -219,6 +237,14 @@ fn inverse_gamma_draws() {
     let x = draws(17, |r| InverseGamma::sample(alpha, beta, r));
     let mean = beta / (alpha - 1.0);
     check_moments("InverseGamma", &x, mean, mean * mean / (alpha - 2.0));
+    check_ks("InverseGamma(6.5, 2)", &x, |v| {
+        super::inverse_gamma_lcdf::<f64>(&[v, alpha, beta])
+    });
+    // alpha = 1.5 has no variance, so only the distribution function.
+    let x = draws(25, |r| InverseGamma::sample(1.5, 0.8, r));
+    check_ks("InverseGamma(1.5, 0.8)", &x, |v| {
+        super::inverse_gamma_lcdf::<f64>(&[v, 1.5, 0.8])
+    });
 }
 
 #[test]
@@ -260,6 +286,9 @@ fn beta_draws() {
             mean,
             mean * (1.0 - mean) / (a + b + 1.0),
         );
+        check_ks(&format!("Beta({a}, {b})"), &x, |v| {
+            super::beta_lcdf::<f64>(&[v, a, b])
+        });
     }
 }
 

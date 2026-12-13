@@ -34,7 +34,7 @@
 //! | Distribution | Parameters | `lpdf` | `lcdf`, `lccdf` |
 //! |---|---|---|---|
 //! | [`Normal`] | mean `mu`, sd `sigma` | yes | yes |
-//! | [`StudentT`] | `nu`, `mu`, `sigma` | yes | no |
+//! | [`StudentT`] | `nu`, `mu`, `sigma` | yes | yes |
 //! | [`Cauchy`] | `mu`, `sigma` | yes | yes |
 //! | [`Laplace`] | `mu`, scale `b` | yes | yes |
 //! | [`Logistic`] | `mu`, scale `s` | yes | yes |
@@ -42,29 +42,34 @@
 //! | [`SkewNormal`] | `xi`, `omega`, shape `alpha` | yes | no (needs Owen's T) |
 //! | [`HalfNormal`] | `sigma` | yes | yes |
 //! | [`HalfCauchy`] | `sigma` | yes | yes |
-//! | [`HalfStudentT`] | `nu`, `sigma` | yes | no |
+//! | [`HalfStudentT`] | `nu`, `sigma` | yes | yes |
 //! | [`Exponential`] | rate `lambda` | yes | yes |
-//! | [`Gamma`] | shape `alpha`, rate `beta` | yes | no |
-//! | [`InverseGamma`] | shape `alpha`, scale `beta` | yes | no |
+//! | [`Gamma`] | shape `alpha`, rate `beta` | yes | yes |
+//! | [`InverseGamma`] | shape `alpha`, scale `beta` | yes | yes |
 //! | [`Weibull`] | shape `alpha`, scale `sigma` | yes | yes |
 //! | [`LogNormal`] | `mu`, `sigma` of the log | yes | yes |
-//! | [`Beta`] | shapes `alpha`, `beta` | yes | no |
+//! | [`Beta`] | shapes `alpha`, `beta` | yes | yes |
 //! | [`Uniform`] | `lower`, `upper` | yes | yes |
 //!
 //! | Discrete | Parameters | `lpmf` | `lcdf`, `lccdf` |
 //! |---|---|---|---|
 //! | [`Bernoulli`] | probability `p` | yes | yes |
 //! | [`BernoulliLogit`] | log odds `eta` | yes | yes |
-//! | [`Binomial`] | trials `n` (counts), `p` | yes | no |
-//! | [`BinomialLogit`] | trials `n` (counts), `eta` | yes | no |
-//! | [`Poisson`] | rate `lambda` | yes | no |
-//! | [`PoissonLog`] | log rate `eta` | yes | no |
-//! | [`NegativeBinomial`] | mean `mu`, size `phi` | yes | no |
-//! | [`BetaBinomial`] | trials `n` (counts), `alpha`, `beta` | yes | no |
+//! | [`Binomial`] | trials `n` (counts), `p` | yes | yes |
+//! | [`BinomialLogit`] | trials `n` (counts), `eta` | yes | yes |
+//! | [`Poisson`] | rate `lambda` | yes | yes |
+//! | [`PoissonLog`] | log rate `eta` | yes | yes |
+//! | [`NegativeBinomial`] | mean `mu`, size `phi` | yes | yes |
+//! | [`BetaBinomial`] | trials `n` (counts), `alpha`, `beta` | yes | no (needs a 3F2 sum) |
 //! | [`Geometric`] | `p` (failures before a success) | yes | yes |
 //!
-//! Every one has `sample`. The distribution functions marked "no" need the
-//! incomplete gamma or beta function, which the crate does not have yet.
+//! Every one has `sample`. The distribution functions of the Student's t,
+//! gamma, inverse-gamma, beta, binomial, Poisson and negative binomial
+//! distributions are regularized incomplete gamma or beta functions, with
+//! partials with respect to every real parameter, shapes included (see
+//! "Incomplete gamma and beta functions" below). The skew normal's needs
+//! Owen's T function and the beta-binomial's a generalized hypergeometric
+//! sum, which this module does not have.
 //!
 //! # Accuracy
 //!
@@ -73,7 +78,8 @@
 //! 1e6, scales of 1e-10 and 1e10). The log densities are within 1e-14 of it
 //! (relative where the value exceeds 1 in magnitude, absolute below, which
 //! is the relative error of the density itself), and most within 3e-16.
-//! The log distribution functions are within 1e-14 relative. The exceptions
+//! The log distribution functions are within 1e-14 relative, apart from
+//! those built on incomplete gamma and beta functions (see below). The exceptions
 //! are inputs that are themselves ill-conditioned: LogNormal with
 //! `sigma = 1e-3` carries the rounding of `ln x` divided by `sigma` (7e-14
 //! in `lpdf`, 8e-14 in `lcdf`), Weibull with
@@ -87,6 +93,142 @@
 //! trials, Poisson at a million counts, negative binomial with size 1e12),
 //! except the beta-binomial with trials and both shapes near 1e5, where the
 //! value is within 2e-13.
+//!
+//! # Incomplete gamma and beta functions
+//!
+//! The distribution functions of the Student's t, half Student's t,
+//! gamma, inverse-gamma, beta, binomial, Poisson and negative binomial
+//! distributions are regularized incomplete gamma functions `P(a, x)`,
+//! `Q(a, x)` or incomplete beta functions `I_x(a, b)`:
+//!
+//! - Values: the series and continued fractions of Numerical Recipes
+//!   (3rd ed., sections 6.2 and 6.4) in its regions, without the
+//!   quadrature that edition uses at large shapes, evaluated by the
+//!   modified Lentz method. The prefactors `x^a e^-x / Γ(a + 1)` and
+//!   `x^a (1 - x)^b / B(a, b)` are in Loader's saddle-point form (as R's
+//!   `dpois_raw` and `dbinom_raw`), all on the log scale. The tail the
+//!   expansion gives keeps its relative precision however small it is; the
+//!   other is `ln_1p` of minus it, which loses about `eps / c` of relative
+//!   precision at a value `c`, so it is the small-shape case below that
+//!   matters.
+//! - Shape derivatives: forward mode through the same series and continued
+//!   fractions. Boik and Robison-Cox, "Derivatives of the incomplete beta
+//!   function", Journal of Statistical Software 3(1), 1998, differentiate
+//!   the recurrences for the convergents; differentiating Lentz's
+//!   recurrence gives the derivatives of the same convergents. The
+//!   iteration stops only when the value and the derivatives have both
+//!   settled. These are derivatives of the truncated expansions, not
+//!   finite differences, and they are checked against mpmath rather than
+//!   proved to converge.
+//! - Student's t beyond `t^2 = nu e^640`: the leading term of the tail,
+//!   `(nu / t^2)^(nu/2) / ((nu/2) B(nu/2, 1/2))`. What it drops changes
+//!   the logarithm of the tail by a relative amount below `e^-640`, far
+//!   below rounding (the probability itself, which is below
+//!   `e^(-320 nu)` there, can be off by more than that).
+//!
+//! Measured against mpmath at 60 digits (partials against mpmath's
+//! numerical derivatives at 60 and 100 digits, which must agree to 30),
+//! the worst relative errors of the log tails at the test points are:
+//!
+//! | Distribution | `lcdf` | `lccdf` |
+//! |---|---|---|
+//! | [`StudentT`] | 3.7e-14 (`x = 1e200`) | 2.6e-14 |
+//! | [`HalfStudentT`] | 9.7e-15 | 1.3e-14 |
+//! | [`Gamma`] | 3.5e-12 (`alpha = 0.01`) | 5.9e-13 (`alpha = 0.01`) |
+//! | [`InverseGamma`] | 6.0e-14 | 1.1e-13 |
+//! | [`Beta`] | 3.9e-13 (shapes 1e6) | 8.2e-13 (shapes 1e6 and 1e-3) |
+//! | [`Binomial`], [`BinomialLogit`] | 3.1e-14 | 3.1e-14 |
+//! | [`Poisson`], [`PoissonLog`] | 2.5e-14 | 1.5e-14 |
+//! | [`NegativeBinomial`] | 1.1e-12 (`phi = 1e-3`) | 2.1e-13 (`phi = 1e-3`) |
+//!
+//! The test points run from shapes of 1e-3 to 1e20 (`nu` of the Student's
+//! t, down to 1e-6 for the half Student's t; gamma and beta shapes to 1e6
+//! and 1e15, negative binomial sizes to 1e20, trials and counts to 1e6) and
+//! into tails below 1e-300. The same tables are checked again with the
+//! shapes held fixed (plain `f64` arguments, the path that does not return
+//! shape partials; the gamma series still carries its shape derivative
+//! there). A value that is subnormal (below 2.2e-308) is measured against
+//! 2.2e-308 rather than itself, since it has fewer significant bits: the
+//! half Student's t `lccdf` of -6.4e-311 is one subnormal step off, which
+//! is 7.8e-14 of it. The gamma
+//! `lcdf` at `alpha = 0.01`, `x = 0.9` is the rounding of `ln Γ(1 + a)`
+//! near its zero (about 1e-14 absolute) against a value of -2.6e-3; below
+//! `a = 0.01` that term comes from its Taylor series.
+//!
+//! The partials are compared by their effect on the value: the error of
+//! each partial times the size of its argument (`|x|`, or 1 where the
+//! argument is 0), relative to the largest such product at that point.
+//! They are within 2e-12 except for the gamma `lccdf` at `alpha = 0.01`
+//! (3.5e-12). A partial that is
+//! tiny next to the others can be off by much more relative to itself,
+//! since its error is set by the rounding of the larger terms: the half
+//! Student's t `nu` partial at `nu = 1e5` (about 2e-11) by up to 1.9e-10
+//! of its value, and the Student's t `nu` partial at `nu = 1e20` (1.9e-42)
+//! and the negative binomial `phi` partial at `phi = 1e12` (5e-37 to
+//! 1e-36) by more than their whole value. Times their arguments those
+//! errors are below 2e-15.
+//!
+//! The precision is lower at the two ends of the shape range, and these
+//! limits are known and not fixed here:
+//!
+//! - Shapes well below 1: a shape this small puts nearly all the mass on
+//!   one side, so the tail the series or continued fraction gives is near
+//!   1 and the other tail, its complement, keeps only an absolute error of
+//!   about 1e-14. Measured separately against mpmath (not in the test
+//!   tables), the relative error of the log of the small tail grows as the
+//!   shape shrinks: for `Q(a, 0.5)`, 2.8e-10 at `a = 1e-6`, 2.5e-8 at
+//!   1e-8, 3.8e-6 at 1e-10 and 3.2e-4 at 1e-12, and at 1e-16 the log is
+//!   off by 11% (the probability by a factor of 67); for the upper tail of
+//!   `I_0.2(a, 1)`, 9.4e-11 at `a = 1e-6`, 1.3e-6 at 1e-10 and 1.6e-4 at
+//!   1e-12, and at 1e-16 it comes out as 0 (`-inf` on the log scale)
+//!   where it is 1.6e-16. The shape partials were not measured there. The
+//!   negative binomial with a size this small and the Student's t and half
+//!   Student's t with `nu` this small use the same functions (the half
+//!   Student's t `lcdf` at `nu = 1e-300`, `x = 1e-145` is `-inf` where it
+//!   is `ln 1.2e-299`). TOMS 708 (Didonato and Morris) has the special
+//!   forms that avoid this.
+//! - Large shapes: the expansions take more steps near the mean and their
+//!   rounding accumulates. The exact identity `I_{1/2}(a, a) = 1/2` holds
+//!   to 1.3e-15 at `a = 1e2`, 3.6e-14 up to 1e6, 6.8e-13 at 1e7, 1.3e-11
+//!   from 1e8 to 1e10 (in the tests), and, measured once outside them,
+//!   1.0e-9 at 1e12, 1.8e-9 at 1e14, 4.0e-8 at 1e15, 2.6e-8 at 1e16, and NaN from 1e17,
+//!   where the beta continued fraction passes its cap of a million steps.
+//!   Just off `x = 1/2` the error can be larger than at it: 8.1e-11 at
+//!   `a = b = 1e10`, `x = 0.4999999965`. The gamma series near the mean
+//!   takes a number of steps growing like `sqrt(a)`, passes the cap
+//!   between shapes of 1e10 and 2e10, and returns NaN there and above.
+//!   Temme's uniform asymptotic expansions are the usual remedy for both.
+//!   A binomial or negative binomial near its mean uses the same beta
+//!   function with shapes near its counts, so these limits apply to them
+//!   (NaN at the mean with 1e18 trials).
+//! - Huge trial counts and rates: [`Binomial`] and [`BinomialLogit`] return
+//!   NaN everywhere from about `n = 1e155`, where `n^2` overflows, and far
+//!   from the mean their partials can overflow before that (the logit
+//!   partial at `n = 1e150`, `eta = 365`). [`PoissonLog`] with a rate that
+//!   overflows (`eta` above about 709.8) is `-inf` or NaN at a finite count
+//!   rather than its finite logarithm.
+//! - The ends of the floating-point range more generally: arguments whose
+//!   ratios or products overflow or underflow can give an infinite or NaN
+//!   partial, or an endpoint value, where the answer is representable.
+//!   Known cases: a negative binomial with `mu = 1e-305` and `phi = 1e20`
+//!   (`lcdf` 0, its partials 0); shapes near 1e-308 (`Gamma` at
+//!   `alpha = 1e-310` gives a `-inf` shape partial, and the half Student's
+//!   t at `nu = 1e-308` an infinite one); a half Student's t with `nu`
+//!   near 1e308, where `t^2 / (nu + t^2)` underflows and the `lcdf` drops
+//!   to `-inf` just above `x = 1e-8`, or with `x / sigma` overflowing
+//!   (`x = 1e200`, `sigma = 1e-200`), treated as infinite; and the far
+//!   Student's t term at `nu = 1e-18`, whose logarithm cancels to 0.
+//!
+//! The partials with respect to the variable (`x`, a rate or a count
+//! parameter) are formed from the logarithm of the derivative with respect
+//! to `ln x`, so `a / x` at `x = 1e-310` does not overflow and `x f / Q`
+//! does not underflow where the partial itself is representable.
+//!
+//! Timings near the mean, from a probe that is not committed and run
+//! while other work shared the machine (contended: two runs differed by up
+//! to 8x): the gamma functions took 0.07 ms at a shape of 1e6 and 2.6 ms at
+//! 1e10, and the beta function at `a = b` 0.05 ms at 1e6 and 4 ms at 1e12,
+//! in the slower run. Treat these as orders of magnitude, not benchmarks.
 //!
 //! # Arguments and broadcasting
 //!
@@ -154,6 +296,7 @@
 mod arg;
 mod continuous;
 mod discrete;
+mod incomplete;
 mod positive;
 pub(crate) mod special;
 
