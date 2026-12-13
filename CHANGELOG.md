@@ -8,6 +8,19 @@ versioning while the public API is stabilized.
 
 ### Added
 
+- `rustmc_core::modeling::dist`, univariate distributions for log densities written
+  over `ad::Real`: Normal, StudentT, Cauchy, Laplace, Logistic, Gumbel, SkewNormal,
+  HalfNormal, HalfCauchy, HalfStudentT, Exponential, Gamma, InverseGamma, Weibull,
+  LogNormal, Beta and Uniform. Each has `lpdf` and a seeded `sample`; those whose
+  distribution function needs no incomplete gamma or beta function also have `lcdf`
+  and `lccdf`, for censored data. Arguments can be `R`, `f64` or slices of either,
+  broadcast against each other, and a log density over many elements is one tape node
+  with analytic partials. Normalizing constants are always included. Values match
+  mpmath to within 1e-14 at typical and tail points, apart from three inputs that are
+  ill-conditioned (documented in the module); partials pass finite-difference checks,
+  draws pass seeded moment and Kolmogorov-Smirnov tests, and NUTS fits of a normal
+  mean, a normal scale with an inverse-gamma prior and right-censored exponential data
+  match their exact posteriors (`rust_core/tests/dist_sampler.rs`).
 - `rustmc_core::ad`, reverse-mode automatic differentiation for log densities written
   as ordinary Rust. Write the density once, generic over `ad::Real`; evaluate it with
   `f64` for a value, or with `ad::Var` on an `ad::Tape` (`Tape::gradient`,
