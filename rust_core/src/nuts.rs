@@ -259,9 +259,10 @@ pub(crate) fn run_chain_reporting_metric(
 /// and gradient there, its metric, step size and warmup adapter, and the
 /// buffers tree building reuses.
 ///
-/// [`run_chain_reporting_metric`] drives one of these for a whole chain. Its
-/// transitions can also be run one at a time by a caller that interleaves
-/// them with other work.
+/// [`run_chain_reporting_metric`] drives one of these for a whole chain; the
+/// compound sampler in [`crate::kernels`] drives one per NUTS block, a
+/// transition at a time, against the block's conditional target. Both run the
+/// same transitions: this is the only NUTS implementation.
 pub(crate) struct NutsChain {
     mass: MassMatrix,
     adapter: Option<WarmupAdapter>,
@@ -351,10 +352,27 @@ impl NutsChain {
         self.mass
     }
 
+    /// Move the chain to `q` and evaluate the target there, for a caller
+    /// whose target has changed since the last transition (a block's
+    /// conditional target, after another block moved). Returns the log
+    /// density at `q` as the evaluator reports it.
+    pub(crate) fn move_to(
+        &mut self,
+        graph: &Graph,
+        evaluator: &mut impl GradientEvaluator,
+        q: &[f64],
+    ) -> f64 {
+        self.current.q.copy_from_slice(q);
+        evaluator.compute(graph, &self.current.q);
+        self.current.grad.copy_from_slice(evaluator.gradient());
+        self.current.logp = evaluator.log_density();
+        self.current.logp
+    }
+
     /// Run transition `iter` (warmup while `iter < num_warmup`), adapting
     /// after it during warmup. `None` when the evaluator has failed before
-    /// the transition or while building its trajectory; the chain then must
-    /// not continue.
+    /// or during the transition, warmup's step-size search included; the
+    /// chain then must not continue.
     pub(crate) fn transition(
         &mut self,
         graph: &Graph,
@@ -411,6 +429,10 @@ impl NutsChain {
                 rng,
                 &mut self.scratch,
             );
+        }
+        // The adapter's step-size search can evaluate the target too.
+        if evaluator.has_failed() {
+            return None;
         }
 
         Some(TransitionStats {

@@ -26,6 +26,7 @@ pub mod graph;
 pub mod hierarchical;
 pub mod hmc;
 pub mod hurdle;
+pub mod kernels;
 pub mod mass_matrix;
 pub mod model;
 pub mod modeling;
