@@ -28,6 +28,7 @@ pub mod hmc;
 pub mod hurdle;
 pub mod mass_matrix;
 pub mod model;
+pub mod modeling;
 mod negative_binomial;
 mod numerics;
 pub mod nuts;
