@@ -8,6 +8,17 @@ versioning while the public API is stabilized.
 
 ### Added
 
+- **Pareto-smoothed importance sampling.** `rustmc_core::psis` smooths log importance
+  ratios as ArviZ 0.16's `psislw` does (Vehtari, Simpson, Gelman, Yao and Gabry, 2024).
+  `psis()` fits a generalized Pareto distribution to the largest ratios with the Zhang
+  and Stephens estimator and the weakly informative prior that loo and ArviZ use,
+  replaces them with the fit's quantiles at `(i - 1/2) / M` as loo and ArviZ do, and
+  returns the smoothed weights, the shape estimate k-hat, and `TailFit`, which says why
+  there is no k-hat when there is none: no tail above the cutoff, fewer than five
+  ratios in it, or a failed fit. `pareto_k_threshold()` gives `min(1 - 1/log10(S), 0.7)`
+  for more than 10 draws and 0 for 10 or fewer. Reference tests match ArviZ 0.16.0 on
+  NumPy 1.26.4 to 1e-10 (1e-9 for two k-hat values), including ratios tied at the
+  cutoff. This is Rust only.
 - **Compound samplers in Rust (`rustmc_core::kernels`).** One chain can now update
   different blocks of a custom `LogDensity` with different kernels: NUTS or HMC on some
   coordinates, exact Gibbs draws on others, slice, random-walk Metropolis or elliptical
