@@ -279,6 +279,120 @@ UNIFORM_POINTS = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Discrete distributions. Rows are the counts first (k, then n where there
+# is one), then the real parameters, then the value.
+# ---------------------------------------------------------------------------
+
+
+def log_choose(n, k):
+    n, k = m(n), m(k)
+    return mp.loggamma(n + 1) - mp.loggamma(k + 1) - mp.loggamma(n - k + 1)
+
+
+def xlogy(x, y):
+    """x ln y, with 0 ln 0 = 0."""
+    return m(0) if x == 0 else m(x) * mp.log(y)
+
+
+def bernoulli_lpmf(k, p):
+    return mp.log(p) if k == 1 else mp.log1p(-m(p))
+
+
+def bernoulli_logit_lpmf(k, eta):
+    eta = m(eta)
+    return -mp.log1p(mp.exp(-eta)) if k == 1 else -mp.log1p(mp.exp(eta))
+
+
+def binomial_lpmf(k, n, p):
+    return log_choose(n, k) + xlogy(k, m(p)) + xlogy(n - k, 1 - m(p))
+
+
+def binomial_logit_lpmf(k, n, eta):
+    eta = m(eta)
+    p, q = 1 / (1 + mp.exp(-eta)), 1 / (1 + mp.exp(eta))
+    return log_choose(n, k) + xlogy(k, p) + xlogy(n - k, q)
+
+
+def poisson_lpmf(k, lam):
+    return xlogy(k, m(lam)) - lam - mp.loggamma(m(k) + 1)
+
+
+def poisson_log_lpmf(k, eta):
+    return m(k) * eta - mp.exp(eta) - mp.loggamma(m(k) + 1)
+
+
+def negative_binomial_lpmf(k, mu, phi):
+    k, mu, phi = m(k), m(mu), m(phi)
+    return (mp.loggamma(k + phi) - mp.loggamma(phi) - mp.loggamma(k + 1)
+            + phi * mp.log(phi / (mu + phi)) + xlogy(k, mu / (mu + phi)))
+
+
+def log_beta(a, b):
+    return mp.loggamma(a) + mp.loggamma(b) - mp.loggamma(m(a) + b)
+
+
+def beta_binomial_lpmf(k, n, a, b):
+    k, n, a, b = m(k), m(n), m(a), m(b)
+    return log_choose(n, k) + log_beta(k + a, n - k + b) - log_beta(a, b)
+
+
+def geometric_lpmf(k, p):
+    return mp.log(p) + xlogy(k, 1 - m(p))
+
+
+def geometric_tails(k, p):
+    survival = (1 - m(p)) ** (m(k) + 1)
+    return 1 - survival, survival
+
+
+def bernoulli_tails(k, p):
+    # P(K <= k) for k = 0 is 1 - p; P(K > 0) = p.
+    return 1 - m(p), m(p)
+
+
+def bernoulli_logit_tails(k, eta):
+    eta = m(eta)
+    return 1 / (1 + mp.exp(eta)), 1 / (1 + mp.exp(-eta))
+
+
+BERNOULLI_POINTS = [(0, 0.3), (1, 0.3), (1, 1e-12), (0, 1e-12), (1, 0.999999), (0, 0.5)]
+BERNOULLI_LOGIT_POINTS = [(0, 0.3), (1, 0.3), (1, -40.0), (0, 40.0), (1, 40.0), (0, -800.0), (1, 800.0)]
+BINOMIAL_POINTS = [
+    # (k, n, p)
+    (3, 10, 0.3), (0, 10, 0.3), (10, 10, 0.3), (0, 5, 0.0), (5, 5, 1.0), (500000, 1000000, 0.5),
+    (499000, 1000000, 0.5), (1, 1000, 1e-6), (999, 1000, 0.999999), (7, 40, 0.01), (0, 1000000, 1e-7),
+]
+BINOMIAL_LOGIT_POINTS = [
+    # (k, n, eta)
+    (3, 10, -0.8), (0, 10, 2.0), (10, 10, 2.0), (500000, 1000000, 0.0), (1, 1000, -14.0),
+    (999, 1000, 14.0), (2, 5, 40.0), (2, 5, -800.0), (0, 7, -800.0),
+]
+POISSON_POINTS = [
+    # (k, lambda)
+    (0, 1.0), (3, 2.5), (15, 15.0), (16, 15.0), (1000000, 1000000.0), (1001000, 1000000.0),
+    (0, 1e-300), (5, 1e-10), (100, 3.0), (0, 0.0), (2, 1e-200), (40, 1e3),
+]
+POISSON_LOG_POINTS = [
+    # (k, eta)
+    (0, 0.0), (3, 0.9), (15, 2.70805020110221), (1000000, 13.815510557964274), (5, -30.0),
+    (2, -800.0), (0, -800.0), (100, 1.0), (40, 7.0),
+]
+NEGATIVE_BINOMIAL_POINTS = [
+    # (k, mu, phi)
+    (0, 2.0, 1.0), (3, 2.0, 0.5), (10, 3.5, 7.0), (1000, 1000.0, 1e6), (1000, 1e3, 1e-3),
+    (0, 1e-8, 2.0), (50, 3.0, 1e12), (100000, 99000.0, 50.0), (5, 1e6, 0.1), (2, 1e-3, 1e-3),
+]
+BETA_BINOMIAL_POINTS = [
+    # (k, n, alpha, beta)
+    (3, 10, 2.0, 3.0), (0, 10, 0.5, 0.5), (10, 10, 0.5, 0.5), (500, 1000, 1e6, 1e6),
+    (1, 1000, 1e-3, 2.0), (40, 100, 30.0, 70.0), (0, 0, 2.0, 3.0), (7, 7, 1e4, 1.0),
+    (900, 1000, 1e6, 1e6), (20, 100, 20.0, 30.0), (15, 40, 1e3, 2e3), (300, 1000, 50.0, 100.0),
+    (50000, 100000, 1e5, 1e5), (300000, 1000000, 3.0, 7.0), (3, 50, 16.0, 1e8),
+]
+GEOMETRIC_POINTS = [(0, 0.3), (5, 0.3), (0, 1.0), (1000, 1e-3), (3, 1e-12), (50, 0.9), (10**7, 1e-6)]
+
+
 def location_cdf_rows(tails_of, extra_points=None):
     rows_c, rows_s = [], []
     for z in CDF_Z:
@@ -399,6 +513,28 @@ def tables():
         s.append(p + (ls,))
     add("UNIFORM_LCDF", c)
     add("UNIFORM_LCCDF", s)
+    add("BERNOULLI_LPMF", [p + (bernoulli_lpmf(*p),) for p in BERNOULLI_POINTS])
+    add("BERNOULLI_LCDF", [p + (mp.log(bernoulli_tails(*p)[0]),) for p in BERNOULLI_POINTS if p[0] == 0])
+    add("BERNOULLI_LCCDF", [p + (mp.log(bernoulli_tails(*p)[1]),) for p in BERNOULLI_POINTS if p[0] == 0])
+    add("BERNOULLI_LOGIT_LPMF", [p + (bernoulli_logit_lpmf(*p),) for p in BERNOULLI_LOGIT_POINTS])
+    add("BERNOULLI_LOGIT_LCDF",
+        [p + (mp.log(bernoulli_logit_tails(*p)[0]),) for p in BERNOULLI_LOGIT_POINTS if p[0] == 0])
+    add("BERNOULLI_LOGIT_LCCDF",
+        [p + (mp.log(bernoulli_logit_tails(*p)[1]),) for p in BERNOULLI_LOGIT_POINTS if p[0] == 0])
+    add("BINOMIAL_LPMF", [p + (binomial_lpmf(*p),) for p in BINOMIAL_POINTS])
+    add("BINOMIAL_LOGIT_LPMF", [p + (binomial_logit_lpmf(*p),) for p in BINOMIAL_LOGIT_POINTS])
+    add("POISSON_LPMF", [p + (poisson_lpmf(*p),) for p in POISSON_POINTS])
+    add("POISSON_LOG_LPMF", [p + (poisson_log_lpmf(*p),) for p in POISSON_LOG_POINTS])
+    add("NEGATIVE_BINOMIAL_LPMF", [p + (negative_binomial_lpmf(*p),) for p in NEGATIVE_BINOMIAL_POINTS])
+    add("BETA_BINOMIAL_LPMF", [p + (beta_binomial_lpmf(*p),) for p in BETA_BINOMIAL_POINTS])
+    add("GEOMETRIC_LPMF", [p + (geometric_lpmf(*p),) for p in GEOMETRIC_POINTS])
+    c, s = [], []
+    for p in GEOMETRIC_POINTS:
+        lc, ls = log_from_tails(*geometric_tails(*p))
+        c.append(p + (lc,))
+        s.append(p + (ls,))
+    add("GEOMETRIC_LCDF", c)
+    add("GEOMETRIC_LCCDF", [r for r in s if r[1] < 1.0])
     return t
 
 
@@ -407,10 +543,14 @@ def tables():
 # ---------------------------------------------------------------------------
 
 
+DISCRETE = {"BERNOULLI", "BERNOULLI_LOGIT", "BINOMIAL", "BINOMIAL_LOGIT", "POISSON", "POISSON_LOG",
+            "NEGATIVE_BINOMIAL", "BETA_BINOMIAL", "GEOMETRIC"}
+
+
 def scipy_value(name, row):
     a = row[:-1]
     kind = name.rsplit("_", 1)[1]
-    method = {"LPDF": "logpdf", "LCDF": "logcdf", "LCCDF": "logsf"}[kind]
+    method = {"LPDF": "logpdf", "LPMF": "logpdf", "LCDF": "logcdf", "LCCDF": "logsf"}[kind]
     base = name.rsplit("_", 1)[0]
     x = a[0]
     if base == "NORMAL":
@@ -447,8 +587,32 @@ def scipy_value(name, row):
         d = st.beta(a[1], a[2])
     elif base == "UNIFORM":
         d = st.uniform(a[1], a[2] - a[1])
+    elif base == "BERNOULLI":
+        d = st.bernoulli(a[1])
+    elif base == "BERNOULLI_LOGIT":
+        d = st.bernoulli(1 / (1 + math.exp(-a[1]))) if abs(a[1]) < 700 else None
+        if d is None:
+            return None
+    elif base == "BINOMIAL":
+        d = st.binom(a[1], a[2])
+    elif base == "BINOMIAL_LOGIT":
+        if abs(a[2]) > 700:
+            return None
+        d = st.binom(a[1], 1 / (1 + math.exp(-a[2])))
+    elif base == "POISSON":
+        d = st.poisson(a[1])
+    elif base == "POISSON_LOG":
+        d = st.poisson(math.exp(a[1]))
+    elif base == "NEGATIVE_BINOMIAL":
+        d = st.nbinom(a[2], a[2] / (a[1] + a[2]))
+    elif base == "BETA_BINOMIAL":
+        d = st.betabinom(a[1], a[2], a[3])
+    elif base == "GEOMETRIC":
+        d = st.geom(a[1])
+        x = a[0] + 1
     else:
         return None
+    method = method.replace("logpdf", "logpmf") if base in DISCRETE else method
     with np.errstate(all="ignore"):
         return float(getattr(d, method)(x))
 

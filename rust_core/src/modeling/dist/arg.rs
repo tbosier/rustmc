@@ -122,9 +122,12 @@ impl<R: Real, const N: usize> Arg<R, Const> for &[f64; N] {
 /// Counts a discrete distribution accepts: one count or a slice of them, as
 /// unsigned or signed integers or as `f64`.
 ///
-/// A count that is negative, not a whole number, or above `2^53` (the
-/// largest an `f64` holds exactly) is outside every support here, and its
-/// log mass is `-inf`. Counts are data: nothing is recorded for them.
+/// A count that is negative or not a whole number is outside every support
+/// here, and its log mass is `-inf`. So is an integer count above `2^53`
+/// (the largest an `f64` holds exactly), which the conversion would round.
+/// An `f64` count is taken as given: every `f64` above `2^53` is a whole
+/// number, and the distributions treat it as one. Counts are data: nothing
+/// is recorded for them.
 pub trait Counts: sealed::SealedCounts {
     /// The number of counts, or `None` for a single count broadcast to
     /// every element.
@@ -136,23 +139,23 @@ pub trait Counts: sealed::SealedCounts {
 }
 
 /// Above this a count is not held exactly by an `f64`.
-const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
+const MAX_EXACT: u64 = 1 << 53;
 
+// The bound is checked on the integer: converted first, 2^53 + 1 would
+// round to 2^53 and pass.
 fn exact_unsigned(c: u64) -> f64 {
-    let v = c as f64;
-    if v > MAX_EXACT {
+    if c > MAX_EXACT {
         f64::NAN
     } else {
-        v
+        c as f64
     }
 }
 
 fn exact_signed(c: i64) -> f64 {
-    let v = c as f64;
-    if v.abs() > MAX_EXACT {
+    if c.unsigned_abs() > MAX_EXACT {
         f64::NAN
     } else {
-        v
+        c as f64
     }
 }
 
