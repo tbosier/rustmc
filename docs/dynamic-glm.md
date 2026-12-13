@@ -132,7 +132,10 @@ assert np.array_equal(
 ```
 
 The versioned JSON artifact validates posterior dimensions, finite coefficient and
-state values, chain/draw counts, and observations. It retains all paired posterior
+state values, chain/draw counts, and observations. It records the fit's seed, so a
+restored fit's `forecast()` without a seed draws what the original's does in the same
+release. An artifact saved by 0.16.0 has a seed too, so after loading its default
+forecast follows the current rule rather than 0.16.0's fixed `seed=43`. It retains all paired posterior
 draws and missing observations, but not training exog/exposure. Future designs and
 exposures are supplied explicitly. `to_arviz()` exports named posterior draws and
 observations. These artifacts resume forecasting; they do not resume an ESS chain.

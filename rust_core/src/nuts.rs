@@ -240,120 +240,214 @@ pub(crate) fn run_chain_reporting_metric(
 ) -> (ChainResult, MassMatrix) {
     // Every caller has validated the configuration it was built from.
     debug_assert_eq!(config.validate(), Ok(()));
-    let dim = graph.param_count;
     let total_iters = config.num_warmup + config.num_draws;
-
-    let q = init;
     let mut recorder = ChainRecorder::new(config.num_warmup, config.num_draws, progress);
-
-    let mut scratch = vec![0.0f64; dim];
-    let mut pool = PointPool::new(dim);
-
-    // Windowed warmup: step-size-only buffers around doubling
-    // metric-estimation windows; see `adaptation::WarmupSchedule`.
-    let (mut mass, mut adapter, mut step_size) = match frozen {
-        Some(frozen) => {
-            debug_assert_eq!(frozen.dim(), dim);
-            (frozen.mass.clone(), None, frozen.step_size)
-        }
-        None => {
-            let mass = MassMatrix::identity(graph);
-            let (adapter, step_size) = WarmupAdapter::start(
-                graph,
-                config.num_warmup,
-                config.target_accept,
-                config.step_size,
-                config.metric,
-                evaluator,
-                &q,
-                &mass,
-                rng,
-                &mut scratch,
-            );
-            (mass, Some(adapter), step_size)
-        }
-    };
-
-    // Compute initial state
-    evaluator.compute(graph, &q);
-    let mut current = PhasePoint {
-        q: q.clone(),
-        p: vec![0.0; dim],
-        grad: evaluator.gradient().to_vec(),
-        logp: evaluator.log_density(),
-    };
-
+    let mut chain = NutsChain::start(graph, config, rng, init, evaluator, frozen);
     for iter in 0..total_iters {
-        if evaluator.has_failed() {
+        let Some(stats) = chain.transition(graph, evaluator, rng, iter) else {
             break;
+        };
+        // NUTS's acceptance rate is the mean acceptance statistic.
+        let accept_stat = stats.accept_prob;
+        recorder.record(chain.position(), stats, accept_stat);
+    }
+    let step_size = chain.step_size();
+    (recorder.finish(step_size), chain.into_metric())
+}
+
+/// One NUTS chain's state between transitions: its position with the density
+/// and gradient there, its metric, step size and warmup adapter, and the
+/// buffers tree building reuses.
+///
+/// [`run_chain_reporting_metric`] drives one of these for a whole chain; the
+/// compound sampler in [`crate::kernels`] drives one per NUTS block, a
+/// transition at a time, against the block's conditional target. Both run the
+/// same transitions: this is the only NUTS implementation.
+pub(crate) struct NutsChain {
+    mass: MassMatrix,
+    adapter: Option<WarmupAdapter>,
+    step_size: f64,
+    num_warmup: usize,
+    max_tree_depth: usize,
+    scratch: Vec<f64>,
+    pool: PointPool,
+    current: PhasePoint,
+}
+
+impl NutsChain {
+    /// A chain at `init`: the unit metric (or `frozen`'s), and the step size
+    /// of its first transition, which a search may find. Evaluates the target
+    /// at `init`.
+    pub(crate) fn start(
+        graph: &Graph,
+        config: &NutsConfig,
+        rng: &mut ChaCha8Rng,
+        init: Vec<f64>,
+        evaluator: &mut impl GradientEvaluator,
+        frozen: Option<&FrozenAdaptation>,
+    ) -> Self {
+        let dim = graph.param_count;
+        let q = init;
+        let mut scratch = vec![0.0f64; dim];
+        let pool = PointPool::new(dim);
+
+        // Windowed warmup: step-size-only buffers around doubling
+        // metric-estimation windows; see `adaptation::WarmupSchedule`.
+        let (mass, adapter, step_size) = match frozen {
+            Some(frozen) => {
+                debug_assert_eq!(frozen.dim(), dim);
+                (frozen.mass.clone(), None, frozen.step_size)
+            }
+            None => {
+                let mass = MassMatrix::identity(graph);
+                let (adapter, step_size) = WarmupAdapter::start(
+                    graph,
+                    config.num_warmup,
+                    config.target_accept,
+                    config.step_size,
+                    config.metric,
+                    evaluator,
+                    &q,
+                    &mass,
+                    rng,
+                    &mut scratch,
+                );
+                (mass, Some(adapter), step_size)
+            }
+        };
+
+        // Compute initial state
+        evaluator.compute(graph, &q);
+        let current = PhasePoint {
+            q,
+            p: vec![0.0; dim],
+            grad: evaluator.gradient().to_vec(),
+            logp: evaluator.log_density(),
+        };
+        Self {
+            mass,
+            adapter,
+            step_size,
+            num_warmup: config.num_warmup,
+            max_tree_depth: config.max_tree_depth,
+            scratch,
+            pool,
+            current,
         }
-        let is_warmup = iter < config.num_warmup;
-        let step_size_used = step_size;
+    }
+
+    /// The chain's current position.
+    pub(crate) fn position(&self) -> &[f64] {
+        &self.current.q
+    }
+
+    /// The step size the next transition takes; after warmup, the adapted
+    /// one.
+    pub(crate) fn step_size(&self) -> f64 {
+        self.step_size
+    }
+
+    /// The metric the chain samples with.
+    pub(crate) fn into_metric(self) -> MassMatrix {
+        self.mass
+    }
+
+    /// Move the chain to `q` and evaluate the target there, for a caller
+    /// whose target has changed since the last transition (a block's
+    /// conditional target, after another block moved). Returns the log
+    /// density at `q` as the evaluator reports it.
+    pub(crate) fn move_to(
+        &mut self,
+        graph: &Graph,
+        evaluator: &mut impl GradientEvaluator,
+        q: &[f64],
+    ) -> f64 {
+        self.current.q.copy_from_slice(q);
+        evaluator.compute(graph, &self.current.q);
+        self.current.grad.copy_from_slice(evaluator.gradient());
+        self.current.logp = evaluator.log_density();
+        self.current.logp
+    }
+
+    /// Run transition `iter` (warmup while `iter < num_warmup`), adapting
+    /// after it during warmup. `None` when the evaluator has failed before
+    /// or during the transition, warmup's step-size search included; the
+    /// chain then must not continue.
+    pub(crate) fn transition(
+        &mut self,
+        graph: &Graph,
+        evaluator: &mut impl GradientEvaluator,
+        rng: &mut ChaCha8Rng,
+        iter: usize,
+    ) -> Option<TransitionStats> {
+        if evaluator.has_failed() {
+            return None;
+        }
+        let is_warmup = iter < self.num_warmup;
+        let step_size_used = self.step_size;
         #[cfg(feature = "fault-injection")]
         let step_size_used = crate::fault_injection::begin_transition(step_size_used, is_warmup);
 
-        mass.sample_momentum_into(rng, &mut current.p, &mut scratch);
+        self.mass
+            .sample_momentum_into(rng, &mut self.current.p, &mut self.scratch);
 
-        let h0 = current.energy(&mass, &mut scratch);
+        let h0 = self.current.energy(&self.mass, &mut self.scratch);
 
         // Build the NUTS tree
         let (proposal, tree_stats) = build_tree_iterative(
             graph,
             evaluator,
-            &current,
+            &self.current,
             step_size_used,
-            &mass,
+            &self.mass,
             h0,
-            config.max_tree_depth,
+            self.max_tree_depth,
             rng,
-            &mut scratch,
-            &mut pool,
+            &mut self.scratch,
+            &mut self.pool,
         );
 
         if evaluator.has_failed() {
-            break;
+            return None;
         }
 
         // Multinomial weighting handles candidate selection internally.  A
         // divergence terminates trajectory construction, but does not
         // invalidate a candidate selected from the valid trajectory prefix.
-        update_current(&mut current, &proposal);
-        pool.give(proposal);
+        update_current(&mut self.current, &proposal);
+        self.pool.give(proposal);
 
         let accept_stat = tree_stats.mean_accept_prob;
-        if let (true, Some(adapter)) = (is_warmup, adapter.as_mut()) {
-            step_size = adapter.after_transition(
+        if let (true, Some(adapter)) = (is_warmup, self.adapter.as_mut()) {
+            self.step_size = adapter.after_transition(
                 iter,
                 accept_stat,
-                &current.q,
+                &self.current.q,
                 graph,
                 evaluator,
-                &mut mass,
+                &mut self.mass,
                 rng,
-                &mut scratch,
+                &mut self.scratch,
             );
         }
+        // The adapter's step-size search can evaluate the target too.
+        if evaluator.has_failed() {
+            return None;
+        }
 
-        // NUTS's acceptance rate is the mean acceptance statistic.
-        recorder.record(
-            &current.q,
-            TransitionStats {
-                is_warmup,
-                accepted: !tree_stats.diverging,
-                accept_prob: accept_stat,
-                energy_error: tree_stats.energy_error,
-                energy: tree_stats.energy,
-                divergent: tree_stats.diverging,
-                step_size: step_size_used,
-                num_leapfrog_steps: tree_stats.n_leapfrog,
-                tree_depth: Some(tree_stats.tree_depth),
-                termination: Some(tree_stats.termination),
-            },
-            accept_stat,
-        );
+        Some(TransitionStats {
+            is_warmup,
+            accepted: !tree_stats.diverging,
+            accept_prob: accept_stat,
+            energy_error: tree_stats.energy_error,
+            energy: tree_stats.energy,
+            divergent: tree_stats.diverging,
+            step_size: step_size_used,
+            num_leapfrog_steps: tree_stats.n_leapfrog,
+            tree_depth: Some(tree_stats.tree_depth),
+            termination: Some(tree_stats.termination),
+        })
     }
-
-    (recorder.finish(step_size), mass)
 }
 
 struct TreeStats {

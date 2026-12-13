@@ -19,6 +19,244 @@ versioning while the public API is stabilized.
   for more than 10 draws and 0 for 10 or fewer. Reference tests match ArviZ 0.16.0 on
   NumPy 1.26.4 to 1e-10 (1e-9 for two k-hat values), including ratios tied at the
   cutoff. This is Rust only.
+- **Compound samplers in Rust (`rustmc_core::kernels`).** One chain can now update
+  different blocks of a custom `LogDensity` with different kernels: NUTS or HMC on some
+  coordinates, exact Gibbs draws on others, slice, random-walk Metropolis or elliptical
+  slice on the rest. `CompoundSampler::new(&target).block(indices, kernel)` assigns
+  disjoint blocks that must cover every coordinate, and one sweep runs every kernel once,
+  in the order added or in a fresh random order each sweep. Warmup is counted in sweeps
+  and ends for every kernel at the same sweep; each kernel adapts its own settings. A
+  `Gibbs` kernel takes a closure that receives the whole unconstrained state and the
+  chain's RNG and writes the block's new unconstrained values; its documentation spells
+  out that transforms and exactness are the caller's responsibility, and it evaluates
+  the target once at the values written so a draw outside the support stops the fit.
+  The output buffer arrives filled with NaN, so a value the closure forgets to write
+  stops the fit instead of keeping the old one.
+  Every kernel sees the same support: a point with a non-finite density or any
+  non-finite gradient element is outside it, as for the whole-vector samplers. Chains
+  run in parallel with the same per-chain seeding as `sample_target`, so draws do not
+  depend on the thread count as long as kernels and Gibbs closures take their random
+  numbers only from the generator they are passed. `CompoundResult` reports R-hat, ESS
+  and MCSE through `diagnostics::compute_diagnostics`, keeps every transition per kernel
+  (acceptance, divergences, step size, evaluations, and the full NUTS or HMC record with
+  tree depth), and gives fit warnings with each NUTS or HMC block's divergence and
+  tree-depth checks named by block. E-BFMI is not reported for a Hamiltonian block that
+  shares the target with other kernels, since they change its energy between its
+  transitions. It converts to a `SampleResult`: a single NUTS or HMC block over every
+  coordinate keeps its records, and a fit with several blocks gets one summary record
+  per sweep, divergent when any Hamiltonian block diverged, with energy and step size
+  left NaN, so the converted result's warnings still report divergences.
+  `CompoundResult::warnings` says more, naming the block of each check. Your own type
+  can own a block if it implements the `Kernel` trait and is `Clone + Sync + 'static`.
+  Rust only; the Python bindings do not expose it yet.
+- The NUTS and HMC blocks run the crate's only NUTS and HMC code. The chain loops in
+  `nuts.rs` and `hmc.rs` now drive a per-transition state (`NutsChain`, `HmcChain`)
+  that the blocks drive too. Seeded draws do not change: 48 seeded NUTS and HMC fits
+  (graph and custom targets, every metric kind, warmups from 20 to 500, a fixed and a
+  searched step size) and both experimental frozen and adapted fits give the same draws
+  and transition records to the bit before and after. The ignored test
+  `tests/sampler_fingerprints.rs` prints those fingerprints, and its module doc says how
+  to compare two revisions. A transition now also stops when the target fails during
+  warmup's step-size search, not only during the trajectory; this only changes fits
+  that already fail.
+
+### Tests
+
+- `tests/kernels_exactness.rs` holds compound fits to the exactness gate's moment checks
+  (4 MCSE on each mean and variance, bulk ESS at least 400, no divergences), at the
+  default settings except where noted. A normal model with unknown mean and variance
+  under the normal-inverse-gamma prior, sampled as `(mu, log sigma^2)`, passes with NUTS
+  on both, NUTS on the mean and an exact Gibbs draw of the log variance, slice on both,
+  Gibbs on both in random order, elliptical slice and Gibbs, random walk and slice, and
+  HMC on both (with 3 leapfrog steps; longer fixed paths resonate on this posterior: 7
+  steps gave a bulk ESS of 32), against the exact Student-t and inverse-gamma moments. A two-level
+  Gaussian hierarchy passes with exact Gibbs or elliptical slice updates of the group
+  effects and NUTS or slice on the hyperparameters (elliptical slice with NUTS at a
+  target acceptance of 0.95 and 5000 draws, since at the defaults it diverged and fell
+  short of the ESS floor), against moments from quadrature over the log scale that a
+  whole-vector NUTS fit also matches. NUTS on half of the 50-dimensional correlated
+  Gaussian and an exact block Gibbs update of the other half pass the full existing
+  gate, squared norm included, at one seed, as does elliptical slice with a dense prior
+  factor on a 6-dimensional correlated Gaussian. Slice draws on two plateaus match the
+  exact moments with a log density offset of 0 and of -1e16; the slice test used to
+  compare `log f(x)` with `log f(x0) + log u`, which rounds at that offset and put 27%
+  of the mass on the lower plateau instead of 11.9%. Elliptical slice passes the same
+  plateau check at both offsets; it now hands the slice test the likelihood relative to
+  the current point, where adding the prior term to a density near -1e16 had rounded the
+  slice level (15.7 MCSE off on the mean). Over 200 seeds for each
+  normal-inverse-gamma and hierarchy mix, a mix failed the gate on at most 2 fits:
+  random walk and slice on two (variance errors of 4.74 and 4.18 MCSE), Gibbs and NUTS
+  on the hierarchy on two (one divergence each), elliptical slice and NUTS on the
+  hierarchy on one (a variance error of 4.98 MCSE), and every other mix on none. The
+  average signed error over seeds stayed within 0.25 MCSE for every mix. Two wrong Gibbs
+  conditionals fail the gate on every seed: leaving out the log transform's Jacobian
+  (200 of 200 seeds, smallest error 11.9 MCSE at 1000 draws) and leaving out the prior's
+  term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
+  smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
+A forecast made without a seed now derives its seed from the fit's own seed. Before,
+every forecasting fit defaulted to `seed=43`, so two fits of one model drew the same
+forecast noise unless the caller passed a seed.
+
+### Breaking changes
+
+- **Forecasts made without a seed draw differently.** `forecast()` on
+  `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
+  `BayesianLocalLinearTrendFit`, `BayesianARFit`, `BayesianHurdleLogNormalFit`,
+  `BayesianHierarchicalMeanFit`, `BayesianRegressionFit`, `StructuralFit` and
+  `DynamicGLMFit` now defaults to `seed=None`, which uses the new
+  `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
+  by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
+  gives identical draws. An explicit seed draws exactly what it drew in 0.16.0, so
+  pass `seed=43` to reproduce a forecast made then without one.
+- `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
+  own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
+  `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
+  a seed, cells still use `forecast_cell_seed(seed, id, "forecast")`. Draws still do
+  not depend on `threads` or `chunk_size`.
+- `forecast_scenarios()` without a seed takes the fit's `default_forecast_seed` as
+  the base for its per-scenario seeds instead of 43. `ForecastSession.forecast()`
+  passes through to its fit, so it changes the same way.
+- A `StructuralFit` is saved as version 2 of the `rustmc.structural` artifact, which
+  records the fit seed and which 0.16.0 and earlier cannot load. Version 1 artifacts
+  still load. They have no seed, so their forecasts without a seed keep the old
+  default of 43, and they are saved again as version 1.
+- A `DynamicGLMFit` artifact saved by 0.16.0 already records its fit seed, so once
+  loaded it forecasts without a seed under the new rule, not with 43.
+- Rust struct literals of `structural::StructuralPosterior` need the new `seed`
+  field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
+  version 1 artifact).
+
+Graph-model prediction is unchanged: `FitResult.predict()`,
+`FitResult.posterior_predictive()`, `BatchResult.predict()` and
+`to_arviz(include_ppc=True)` still default to seed 42 whatever seed the fit used,
+because a graph fit and its artifact do not record that seed. `backtest()` still
+forecasts each fold with a seed derived from its own `seed` and the origin. Prior
+prediction, `naive_forecast()` and `ScenarioForecast.mixture()` keep their fixed
+defaults, since they have no fit seed to derive from.
+
+### Added
+
+- `default_forecast_seed`, a read-only property on every forecasting fit listed above:
+  the seed `forecast()` uses when none is passed.
+- `rustmc_core::seeding::default_forecast_seed` and its domain constant
+  `DEFAULT_FORECAST_SEED_DOMAIN` (`"FCST_DFT"`). Its values are pinned by tests and
+  fixed across releases.
+### Added
+
+- `rustmc_core::modeling::dist`, univariate distributions for log densities written
+  over `ad::Real`: Normal, StudentT, Cauchy, Laplace, Logistic, Gumbel, SkewNormal,
+  HalfNormal, HalfCauchy, HalfStudentT, Exponential, Gamma, InverseGamma, Weibull,
+  LogNormal, Beta and Uniform, and the discrete Bernoulli, BernoulliLogit, Binomial,
+  BinomialLogit, Poisson, PoissonLog, NegativeBinomial (mean and size), BetaBinomial
+  and Geometric. Each has `lpdf` or `lpmf` and a seeded `sample`. All but SkewNormal
+  and BetaBinomial also have `lcdf` and `lccdf`, for censored data; those built on the
+  regularized incomplete gamma and beta functions (StudentT, HalfStudentT, Gamma,
+  InverseGamma, Beta, Binomial, Poisson, NegativeBinomial and their variants) have
+  partials with respect to every real parameter, including shapes, degrees of freedom
+  and the negative binomial size, from forward-mode derivatives of the series and
+  continued fractions. Counts can be integers or `f64`. Arguments can be `R`, `f64` or slices of either,
+  broadcast against each other, and a log density over many elements is one tape node
+  with analytic partials. Normalizing constants are always included. Values match
+  mpmath to within 1e-14 at typical and tail points, apart from a few inputs that are
+  ill-conditioned or cancel, and the incomplete-function distribution functions, which
+  lose precision at the ends of the shape range: up to 3.5e-12 at the tested shapes
+  (a gamma shape of 0.01), progressively more below a shape of 1e-6 (3e-4 at 1e-12),
+  and at large shapes (1.3e-11 at `x = 1/2` and 8.1e-11 just off it at shapes of 1e10,
+  up to 4e-8 at 1e15 and 1e16), with the gamma series (below `x = a + 1`) NaN near the mean from a
+  shape of about 2e10 and the beta function from about 1e17, and with infinite or
+  endpoint results at some arguments near the ends of the floating-point range, all
+  measured and documented in the module;
+  partials match mpmath's numerical derivatives by their effect on the value (each
+  partial's error times the size of its argument, or 1 for an argument of 0, relative
+  to the largest such product; a partial
+  tiny next to the others can be off by more relative to itself, as the module
+  documents) and pass finite-difference checks,
+  draws pass seeded moment and Kolmogorov-Smirnov tests, and NUTS fits of normal
+  means, a normal scale with an inverse-gamma prior, right-censored exponential data,
+  gamma-Poisson rates and beta-binomial probabilities match their exact posteriors
+  (`rust_core/tests/dist_sampler.rs`).
+- `rustmc_core::ad`, reverse-mode automatic differentiation for log densities written
+  as ordinary Rust. Write the density once, generic over `ad::Real`; evaluate it with
+  `f64` for a value, or with `ad::Var` on an `ad::Tape` (`Tape::gradient`,
+  `ad::value_and_gradient`) for the value and its gradient. `Real::from_parts` records
+  a term whose value and partials you computed yourself as one node, so a vectorized
+  likelihood over thousands of rows can be one node whose parents are the parameters;
+  `ad::sum`, `ad::dot` and `ad::dot_rr` are built on it. `ad::check_gradient` compares
+  a gradient with finite differences. A density written this way can be sampled
+  today through a hand-written `target::LogDensity`, or through the `modeling` API
+  below. In code generic over `R: Real`, write `z * -0.5` rather than `-0.5 * z`,
+  because Rust cannot carry `f64 * R` from the trait to its users. On a 300-row
+  logistic regression and a Gaussian regression with an inferred scale, values and
+  gradients agree with the graph evaluator's to within 2e-14, relative to the larger
+  of 1 and the evaluator's magnitude (`rust_core/tests/ad_reference.rs`), and NUTS on
+  an `ad` density of the exactness gate's conjugate regression passes the gate
+  (`rust_core/tests/ad_sampler.rs`).
+- `rustmc_core::modeling`: write a model in Rust and fit it with NUTS. Implement
+  `modeling::Model` with one function generic over `ad::Real` that declares its
+  parameters through `modeling::Params` and returns the log prior plus the log
+  likelihood; `modeling::fit(model, config)` samples it and returns `NativeFit`, with
+  every parameter's draws on the constrained scale indexed (chain, draw, element), the
+  raw `SampleResult`, and summary, R-hat and ESS from `crate::diagnostics`. `Params`
+  declares `real`, `positive`, `lower`, `upper`, `bounded`, `vector`, `positive_vector`,
+  `bounded_vector`, `ordered`, `positive_ordered`, `simplex`, `unit_vector`,
+  `cholesky_corr`, `cholesky_cov` and `cov_matrix`, following Stan's transforms and
+  adding each log Jacobian itself (for `unit_vector`, which is not a bijection, Stan's
+  `-|y|^2 / 2` term instead). The simplex is the stick-breaking transform of Stan
+  2.36 and earlier; Stan 2.37 changed to a log-ratio transform, so its unconstrained
+  simplex coordinates differ from these. `NativeTarget` exposes a model as a
+  `target::LogDensity` for `sample_target`, with `constrain` and `unconstrain` between
+  the two scales. Each log Jacobian matches a finite-difference log determinant of its
+  transform (`rust_core/tests/modeling_transforms.rs`), and NUTS fits of models with
+  exactly known posteriors through every transform pass the exactness gate on their
+  constrained draws (`rust_core/tests/modeling_exactness.rs`); with a simplex or
+  correlation Jacobian term removed through the `fault-injection` feature the gate fails
+  (`rust_core/tests/modeling_power.rs`). Bounds are constants, not other parameters.
+- Internal special functions the `ad` module uses: erf, erfc and the scaled erfcx
+  (Cody's rational approximations), the standard normal distribution function, its
+  logarithm and that logarithm's derivative, trigamma, and a shifted log-sum-exp. At
+  the tested points they match mpmath to within 1e-15 relative for erf, erfc and the
+  normal functions, including `ln Φ(-40)` and its slope, and 3e-15 for trigamma. The
+  normal distribution function is not monotone to the last bit: adjacent arguments can
+  come out one ulp out of order, most often around x = 0.663, where it changes
+  approximation.
+
+### Fixed
+
+- `ln_gamma` (public as `rustmc_core::autodiff::ln_gamma`) returned infinity for
+  positive arguments below about 6e-307, where its value is ordinary but an
+  intermediate ratio overflowed, and NaN at infinity. It now returns the finite value
+  there and infinity at infinity. Results that were finite before are unchanged to the
+  bit, but results computed from the old infinities change: a Gamma log density with
+  shape below about 6e-307 is now finite where it was `-inf`, and so is anything
+  computed from it, such as its exponential or a total that includes it. The dynamic
+  GLM's negative-binomial log mass with dispersion below about 6e-307 is now finite
+  where the rest of its formula is (with dispersion 1e-310 and a log mean of -1000
+  another term still overflows, and it stays `-inf`). `ln_gamma` still returns
+  infinity from about 2.556e305, a little before its value leaves the range at about
+  2.560e305, on purpose: the Beta and Student-t densities subtract values of that size,
+  and a finite result there would be wrong by far more than the answer. The cost, as in
+  0.16.0, is that densities that use it directly are `-inf` there: a Gamma log density
+  with shape 2.558e305 at `raw = 0` is `-inf` where its value is about -1.796e308.
+- `numerics::digamma` lost the distance to the pole for negative arguments next to an
+  integer (38% low next to -1); its reflection now uses `tan(π(x - round(x)))`, which
+  is exact. Other negative arguments move too, by an amount that grows with `|x|`: up
+  to about 6e-13 of `max(1, |value|)` on (-50, 0) at least 0.01 from a pole, and
+  3.6e-10 at -1000000.1. Positive arguments take the same code path as before. The
+  graph evaluator never passes digamma a negative argument: it calls it with a Gamma
+  shape it has checked is positive and with Student-t degrees of freedom it has
+  checked are positive (returning `-inf` otherwise).
+- The derivative of `a^b` with respect to `a`, used by the graph's `Pow`, formed
+  `a^(b - 1)`. From 2^53 up, `b - 1` can round to an integer of the wrong parity,
+  which flipped the sign of the derivative for a negative base (`+b` instead of `-b`
+  at `a = -1`, `b = 2^53 + 2`, and the reverse at `b = -2^53`). Exponents of 2^53 or
+  more in magnitude now use `b (a^b / a)`. For a positive base this can move the
+  derivative by hundreds of ulp, mostly toward the right value: at `a = 1 + 2^-44`,
+  `b = 2^53 + 2` the old value was 404 ulp off and the new one is 1 ulp off. Not
+  always: at `b = 2^53` itself, where `b - 1` is exact, `a = 1 + 2^-51` moves from the
+  correctly rounded value to one ulp above it. Where `a^b` underflows, `a^b / a` is
+  far off, as `a^(b - 1)` was before: the derivative is 0 for a negative base even if
+  it is a normal number, and at `a = 1 - 745 * 2^-53`, `b = 2^53` it is 4.45e-308
+  where the true value is 2.54e-308. Smaller exponents are unchanged to the bit.
 
 ## [0.16.0] - 2026-11-06
 

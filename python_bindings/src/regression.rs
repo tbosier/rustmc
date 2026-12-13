@@ -94,6 +94,9 @@ pub(crate) struct PyBayesianRegressionFit {
     pub(crate) observations: Arc<[f64]>,
 }
 impl ForecastFit for PyBayesianRegressionFit {
+    fn fit_seed(&self) -> u64 {
+        self.posterior.config.seed
+    }
     fn sampler(&self) -> &'static str {
         "joint conjugate Gibbs/FFBS"
     }
@@ -193,14 +196,22 @@ impl PyBayesianRegressionFit {
     fn get_samples<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         crate::generic_results::merge_chain_draw_axes(&self.posterior(py)?)
     }
-    #[pyo3(signature=(steps, seed=43, *, exog=None))]
+    /// The seed `forecast` draws with when no seed is passed, derived from
+    /// the seed this fit was sampled with.
+    #[getter]
+    fn default_forecast_seed(&self) -> u64 {
+        ForecastFit::default_forecast_seed(self)
+    }
+
+    #[pyo3(signature=(steps, seed=None, *, exog=None))]
     fn forecast(
         &self,
         py: Python<'_>,
         steps: usize,
-        seed: u64,
+        seed: Option<u64>,
         exog: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyBayesianRegressionForecast> {
+        let seed = forecast_seed(seed, Some(self.fit_seed()));
         let exog = exog.ok_or_else(|| {
             InferenceError::new_err("future exog is required for regression forecasts")
         })?;
