@@ -31,14 +31,19 @@ versioning while the public API is stabilized.
   every parameter's draws on the constrained scale indexed (chain, draw, element), the
   raw `SampleResult`, and summary, R-hat and ESS from `crate::diagnostics`. `Params`
   declares `real`, `positive`, `lower`, `upper`, `bounded`, `vector`, `positive_vector`,
-  `bounded_vector`, `ordered` and `positive_ordered`, following Stan's transforms and
-  adding each log Jacobian itself. `NativeTarget` exposes a model as a
+  `bounded_vector`, `ordered`, `positive_ordered`, `simplex`, `unit_vector`,
+  `cholesky_corr`, `cholesky_cov` and `cov_matrix`, following Stan's transforms and
+  adding each log Jacobian itself (for `unit_vector`, which is not a bijection, Stan's
+  `-|y|^2 / 2` term instead). The simplex is the stick-breaking transform of Stan
+  2.36 and earlier; Stan 2.37 changed to a log-ratio transform, so its unconstrained
+  simplex coordinates differ from these. `NativeTarget` exposes a model as a
   `target::LogDensity` for `sample_target`, with `constrain` and `unconstrain` between
   the two scales. Each log Jacobian matches a finite-difference log determinant of its
   transform (`rust_core/tests/modeling_transforms.rs`), and NUTS fits of models with
   exactly known posteriors through every transform pass the exactness gate on their
-  constrained draws (`rust_core/tests/modeling_exactness.rs`). Bounds are constants,
-  not other parameters.
+  constrained draws (`rust_core/tests/modeling_exactness.rs`); with a simplex or
+  correlation Jacobian term removed through the `fault-injection` feature the gate fails
+  (`rust_core/tests/modeling_power.rs`). Bounds are constants, not other parameters.
 - Internal special functions the `ad` module uses: erf, erfc and the scaled erfcx
   (Cody's rational approximations), the standard normal distribution function, its
   logarithm and that logarithm's derivative, trigamma, and a shifted log-sum-exp. At

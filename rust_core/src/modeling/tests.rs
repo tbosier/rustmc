@@ -97,9 +97,10 @@ fn tape_pool_timing() {
     }
 }
 
-/// Discovery evaluates once, at the origin, where every transform has a
-/// finite value, so a model that checks its values are finite does not fail
-/// in discovery. The values the model sees there are recorded and checked.
+/// Discovery evaluates once, at the origin for every transform but the
+/// unit vector, which is undefined there and is read at all ones, so a
+/// model that checks its values are finite does not fail in discovery. The
+/// values the model sees there are recorded and checked.
 #[test]
 fn discovery_evaluates_once_at_finite_values() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -109,21 +110,21 @@ fn discovery_evaluates_once_at_finite_values() {
         fn log_density<R: Real>(&self, p: &mut Params<R>) -> R {
             let first = self.0.fetch_add(1, Ordering::Relaxed) == 0;
             let x = p.bounded("x", 0.0, 4.0);
-            let o = p.ordered("o", 3);
+            let u = p.unit_vector("u", 4);
             assert!(x.value().is_finite());
-            assert!(o.iter().all(|v| v.value().is_finite()));
+            assert!(u.iter().all(|v| v.value().is_finite()));
             if first {
                 let mut seen = self.1.lock().unwrap();
                 seen.push(x.value());
-                seen.extend(o.iter().map(|v| v.value()));
+                seen.extend(u.iter().map(|v| v.value()));
             }
-            x + o[0]
+            x + u[0]
         }
     }
     let target = NativeTarget::new(Count(AtomicUsize::new(0), Mutex::new(Vec::new()))).unwrap();
     assert_eq!(target.model().0.load(Ordering::Relaxed), 1);
-    assert_eq!(*target.model().1.lock().unwrap(), [2.0, 0.0, 1.0, 2.0]);
-    let values = target.constrain(&[0.0, 0.0, 0.0, 0.0]).unwrap();
+    assert_eq!(*target.model().1.lock().unwrap(), [2.0, 0.5, 0.5, 0.5, 0.5]);
+    let values = target.constrain(&[0.0, 1.0, 1.0, 1.0, 1.0]).unwrap();
     assert_eq!(values.get("x").unwrap().values, [2.0]);
-    assert_eq!(values.get("o").unwrap().values, [0.0, 1.0, 2.0]);
+    assert_eq!(values.get("u").unwrap().values, [0.5; 4]);
 }

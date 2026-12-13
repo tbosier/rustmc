@@ -11,8 +11,8 @@ use std::sync::{Mutex, PoisonError};
 /// for [`crate::target::sample_target`].
 ///
 /// [`new`](Self::new) evaluates the model once with `f64` at the origin of
-/// the unconstrained space to find its parameters, their shapes and the
-/// dimension. Gradients come from [`crate::ad`].
+/// the unconstrained space (all ones for a unit vector) to find its
+/// parameters, their shapes and the dimension. Gradients come from [`crate::ad`].
 ///
 /// Tapes: `LogDensity` takes `&self` from several chains at once, and an
 /// [`ad::Tape`](crate::ad::Tape) is not `Sync`. The target keeps a pool of
@@ -40,7 +40,7 @@ pub struct Constrained {
 }
 
 /// One parameter's constrained values: a scalar has shape `[]` and one
-/// value, a vector shape `[n]` and `n` values.
+/// value, a matrix shape `[k, k]` and `k * k` values in row-major order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstrainedParam {
     pub name: String,
@@ -61,7 +61,9 @@ impl<M: Model> NativeTarget<M> {
     /// Errors if a declaration is invalid (an empty or repeated name, bounds
     /// that are not finite or not ordered, a size of 0 where one is needed),
     /// if the model has no unconstrained coordinates, or if two coordinate
-    /// names coincide (a scalar called `a[0]` next to a vector called `a`).
+    /// names or two constrained element names coincide (a scalar called
+    /// `a[0]` next to a vector called `a`, or `s[2]` next to a simplex `s` of
+    /// three elements, whose coordinates are only `s[0]` and `s[1]`).
     pub fn new(model: M) -> Result<Self, String> {
         let mut specs = Vec::new();
         let error = {
@@ -81,6 +83,13 @@ impl<M: Model> NativeTarget<M> {
         if let Some(duplicate) = names.iter().find(|name| !seen.insert(name.as_str())) {
             return Err(format!(
                 "two parameters share the coordinate name `{duplicate}`"
+            ));
+        }
+        let elements: Vec<String> = specs.iter().flat_map(ParamSpec::element_names).collect();
+        let mut seen = HashSet::new();
+        if let Some(duplicate) = elements.iter().find(|name| !seen.insert(name.as_str())) {
+            return Err(format!(
+                "two parameters share the element name `{duplicate}`"
             ));
         }
         Ok(Self {
@@ -163,8 +172,13 @@ impl<M: Model> NativeTarget<M> {
 
     /// The unconstrained position of constrained values, for example to
     /// start a chain at a chosen point. Every parameter must be present,
-    /// with its declared shape, inside its support. A name the model does
-    /// not declare, or a name given twice, is an error.
+    /// with its declared shape, inside its support (a simplex's sum, and a
+    /// unit vector's or correlation factor row's squared length, within 1e-8
+    /// of 1).
+    ///
+    /// For a unit vector, many positions map to the same value; this returns
+    /// the value itself, the one of length 1. A name the model does not
+    /// declare, or a name given twice, is an error.
     pub fn unconstrain(&self, constrained: &Constrained) -> Result<Vec<f64>, String> {
         let mut seen = HashSet::new();
         for param in &constrained.params {

@@ -1,6 +1,7 @@
 //! Parameter declarations: constrained transforms and their log Jacobians.
 
 use crate::ad::{self, Real};
+use std::f64::consts::LN_2;
 use std::ops::Range;
 
 /// The kind, size and bounds of one declared parameter.
@@ -16,6 +17,11 @@ pub(crate) enum Kind {
     BoundedVector(usize, f64, f64),
     Ordered(usize),
     PositiveOrdered(usize),
+    Simplex(usize),
+    UnitVector(usize),
+    CholeskyCorr(usize),
+    CholeskyCov(usize),
+    CovMatrix(usize),
 }
 
 impl Kind {
@@ -26,7 +32,11 @@ impl Kind {
             | Kind::PositiveVector(n)
             | Kind::BoundedVector(n, ..)
             | Kind::Ordered(n)
-            | Kind::PositiveOrdered(n) => n,
+            | Kind::PositiveOrdered(n)
+            | Kind::UnitVector(n) => n,
+            Kind::Simplex(k) => k.saturating_sub(1),
+            Kind::CholeskyCorr(k) => k * k.saturating_sub(1) / 2,
+            Kind::CholeskyCov(k) | Kind::CovMatrix(k) => k * (k + 1) / 2,
         }
     }
 
@@ -39,7 +49,10 @@ impl Kind {
             | Kind::PositiveVector(n)
             | Kind::BoundedVector(n, ..)
             | Kind::Ordered(n)
-            | Kind::PositiveOrdered(n) => vec![n],
+            | Kind::PositiveOrdered(n)
+            | Kind::UnitVector(n)
+            | Kind::Simplex(n) => vec![n],
+            Kind::CholeskyCorr(k) | Kind::CholeskyCov(k) | Kind::CovMatrix(k) => vec![k, k],
         }
     }
 
@@ -67,6 +80,16 @@ impl Kind {
                     Ok(())
                 }
             }
+            // With one element the value is the sign of y: a discontinuous
+            // target that HMC cannot move across.
+            Kind::UnitVector(0 | 1) => Err("a unit vector needs at least two elements".into()),
+            Kind::Simplex(0)
+            | Kind::CholeskyCorr(0)
+            | Kind::CholeskyCov(0)
+            | Kind::CovMatrix(0) => Err("the size must be at least 1".into()),
+            Kind::CholeskyCorr(k) | Kind::CholeskyCov(k) | Kind::CovMatrix(k) if too_large(k) => {
+                Err(format!("the size {k} is too large"))
+            }
             _ => Ok(()),
         }
     }
@@ -87,7 +110,8 @@ impl ParamSpec {
         &self.name
     }
 
-    /// The constrained shape: `[]` for a scalar, `[n]` for a vector.
+    /// The constrained shape: `[]` for a scalar, `[n]` for a vector or
+    /// simplex, `[k, k]` for a matrix (stored row-major).
     pub fn shape(&self) -> Vec<usize> {
         self.kind.shape()
     }
@@ -114,17 +138,39 @@ impl ParamSpec {
         }
     }
 
-    /// Names of the constrained elements: `name` or `name[i]`.
+    /// Names of the constrained elements: `name`, `name[i]` or `name[i,j]`.
     pub(crate) fn element_names(&self) -> Vec<String> {
         match self.kind.shape().as_slice() {
             [] => vec![self.name.clone()],
             [n] => (0..*n).map(|i| format!("{}[{i}]", self.name)).collect(),
-            _ => unreachable!("shapes have at most one dimension"),
+            [rows, cols] => (0..rows * cols)
+                .map(|e| format!("{}[{},{}]", self.name, e / cols, e % cols))
+                .collect(),
+            _ => unreachable!("shapes have at most two dimensions"),
+        }
+    }
+
+    /// Whether constrained element `element` is left out of summaries: fixed
+    /// by the transform (the zeros above a Cholesky factor's diagonal, the 1
+    /// at the top left of a correlation factor, the single element of a
+    /// one-element simplex) or a repeat of another (the entries above a
+    /// covariance matrix's diagonal).
+    pub(crate) fn is_summary_excluded(&self, element: usize) -> bool {
+        match self.kind {
+            Kind::CovMatrix(k) => element % k > element / k,
+            Kind::CholeskyCorr(k) => {
+                let (i, j) = (element / k, element % k);
+                j > i || element == 0
+            }
+            Kind::CholeskyCov(k) => element % k > element / k,
+            Kind::Simplex(1) => true,
+            _ => false,
         }
     }
 
     /// The unconstrained coordinates of the constrained `values`: the inverse
-    /// of the transform.
+    /// of the transform, or for a unit vector the point itself (one of the
+    /// many that map to it).
     pub(crate) fn unconstrain(&self, values: &[f64]) -> Result<Vec<f64>, String> {
         let expected = self.constrained_len();
         let name = &self.name;
@@ -153,6 +199,7 @@ impl ParamSpec {
         values: &[f64],
         outside: &dyn Fn(&str) -> Result<Vec<f64>, String>,
     ) -> Result<Vec<f64>, String> {
+        let name = &self.name;
         match self.kind {
             Kind::Real | Kind::Vector(_) => Ok(values.to_vec()),
             Kind::Positive | Kind::PositiveVector(_) => {
@@ -200,8 +247,124 @@ impl ParamSpec {
                 y.extend(values.windows(2).map(|w| (w[1] - w[0]).ln()));
                 Ok(y)
             }
+            Kind::Simplex(k) => {
+                let total: f64 = values.iter().sum();
+                if values.iter().any(|&x| x <= 0.0) || (total - 1.0).abs() > 1e-8 {
+                    return outside("the values must be positive and sum to 1");
+                }
+                // stick[i] = x[i] + ... + x[k - 1], the length left before
+                // break i; then 1 - z_i = stick[i + 1] / stick[i].
+                let mut stick = vec![0.0; k + 1];
+                for i in (0..k).rev() {
+                    stick[i] = stick[i + 1] + values[i];
+                }
+                Ok((0..k - 1)
+                    .map(|i| values[i].ln() - stick[i + 1].ln() + ((k - i - 1) as f64).ln())
+                    .collect())
+            }
+            Kind::UnitVector(_) => {
+                let norm = values.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if (norm - 1.0).abs() > 1e-8 {
+                    return outside("the vector must have unit length");
+                }
+                Ok(values.to_vec())
+            }
+            Kind::CholeskyCorr(k) => {
+                check_lower_triangular(values, k)
+                    .map_err(|e| format!("parameter `{name}`: {e}"))?;
+                let mut y = Vec::with_capacity(self.kind.unconstrained_len());
+                for i in 0..k {
+                    let row = &values[i * k..i * k + i + 1];
+                    let norm2: f64 = row.iter().map(|x| x * x).sum();
+                    if row[i] <= 0.0 || (norm2 - 1.0).abs() > 1e-8 {
+                        return outside(
+                            "each row must have unit squared length and a positive diagonal entry",
+                        );
+                    }
+                    for j in 0..i {
+                        // tanh(y) = a / sqrt(a^2 + b^2), with a = row[j] and
+                        // b the length of row[j + 1..=i], so sinh(y) = a / b.
+                        // Written this way the inverse keeps entries whose
+                        // squares are below the rounding of 1 (a row
+                        // `[1, 3e-11]`, which `atanh` of `a / sqrt(a^2 + b^2)`
+                        // would turn into `atanh(1)`).
+                        let rest: f64 = row[j + 1..].iter().map(|x| x * x).sum();
+                        y.push((row[j] / rest.sqrt()).asinh());
+                    }
+                }
+                Ok(y)
+            }
+            Kind::CholeskyCov(k) => {
+                check_lower_triangular(values, k)
+                    .map_err(|e| format!("parameter `{name}`: {e}"))?;
+                cholesky_free(values, k).map_err(|e| format!("parameter `{name}`: {e}"))
+            }
+            Kind::CovMatrix(k) => {
+                let scale = values.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+                for i in 0..k {
+                    for j in 0..i {
+                        if (values[i * k + j] - values[j * k + i]).abs() > 1e-8 * scale {
+                            return outside("the matrix must be symmetric");
+                        }
+                    }
+                }
+                let factor = cholesky(values, k)
+                    .ok_or_else(|| format!("parameter `{name}`: not positive definite"))?;
+                cholesky_free(&factor, k).map_err(|e| format!("parameter `{name}`: {e}"))
+            }
         }
     }
+}
+
+fn check_lower_triangular(values: &[f64], k: usize) -> Result<(), String> {
+    for i in 0..k {
+        for j in i + 1..k {
+            if values[i * k + j] != 0.0 {
+                return Err("the entries above the diagonal must be zero".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The unconstrained coordinates of a lower-triangular factor with a
+/// positive diagonal: each row's entries left of the diagonal as they are,
+/// then the log of the diagonal entry.
+fn cholesky_free(factor: &[f64], k: usize) -> Result<Vec<f64>, String> {
+    let mut y = Vec::with_capacity(k * (k + 1) / 2);
+    for i in 0..k {
+        y.extend_from_slice(&factor[i * k..i * k + i]);
+        let diagonal = factor[i * k + i];
+        if diagonal <= 0.0 {
+            return Err("the diagonal must be positive".into());
+        }
+        y.push(diagonal.ln());
+    }
+    Ok(y)
+}
+
+/// Lower Cholesky factor of a symmetric positive definite row-major matrix,
+/// reading the lower triangle only.
+fn cholesky(a: &[f64], k: usize) -> Option<Vec<f64>> {
+    let mut l = vec![0.0; k * k];
+    for i in 0..k {
+        for j in 0..=i {
+            let mut sum = a[i * k + j];
+            for m in 0..j {
+                sum -= l[i * k + m] * l[j * k + m];
+            }
+            if i == j {
+                // Not positive, or NaN.
+                if sum <= 0.0 || sum.is_nan() {
+                    return None;
+                }
+                l[i * k + i] = sum.sqrt();
+            } else {
+                l[i * k + j] = sum / l[j * k + j];
+            }
+        }
+    }
+    Some(l)
 }
 
 /// How an evaluation treats declarations.
@@ -247,11 +410,18 @@ impl<R: Real> Raw<'_, R> {
 /// A name may be declared once per evaluation. Every evaluation must make
 /// the same declarations in the same order with the same sizes and bounds;
 /// the first evaluation records them and later ones that differ are errors.
-/// After an error every method returns NaN values.
+/// After an error every value computed from coordinates is NaN; entries a
+/// transform fixes (the zeros above a Cholesky diagonal, the 1 at the top
+/// left of a correlation factor, a one-element simplex) keep their values,
+/// and a matrix declared too large to index comes back empty.
+///
+/// Matrices are returned row-major as `Vec<R>` of length `k * k`.
 ///
 /// The transforms follow Stan's (Stan Reference Manual, chapter "Constraint
 /// Transforms"), and each method names the section it follows. Unconstrained
-/// coordinates match Stan's.
+/// coordinates match Stan's, except a simplex's: this is the stick-breaking
+/// transform of Stan 2.36 and earlier, and Stan 2.37 changed to a
+/// sum-to-zero (log-ratio) transform.
 ///
 /// A model keeps running after an error, on NaN values, so that the error
 /// can be returned; a model that panics on NaN turns that error into a
@@ -333,15 +503,19 @@ impl<'a, R: Real> Params<'a, R> {
                 } else if specs.iter().any(|spec| spec.name == name) {
                     Some(format!("parameter `{name}` is declared more than once"))
                 } else {
+                    // The origin, except for a unit vector, which is
+                    // undefined there: (1, ..., 1) maps to a finite value.
+                    let fill = if matches!(kind, Kind::UnitVector(_)) {
+                        1.0
+                    } else {
+                        0.0
+                    };
                     specs.push(ParamSpec {
                         name: name.to_string(),
                         kind,
                         start,
                     });
-                    return Raw {
-                        values: &[],
-                        fill: 0.0,
-                    };
+                    return Raw { values: &[], fill };
                 }
             }
             Mode::Check { specs, .. } => match specs.get(index) {
@@ -496,6 +670,185 @@ impl<'a, R: Real> Params<'a, R> {
         self.end(&x);
         x
     }
+
+    /// `k` positive values summing to 1, from `k - 1` coordinates, by
+    /// the stick-breaking transform of Stan 2.36 and earlier (Stan
+    /// Reference Manual 2.36, "Unit simplex"; Stan 2.37 changed to a
+    /// sum-to-zero log-ratio transform):
+    ///
+    /// ```text
+    /// z_i = logistic(y_i - ln(k - i - 1))      for i = 0 .. k - 2
+    /// x_i = (1 - x_0 - ... - x_(i-1)) z_i,     x_(k-1) = what is left
+    /// ln |J| = sum_i [ln z_i + ln(1 - z_i) + ln(1 - x_0 - ... - x_(i-1))]
+    /// ```
+    ///
+    /// The offset `ln(k - i - 1)` puts `y = 0` at the center, every
+    /// `x_i = 1 / k`. The Jacobian is that of the map to the first `k - 1`
+    /// values; the density the model writes is over those, with the last
+    /// one determined. Stick-breaking rather than an isometric log-ratio
+    /// transform because its Jacobian is triangular, so the log determinant
+    /// is a sum built during the forward pass in O(k) with no basis matrix,
+    /// and its inverse is closed form. The remaining stick is carried as a product of
+    /// `logistic(-.)` terms rather than `1 - sum`, which keeps its precision
+    /// when most of the mass has been broken off.
+    pub fn simplex(&mut self, name: &str, k: usize) -> Vec<R> {
+        let raw = self.begin(name, Kind::Simplex(k));
+        let mut x = Vec::with_capacity(k);
+        let mut stick = R::from_f64(1.0);
+        let mut log_stick = R::from_f64(0.0);
+        for i in 0..k.saturating_sub(1) {
+            let shifted = raw.at(i) - ((k - i - 1) as f64).ln();
+            let log_rest = (-shifted).log_sigmoid();
+            self.log_jacobian += shifted.log_sigmoid() + log_rest;
+            if i > 0 && !drop_simplex_stick_term() {
+                self.log_jacobian += log_stick;
+            }
+            x.push(stick * shifted.sigmoid());
+            stick *= (-shifted).sigmoid();
+            log_stick += log_rest;
+        }
+        if k > 0 {
+            x.push(stick);
+        }
+        self.end(&x);
+        x
+    }
+
+    /// A vector of unit length, by Stan's transform (Stan Reference Manual,
+    /// "Unit vector"): `x = y / |y|` from `n` coordinates, with
+    /// `-|y|^2 / 2` added to the density.
+    ///
+    /// This is not a bijection, so there is no Jacobian determinant. With
+    /// the added term, the joint density of `y` is the model's density of
+    /// the direction times a standard normal density of `y`. A standard
+    /// normal's direction is uniform on the sphere and independent of its
+    /// radius (which is chi with `n` degrees of freedom), so the direction
+    /// `x` has exactly the density the model writes, with respect to the
+    /// uniform measure on the sphere. Needs `n >= 2`. The radius is a
+    /// nuisance the sampler also explores.
+    ///
+    /// `x` is undefined at `y = 0`, and `|y|^2` underflows to 0 or overflows
+    /// for lengths outside about `(1e-154, 1e154)`. Those points are outside
+    /// the support: the density there is `-inf`, so a sampler rejects them
+    /// (it reaches them with probability 0 anyway), and
+    /// [`NativeTarget::constrain`](super::NativeTarget::constrain) returns
+    /// an error rather than NaN values.
+    pub fn unit_vector(&mut self, name: &str, n: usize) -> Vec<R> {
+        let y = self.begin(name, Kind::UnitVector(n)).take(n);
+        let r2 = ad::dot_rr(&y, &y);
+        self.log_jacobian += r2 * -0.5;
+        let length2 = r2.value();
+        if length2 <= 0.0 || !length2.is_finite() {
+            self.log_jacobian += R::from_f64(f64::NEG_INFINITY);
+            if matches!(
+                self.mode,
+                Mode::Check {
+                    capture: Some(_),
+                    ..
+                }
+            ) {
+                self.fail(format!(
+                    "parameter `{name}`: the unit vector's coordinates have squared length \
+                     {length2}, outside the support"
+                ));
+            }
+        }
+        let r = r2.sqrt();
+        let x: Vec<R> = y.iter().map(|&y| y / r).collect();
+        self.end(&x);
+        x
+    }
+
+    /// The lower Cholesky factor `L` of a `k x k` correlation matrix
+    /// (`L L'` has unit diagonal), from `k (k - 1) / 2` coordinates, by
+    /// Stan's transform (Stan Reference Manual, "Cholesky factors of
+    /// correlation matrices").
+    ///
+    /// The coordinates, row by row, become canonical partial correlations
+    /// `z = tanh(y)`. Row `i` is then `L[i][0] = z`,
+    /// `L[i][j] = z sqrt(1 - L[i][0]^2 - ... - L[i][j-1]^2)` and
+    /// `L[i][i] = sqrt(1 - L[i][0]^2 - ... - L[i][i-1]^2)`. The log Jacobian,
+    /// with respect to the entries below the diagonal, is
+    /// `sum ln(1 - z^2)` plus, for every entry `j > 0` of a row,
+    /// `0.5 ln(1 - L[i][0]^2 - ... - L[i][j-1]^2)`.
+    ///
+    /// `ln(1 - z^2)` is computed as `2 (y + ln 2 - softplus(2 y))` and the
+    /// row's remaining squared length as a running sum of those, so neither
+    /// rounds to `ln 0` when `|y|` is large.
+    pub fn cholesky_corr(&mut self, name: &str, k: usize) -> Vec<R> {
+        let raw = self.begin(name, Kind::CholeskyCorr(k));
+        if too_large(k) {
+            return Vec::new();
+        }
+        let mut l = vec![R::from_f64(0.0); k * k];
+        if k > 0 {
+            l[0] = R::from_f64(1.0);
+        }
+        let mut next = 0;
+        for i in 1..k {
+            // ln of the squared length the row has left.
+            let mut log_left = R::from_f64(0.0);
+            for j in 0..i {
+                let y = raw.at(next);
+                next += 1;
+                let log_one_minus_z2 = (y + LN_2 - (y * 2.0).softplus()) * 2.0;
+                self.log_jacobian += log_one_minus_z2;
+                l[i * k + j] = if j == 0 {
+                    y.tanh()
+                } else {
+                    if !drop_corr_cholesky_term() {
+                        self.log_jacobian += log_left * 0.5;
+                    }
+                    y.tanh() * (log_left * 0.5).exp()
+                };
+                log_left += log_one_minus_z2;
+            }
+            l[i * k + i] = (log_left * 0.5).exp();
+        }
+        self.end(&l);
+        l
+    }
+
+    /// The lower Cholesky factor of a `k x k` covariance matrix, from
+    /// `k (k + 1) / 2` coordinates (Stan Reference Manual, "Cholesky factors
+    /// of covariance matrices"): row by row, the entries left of the
+    /// diagonal as they are, then the diagonal entry as `exp(y)`. The log
+    /// Jacobian is the sum of the diagonal's coordinates.
+    pub fn cholesky_cov(&mut self, name: &str, k: usize) -> Vec<R> {
+        let raw = self.begin(name, Kind::CholeskyCov(k));
+        if too_large(k) {
+            return Vec::new();
+        }
+        let (l, log_diagonal) = cholesky_factor(raw, k);
+        self.log_jacobian += ad::sum(&log_diagonal);
+        self.end(&l);
+        l
+    }
+
+    /// A `k x k` symmetric positive definite matrix `S = L L'`, with `L`
+    /// built as in [`cholesky_cov`](Self::cholesky_cov) (Stan Reference
+    /// Manual, "Covariance matrices"). The log Jacobian, with respect to the
+    /// lower triangle of `S` including the diagonal, is
+    /// `k ln 2 + sum_i (k - i + 1) ln L[i][i]` for `i` counted from 0.
+    pub fn cov_matrix(&mut self, name: &str, k: usize) -> Vec<R> {
+        let raw = self.begin(name, Kind::CovMatrix(k));
+        if too_large(k) {
+            return Vec::new();
+        }
+        let (l, log_diagonal) = cholesky_factor(raw, k);
+        let weights: Vec<f64> = (0..k).map(|i| (k - i + 1) as f64).collect();
+        self.log_jacobian += ad::dot(&log_diagonal, &weights) + k as f64 * LN_2;
+        let mut s = vec![R::from_f64(0.0); k * k];
+        for i in 0..k {
+            for j in 0..=i {
+                let entry = ad::dot_rr(&l[i * k..i * k + j + 1], &l[j * k..j * k + j + 1]);
+                s[i * k + j] = entry;
+                s[j * k + i] = entry;
+            }
+        }
+        self.end(&s);
+        s
+    }
 }
 
 fn bounded_value<R: Real>(y: R, lo: f64, hi: f64) -> R {
@@ -521,4 +874,60 @@ fn increasing<R: Real>(y: &[R], positive: bool) -> Vec<R> {
         });
     }
     x
+}
+
+/// Whether a `k x k` matrix is too large to index: `k * (k + 1)` bounds
+/// every count a matrix kind computes. Declaring one is an error (see
+/// `Kind::validate`), and the method returns an empty vector rather than
+/// allocating.
+fn too_large(k: usize) -> bool {
+    k.checked_mul(k + 1).is_none()
+}
+
+/// A `k x k` lower-triangular factor from `k (k + 1) / 2` coordinates, row
+/// by row with `exp` on the diagonal, and the diagonal's coordinates.
+fn cholesky_factor<R: Real>(raw: Raw<'_, R>, k: usize) -> (Vec<R>, Vec<R>) {
+    let mut l = vec![R::from_f64(0.0); k * k];
+    let mut log_diagonal = Vec::with_capacity(k);
+    let mut next = 0;
+    for i in 0..k {
+        for j in 0..i {
+            l[i * k + j] = raw.at(next);
+            next += 1;
+        }
+        let y = raw.at(next);
+        next += 1;
+        log_diagonal.push(y);
+        l[i * k + i] = y.exp();
+    }
+    (l, log_diagonal)
+}
+
+/// Whether the `fault-injection` feature has selected dropping the
+/// remaining-stick term of the simplex Jacobian. Always false without it.
+#[inline]
+fn drop_simplex_stick_term() -> bool {
+    #[cfg(feature = "fault-injection")]
+    {
+        crate::fault_injection::active() == crate::fault_injection::Fault::DropSimplexStickJacobian
+    }
+    #[cfg(not(feature = "fault-injection"))]
+    {
+        false
+    }
+}
+
+/// Whether the `fault-injection` feature has selected dropping the
+/// remaining-length term of the correlation Cholesky Jacobian. Always false
+/// without it.
+#[inline]
+fn drop_corr_cholesky_term() -> bool {
+    #[cfg(feature = "fault-injection")]
+    {
+        crate::fault_injection::active() == crate::fault_injection::Fault::DropCholeskyCorrJacobian
+    }
+    #[cfg(not(feature = "fault-injection"))]
+    {
+        false
+    }
 }

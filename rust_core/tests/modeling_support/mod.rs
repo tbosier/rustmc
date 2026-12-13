@@ -1,6 +1,7 @@
 //! Models written with `rustmc_core::modeling` whose posteriors have exactly
-//! known moments, and the exactness gate applied to their constrained draws,
-//! for `modeling_exactness.rs`.
+//! known moments, and the exactness gate applied to their constrained draws.
+//! Shared by `modeling_exactness.rs` (the gate) and `modeling_power.rs` (the
+//! gate against transforms with a Jacobian term removed on purpose).
 //!
 //! The gate is `exactness_support`'s, applied to scalar functions of the
 //! constrained draws instead of Gaussian coordinates. For each function `f`
@@ -87,6 +88,16 @@ pub struct Outcome {
 impl Outcome {
     pub fn passed(&self) -> bool {
         self.failures.is_empty()
+    }
+
+    /// Whether some finite standardized error reached 4 MCSE. A NaN error
+    /// also fails the gate, but it would not show that a fault moved the
+    /// draws, so it does not count here.
+    pub fn failed_on_a_moment(&self) -> bool {
+        let detected = |z: f64| z.is_finite() && z.abs() >= MAX_MCSE;
+        self.rows
+            .iter()
+            .any(|r| detected(r.mean_z) || detected(r.variance_z))
     }
 
     pub fn report(&self) -> String {
@@ -321,6 +332,138 @@ pub fn conjugate_normal(config: SamplerConfig) -> Outcome {
 }
 
 // ---------------------------------------------------------------------------
+// (b) Dirichlet prior, multinomial counts, through `simplex`.
+
+pub struct DirichletMultinomial {
+    pub alpha: Vec<f64>,
+    pub counts: Vec<f64>,
+}
+
+impl DirichletMultinomial {
+    pub fn example() -> Self {
+        Self {
+            alpha: vec![2.0, 1.0, 0.5, 1.5],
+            counts: vec![5.0, 0.0, 1.0, 8.0],
+        }
+    }
+}
+
+impl Model for DirichletMultinomial {
+    fn log_density<R: Real>(&self, p: &mut Params<R>) -> R {
+        let theta = p.simplex("theta", self.alpha.len());
+        let a0: f64 = self.alpha.iter().sum();
+        let n: f64 = self.counts.iter().sum();
+        let mut lp = R::from_f64(
+            ln_gamma(a0) - self.alpha.iter().map(|&a| ln_gamma(a)).sum::<f64>() + ln_gamma(n + 1.0)
+                - self.counts.iter().map(|&c| ln_gamma(c + 1.0)).sum::<f64>(),
+        );
+        for ((&t, &a), &c) in theta.iter().zip(&self.alpha).zip(&self.counts) {
+            lp += t.ln() * (a - 1.0 + c);
+        }
+        lp
+    }
+}
+
+pub fn dirichlet_multinomial(config: SamplerConfig) -> Outcome {
+    let model = DirichletMultinomial::example();
+    let seed = config.seed;
+    let fit = fit_or_panic(&model, config);
+    let theta = fit.get("theta").unwrap();
+    for draw in theta.draws.iter().flatten() {
+        assert!((draw.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!(draw.iter().all(|&t| t > 0.0));
+    }
+    let post: Vec<f64> = model
+        .alpha
+        .iter()
+        .zip(&model.counts)
+        .map(|(a, c)| a + c)
+        .collect();
+    let total: f64 = post.iter().sum();
+    let moments: Vec<Moment> = post
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| {
+            Moment::new(
+                format!("theta[{i}]"),
+                theta.element(i),
+                a / total,
+                a * (total - a) / (total * total * (total + 1.0)),
+            )
+        })
+        .collect();
+    check(
+        "Dirichlet-multinomial posterior via simplex",
+        seed,
+        &fit,
+        &moments,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// (c) An LKJ(eta) prior alone, through `cholesky_corr`.
+
+/// The LKJ(eta) density of `Omega = L L'` written over its Cholesky factor:
+/// `det(Omega)^(eta - 1)` times the Jacobian of `L -> Omega`,
+/// `prod_i L[i][i]^(k - i - 1)` for `i` from 0, up to a constant.
+pub struct Lkj {
+    pub k: usize,
+    pub eta: f64,
+}
+
+impl Model for Lkj {
+    fn log_density<R: Real>(&self, p: &mut Params<R>) -> R {
+        let k = self.k;
+        let l = p.cholesky_corr("L", k);
+        let mut lp = R::from_f64(0.0);
+        for i in 1..k {
+            lp += l[i * k + i].ln() * ((k - i - 1) as f64 + 2.0 * (self.eta - 1.0));
+        }
+        lp
+    }
+}
+
+pub fn lkj(config: SamplerConfig, k: usize, eta: f64) -> Outcome {
+    let seed = config.seed;
+    let fit = fit_or_panic(Lkj { k, eta }, config);
+    let l = fit.get("L").unwrap();
+    let mut moments = Vec::new();
+    // (r + 1) / 2 ~ Beta(a, a) with a = eta - 1 + k / 2, so r has mean 0 and
+    // variance 1 / (2 a + 1) = 1 / (2 eta + k - 1).
+    let variance = 1.0 / (2.0 * eta + k as f64 - 1.0);
+    for i in 0..k {
+        for j in 0..i {
+            let r: Vec<Vec<f64>> = l
+                .draws
+                .iter()
+                .map(|chain| {
+                    chain
+                        .iter()
+                        .map(|lv| (0..=j).map(|m| lv[i * k + m] * lv[j * k + m]).sum())
+                        .collect()
+                })
+                .collect();
+            moments.push(Moment::new(format!("Omega[{i},{j}]"), r, 0.0, variance));
+        }
+    }
+    for lv in l.draws.iter().flatten() {
+        for i in 0..k {
+            let norm: f64 = (0..=i).map(|m| lv[i * k + m].powi(2)).sum();
+            assert!(
+                (norm - 1.0).abs() < 1e-12,
+                "row {i} has squared length {norm}"
+            );
+        }
+    }
+    check(
+        &format!("LKJ({eta}) prior on a {k} x {k} correlation via cholesky_corr"),
+        seed,
+        &fit,
+        &moments,
+    )
+}
+
+// ---------------------------------------------------------------------------
 // (d) Order statistics through `ordered` and `positive_ordered`.
 
 /// A density on increasing vectors that is the product of `n` iid
@@ -498,6 +641,197 @@ pub fn bounds(config: SamplerConfig) -> Outcome {
     }
     check(
         "bounded, lower, upper, bounded_vector, positive_vector, vector",
+        seed,
+        &fit,
+        &moments,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// (f) A von Mises-Fisher direction through `unit_vector`.
+
+pub struct VonMisesFisher {
+    pub kappa: f64,
+    pub mu: [f64; 3],
+}
+
+impl Model for VonMisesFisher {
+    fn log_density<R: Real>(&self, p: &mut Params<R>) -> R {
+        let x = p.unit_vector("x", 3);
+        rustmc_core::ad::dot(&x, &self.mu) * self.kappa
+    }
+}
+
+pub fn von_mises_fisher(config: SamplerConfig) -> Outcome {
+    let model = VonMisesFisher {
+        kappa: 3.0,
+        mu: [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0],
+    };
+    let seed = config.seed;
+    let fit = fit_or_panic(&model, config);
+    let x = fit.get("x").unwrap();
+    // On the 2-sphere, t = mu'x has density proportional to exp(kappa t) on
+    // [-1, 1], so E t = A = coth(kappa) - 1 / kappa and
+    // E[x x'] = (A / kappa) I + (1 - 3 A / kappa) mu mu'.
+    let kappa = model.kappa;
+    let a = 1.0 / kappa.tanh() - 1.0 / kappa;
+    let t: Vec<Vec<f64>> = x
+        .draws
+        .iter()
+        .map(|chain| {
+            chain
+                .iter()
+                .map(|x| x.iter().zip(&model.mu).map(|(x, m)| x * m).sum())
+                .collect()
+        })
+        .collect();
+    let mut moments = vec![Moment::new("mu'x", t, a, 1.0 - 2.0 * a / kappa - a * a)];
+    for (i, &m) in model.mu.iter().enumerate() {
+        moments.push(Moment::new(
+            format!("x[{i}]"),
+            x.element(i),
+            a * m,
+            a / kappa + (1.0 - 3.0 * a / kappa) * m * m - a * a * m * m,
+        ));
+    }
+    for draw in x.draws.iter().flatten() {
+        let norm: f64 = draw.iter().map(|v| v * v).sum();
+        assert!((norm - 1.0).abs() < 1e-12);
+    }
+    check(
+        "von Mises-Fisher (kappa 3) via unit_vector",
+        seed,
+        &fit,
+        &moments,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// (g) A Wishart through `cov_matrix`, and through `cholesky_cov`.
+
+pub const WISHART_DOF: f64 = 7.0;
+pub const WISHART_SCALE: [f64; 9] = [1.0, 0.3, 0.1, 0.3, 2.0, -0.4, 0.1, -0.4, 1.5];
+
+fn inverse3(m: &[f64; 9]) -> [f64; 9] {
+    let det = det3(&m[..]);
+    let c = |a: usize, b: usize, c: usize, d: usize| m[a] * m[d] - m[b] * m[c];
+    [
+        c(4, 5, 7, 8) / det,
+        -c(1, 2, 7, 8) / det,
+        c(1, 2, 4, 5) / det,
+        -c(3, 5, 6, 8) / det,
+        c(0, 2, 6, 8) / det,
+        -c(0, 2, 3, 5) / det,
+        c(3, 4, 6, 7) / det,
+        -c(0, 1, 6, 7) / det,
+        c(0, 1, 3, 4) / det,
+    ]
+}
+
+fn det3<R: Real>(m: &[R]) -> R {
+    m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+        + m[2] * (m[3] * m[7] - m[4] * m[6])
+}
+
+/// `ln Wishart(S | nu, V)` up to a constant: `(nu - k - 1) / 2 ln det S -
+/// tr(V^-1 S) / 2`, given `ln det S`.
+fn wishart_kernel<R: Real>(s: &[R], ln_det: R) -> R {
+    let inverse = inverse3(&WISHART_SCALE);
+    ln_det * ((WISHART_DOF - 4.0) / 2.0) - rustmc_core::ad::dot(s, &inverse) * 0.5
+}
+
+pub struct WishartCov;
+
+impl Model for WishartCov {
+    fn log_density<R: Real>(&self, p: &mut Params<R>) -> R {
+        let s = p.cov_matrix("S", 3);
+        wishart_kernel(&s, det3(&s).ln())
+    }
+}
+
+/// The same Wishart, over the Cholesky factor `L` of `S`: the density of
+/// `S = L L'` times the Jacobian of `L -> L L'`, `2^k prod_i L[i][i]^(k - i)`
+/// for `i` from 0.
+pub struct WishartCholesky;
+
+impl Model for WishartCholesky {
+    fn log_density<R: Real>(&self, p: &mut Params<R>) -> R {
+        let l = p.cholesky_cov("L", 3);
+        let mut s = vec![R::from_f64(0.0); 9];
+        for i in 0..3 {
+            for j in 0..3 {
+                let m = i.min(j);
+                s[i * 3 + j] =
+                    rustmc_core::ad::dot_rr(&l[i * 3..i * 3 + m + 1], &l[j * 3..j * 3 + m + 1]);
+            }
+        }
+        let mut ln_det = R::from_f64(0.0);
+        let mut jacobian = R::from_f64(0.0);
+        for i in 0..3 {
+            let ln_diagonal = l[i * 3 + i].ln();
+            ln_det += ln_diagonal * 2.0;
+            jacobian += ln_diagonal * (3 - i) as f64;
+        }
+        wishart_kernel(&s, ln_det) + jacobian
+    }
+}
+
+/// `S[i][j]` draws for `i >= j`, with `E S = nu V` and
+/// `Var S[i][j] = nu (V[i][j]^2 + V[i][i] V[j][j])`.
+fn wishart_moments(s: impl Fn(usize, usize) -> Vec<Vec<f64>>) -> Vec<Moment> {
+    let v = WISHART_SCALE;
+    let nu = WISHART_DOF;
+    let mut moments = Vec::new();
+    for i in 0..3 {
+        for j in 0..=i {
+            moments.push(Moment::new(
+                format!("S[{i},{j}]"),
+                s(i, j),
+                nu * v[i * 3 + j],
+                nu * (v[i * 3 + j].powi(2) + v[i * 3 + i] * v[j * 3 + j]),
+            ));
+        }
+    }
+    moments
+}
+
+pub fn wishart_cov(config: SamplerConfig) -> Outcome {
+    let seed = config.seed;
+    let fit = fit_or_panic(WishartCov, config);
+    let s = fit.get("S").unwrap();
+    for draw in s.draws.iter().flatten() {
+        for i in 0..3 {
+            for j in 0..i {
+                assert_eq!(draw[i * 3 + j], draw[j * 3 + i]);
+            }
+        }
+    }
+    let moments = wishart_moments(|i, j| s.element(i * 3 + j));
+    check(
+        "Wishart(7, V) on a 3 x 3 matrix via cov_matrix",
+        seed,
+        &fit,
+        &moments,
+    )
+}
+
+pub fn wishart_cholesky(config: SamplerConfig) -> Outcome {
+    let seed = config.seed;
+    let fit = fit_or_panic(WishartCholesky, config);
+    let l = fit.get("L").unwrap();
+    let moments = wishart_moments(|i, j| {
+        l.draws
+            .iter()
+            .map(|chain| {
+                chain
+                    .iter()
+                    .map(|lv| (0..=j).map(|m| lv[i * 3 + m] * lv[j * 3 + m]).sum())
+                    .collect()
+            })
+            .collect()
+    });
+    check(
+        "Wishart(7, V) on a 3 x 3 matrix via cholesky_cov",
         seed,
         &fit,
         &moments,
