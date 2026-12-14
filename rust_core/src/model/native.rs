@@ -2,6 +2,7 @@
 use crate::autodiff::Evaluator;
 use crate::data::{DataBinding, DataInputs, DataSchema, SlotKind};
 use crate::graph::Graph;
+use crate::pathfinder::{PathfinderConfig, PathfinderResult};
 use crate::sampler::{self, BatchSampleConfig, BoundBatchOptions, SamplerConfig};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -146,6 +147,36 @@ impl GraphModel {
         .map_err(ModelError::invalid)?;
         ModelFit::new(self.clone(), binding, raw)
     }
+    /// Pathfinder variational inference on this model and `binding`
+    /// ([`crate::pathfinder::pathfinder_graph`]). `initial` holds one raw
+    /// (unconstrained) start per path, or `None` for random starts.
+    pub fn pathfinder(
+        &self,
+        binding: &DataBinding,
+        config: &PathfinderConfig,
+        initial: Option<Vec<Vec<f64>>>,
+    ) -> ModelResult<ModelPathfinder> {
+        binding
+            .validate_for(&self.structure)
+            .map_err(|e| ModelError::invalid(e.to_string()))?;
+        let result = crate::pathfinder::pathfinder_graph(&self.structure, binding, config, initial)
+            .map_err(ModelError::invalid)?;
+        let (samples, unconstrained_samples) =
+            sampler::constrain_chains(&self.structure, vec![result.draws.clone()])
+                .map_err(ModelError::invalid)?;
+        let raw = Arc::new(sampler::SampleResult {
+            samples,
+            unconstrained_samples,
+            accept_rates: Vec::new(),
+            step_sizes: Vec::new(),
+            divergences: Vec::new(),
+            transitions: Vec::new(),
+            param_names: self.structure.param_names.clone(),
+            max_tree_depth: None,
+        });
+        let samples = display_sample_result(&raw, &self.display_params)?;
+        Ok(ModelPathfinder { result, samples })
+    }
     /// Fit this model to many datasets on a bounded pool, as
     /// [`sampler::sample_batch_bound_with_initial`] does, keeping each
     /// successful cell as a [`ModelFit`]. `initial` is keyed by dataset ID.
@@ -249,6 +280,18 @@ impl CompiledDefinition {
             display_params: self.display_params,
         }
     }
+}
+
+/// A Pathfinder run on a graph model, with its draws reported like a fit's.
+#[derive(Clone, Debug)]
+pub struct ModelPathfinder {
+    /// Pathfinder's draws and diagnostics, in unconstrained coordinates.
+    pub result: PathfinderResult,
+    /// The same draws, constrained and in the reported parameter order
+    /// (derived non-centered parameters included), as a single chain. Only
+    /// `samples`, `unconstrained_samples` and `param_names` are filled; the
+    /// sampler telemetry fields are empty.
+    pub samples: Arc<sampler::SampleResult>,
 }
 
 /// One dataset of a model batch: the model, its data (or why it could not be

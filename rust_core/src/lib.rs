@@ -35,6 +35,7 @@ mod numerics;
 pub mod nuts;
 pub mod observation;
 pub mod param_ref;
+pub mod pathfinder;
 pub mod prior_sampling;
 pub(crate) mod progress;
 pub mod psis;
