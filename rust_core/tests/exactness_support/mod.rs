@@ -156,24 +156,14 @@ impl GaussianTarget {
     /// parameter with a `vector_normal_logp` prior, `mat_vec_mul` and a
     /// Normal likelihood with a constant scale.
     pub fn conjugate_regression() -> Self {
-        let (rows, p, tau, sigma) = (100, 10, 2.0, 1.0);
-        let mut rng = ChaCha8Rng::seed_from_u64(20_261_014);
-        let mut normal = || -> f64 { StandardNormal.sample(&mut rng) };
-        let scales: Vec<f64> = (0..p)
-            .map(|j| 0.2 * (15.0_f64).powf(j as f64 / (p - 1) as f64))
-            .collect();
-        let mut x = vec![0.0; rows * p];
-        for i in 0..rows {
-            let common = normal();
-            for j in 0..p {
-                x[i * p + j] = scales[j] * (normal() + 0.6 * common);
-            }
-        }
-        let beta_true: Vec<f64> = (0..p).map(|j| 1.5 * ((j as f64) * 0.9).cos()).collect();
-        let y: Vec<f64> = mat_vec(&x, &beta_true, p)
-            .into_iter()
-            .map(|mu| mu + sigma * normal())
-            .collect();
+        let RegressionData {
+            x,
+            y,
+            rows,
+            p,
+            tau,
+            sigma,
+        } = RegressionData::conjugate();
 
         // Posterior precision and the right-hand side X'y / sigma^2.
         let mut precision = vec![0.0; p * p];
@@ -239,6 +229,53 @@ impl GaussianTarget {
         let observed = graph.add_obs_data(self.c.clone());
         graph.normal_obs_logp(w, unit, observed);
         graph
+    }
+}
+
+/// The data and fixed scales of [`GaussianTarget::conjugate_regression`],
+/// for tests that write the same model another way.
+pub struct RegressionData {
+    /// Row-major `rows x p` design.
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    pub rows: usize,
+    pub p: usize,
+    /// Prior scale of every coefficient.
+    pub tau: f64,
+    /// Known noise scale.
+    pub sigma: f64,
+}
+
+impl RegressionData {
+    /// 100 rows and 10 columns on scales from 0.2 to 3 sharing a common
+    /// factor, with `tau = 2` and `sigma = 1`.
+    pub fn conjugate() -> Self {
+        let (rows, p, tau, sigma) = (100, 10, 2.0, 1.0);
+        let mut rng = ChaCha8Rng::seed_from_u64(20_261_014);
+        let mut normal = || -> f64 { StandardNormal.sample(&mut rng) };
+        let scales: Vec<f64> = (0..p)
+            .map(|j| 0.2 * (15.0_f64).powf(j as f64 / (p - 1) as f64))
+            .collect();
+        let mut x = vec![0.0; rows * p];
+        for i in 0..rows {
+            let common = normal();
+            for j in 0..p {
+                x[i * p + j] = scales[j] * (normal() + 0.6 * common);
+            }
+        }
+        let beta_true: Vec<f64> = (0..p).map(|j| 1.5 * ((j as f64) * 0.9).cos()).collect();
+        let y: Vec<f64> = mat_vec(&x, &beta_true, p)
+            .into_iter()
+            .map(|mu| mu + sigma * normal())
+            .collect();
+        Self {
+            x,
+            y,
+            rows,
+            p,
+            tau,
+            sigma,
+        }
     }
 }
 
@@ -613,6 +650,138 @@ pub fn check(label: &str, fit: &SampleResult, target: &GaussianTarget) -> Outcom
         divergences: report.divergences,
         warmup_leapfrog_steps,
         draw_leapfrog_steps,
+    }
+}
+
+/// Exact posterior means and variances of scalar quantities whose posterior
+/// need not be Gaussian (a Student-t mean, a log variance), for
+/// [`check_moments`].
+#[derive(Debug, Clone)]
+pub struct ExactMoments {
+    pub names: Vec<String>,
+    pub means: Vec<f64>,
+    pub variances: Vec<f64>,
+}
+
+/// The gate's per-coordinate checks, as [`check`] applies them, to
+/// `draws[chain][draw][quantity]` against `exact`: no divergences, bulk ESS
+/// at least [`MIN_ESS_BULK`] for each quantity and its squared deviation
+/// from the exact mean, and mean and variance errors under [`MAX_MCSE`]
+/// MCSE. The variance check needs a finite fourth moment, which every
+/// quantity it is used on has.
+///
+/// There is no squared-norm check, which needs a Gaussian target, so
+/// `squared_norm_z` is NaN; [`Outcome::passed`] and the failure list do not
+/// involve it.
+pub fn check_moments(
+    label: &str,
+    draws: &[Vec<Vec<f64>>],
+    exact: &ExactMoments,
+    divergences: usize,
+) -> Outcome {
+    let n = exact.means.len();
+    let accept_rates = vec![1.0; draws.len()];
+    let report = compute_diagnostics(draws, &exact.names, &accept_rates, divergences);
+    let squared: Vec<Vec<Vec<f64>>> = draws
+        .iter()
+        .map(|chain| {
+            chain
+                .iter()
+                .map(|draw| {
+                    draw.iter()
+                        .zip(&exact.means)
+                        .map(|(x, m)| (x - m).powi(2))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+    let squared_report = compute_diagnostics(&squared, &exact.names, &accept_rates, divergences);
+    let mean_z: Vec<f64> = (0..n)
+        .map(|i| (report.params[i].mean - exact.means[i]) / report.params[i].mcse_mean)
+        .collect();
+    let variance_z: Vec<f64> = (0..n)
+        .map(|i| {
+            (squared_report.params[i].mean - exact.variances[i])
+                / squared_report.params[i].mcse_mean
+        })
+        .collect();
+    let ess_bulk: Vec<f64> = report.params.iter().map(|p| p.ess_bulk).collect();
+    let squared_ess_bulk: Vec<f64> = squared_report.params.iter().map(|p| p.ess_bulk).collect();
+    let max_r_hat = report
+        .params
+        .iter()
+        .map(|p| p.r_hat)
+        .fold(f64::NEG_INFINITY, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.max(b)
+            }
+        });
+
+    let mut failures = Vec::new();
+    if divergences != 0 {
+        failures.push((
+            Check::Divergences,
+            format!("{divergences} divergent transitions"),
+        ));
+    }
+    for (series, ess) in [
+        ("", &ess_bulk),
+        ("squared deviation of ", &squared_ess_bulk),
+    ] {
+        if let Some((i, e)) = worst(ess, |e| -e) {
+            if !at_least(e, MIN_ESS_BULK) {
+                failures.push((
+                    Check::BulkEss,
+                    format!(
+                        "{series}{} has bulk ESS {e:.1}, below {MIN_ESS_BULK}",
+                        exact.names[i]
+                    ),
+                ));
+            }
+        }
+    }
+    if let Some((i, z)) = worst(&mean_z, f64::abs) {
+        if !within(z, MAX_MCSE) {
+            failures.push((
+                Check::Mean,
+                format!(
+                    "{} mean {} is {z:.2} MCSE (MCSE {}) from the exact {}",
+                    exact.names[i],
+                    report.params[i].mean,
+                    report.params[i].mcse_mean,
+                    exact.means[i]
+                ),
+            ));
+        }
+    }
+    if let Some((i, z)) = worst(&variance_z, f64::abs) {
+        if !within(z, MAX_MCSE) {
+            failures.push((
+                Check::Variance,
+                format!(
+                    "{} variance {} is {z:.2} MCSE (MCSE {}) from the exact {}",
+                    exact.names[i],
+                    squared_report.params[i].mean,
+                    squared_report.params[i].mcse_mean,
+                    exact.variances[i]
+                ),
+            ));
+        }
+    }
+    Outcome {
+        label: label.to_string(),
+        failures,
+        mean_z,
+        variance_z,
+        squared_norm_z: f64::NAN,
+        ess_bulk,
+        max_r_hat,
+        divergences,
+        warmup_leapfrog_steps: 0,
+        draw_leapfrog_steps: 0,
     }
 }
 
