@@ -1,4 +1,4 @@
-"""Worst split R-hat of the state variances of seven Gibbs/FFBS forecasting fits.
+"""Worst split R-hat of the state variances of eight Gibbs forecasting fits.
 
 Same protocol as benchmarks/llt_variance_mixing.py (commit e9039d8): five regimes,
 series of 200 and 1000 points, three data seeds (sampler seed 100 + s), 4 chains,
@@ -7,9 +7,12 @@ simulated from its own process. For every model, setting (regime, length) and
 variance it prints the worst R-hat over the seeds, then each variance's range of
 those worst values over the ten settings. The local level has one state variance, so
 its "balanced" and "near-zero second variance" regimes simulate the same series.
+The seasonal model with MA(1) noise is simulated with coefficient 0.4 and also
+reports its observation variance and coefficient.
 
-Run: python -m benchmarks.state_variance_mixing  (with the build to measure on
-PYTHONPATH). A full run takes about two minutes on 4 threads.
+Run: python -m benchmarks.state_variance_mixing [model name]...  (with the build to
+measure on PYTHONPATH). With no names every model runs; a full run takes about two
+minutes on 4 threads.
 """
 import sys
 
@@ -70,6 +73,24 @@ def simulate_seasonal(v, n, rng):
     return y
 
 
+MA_COEFFICIENT = 0.4
+
+
+def simulate_seasonal_ma1(v, n, rng):
+    """simulate_seasonal with MA(1) errors eps[t] + 0.4 eps[t - 1], Var(eps) = v[2]."""
+    sd = np.sqrt(v)
+    level, effects, y = 0.0, [0.5, -0.2, -0.4], np.empty(n)
+    previous = rng.normal(0.0, sd[2])
+    for t in range(n):
+        level += rng.normal(0.0, sd[0])
+        new = -sum(effects) + rng.normal(0.0, sd[1])
+        effects = [new] + effects[:-1]
+        innovation = rng.normal(0.0, sd[2])
+        y[t] = level + new + innovation + MA_COEFFICIENT * previous
+        previous = innovation
+    return y
+
+
 def exog(n):
     return dict(exog=np.linspace(-1.0, 1.0, n)[:, None],
                 coefficient_prior=rmc.GaussianCoefficientPrior([0.0], [[1.0]]))
@@ -90,11 +111,11 @@ def llt(y):
         initial_slope=0.0, initial_level_variance=10.0, initial_slope_variance=1.0)
 
 
-def seasonal(y):
+def seasonal(y, **noise):
     return rmc.BayesianSeasonalLocalLevel(
         period=PERIOD, level_variance_prior=ig("level"), seasonal_variance_prior=ig("slope"),
         observation_variance_prior=ig("observation"), initial_level=float(y[0]),
-        initial_level_variance=10.0)
+        initial_level_variance=10.0, **noise)
 
 
 def local_level(y):
@@ -124,6 +145,10 @@ MODELS = {
     "BayesianSeasonalLocalLevel with exog": (
         simulate_seasonal, lambda y, s: seasonal(y).fit(y, seed=s, **S, **exog(y.size)),
         ("level_variance", "seasonal_variance")),
+    "BayesianSeasonalLocalLevel, ma1 noise": (
+        simulate_seasonal_ma1,
+        lambda y, s: seasonal(y, observation_noise="ma1").fit(y, seed=s, **S),
+        ("level_variance", "seasonal_variance", "observation_variance", "ma_coefficient")),
     "BayesianLocalLevel": (simulate_level, lambda y, s: local_level(y).fit(y, seed=s, **S),
                            ("process_variance",)),
 }
@@ -134,7 +159,13 @@ def main():
     print(f"chains={CHAINS} warmup={WARMUP} draws={DRAWS} lengths={LENGTHS} seeds={SEEDS} "
           f"(sampler seed 100 + s) priors={PRIORS}")
     summary = {}
+    chosen = sys.argv[1:] or list(MODELS)
+    unknown = sorted(set(chosen) - set(MODELS))
+    if unknown:
+        raise SystemExit(f"unknown models {unknown}; choose from {list(MODELS)}")
     for model, (simulate, fit, names) in MODELS.items():
+        if model not in chosen:
+            continue
         for regime, truths in REGIMES.items():
             for n in LENGTHS:
                 worst = {name: 0.0 for name in names}

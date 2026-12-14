@@ -17,7 +17,7 @@ use rustmc_core::bayesian_regression::{
     fit_regression, GaussianCoefficientPrior, RegressionConfig,
 };
 use rustmc_core::bayesian_seasonal::{
-    fit_bayesian_seasonal_local_level, BayesianSeasonalLocalLevelConfig,
+    fit_bayesian_seasonal_local_level, BayesianSeasonalLocalLevelConfig, ObservationNoise,
     SeasonalLocalLevelPosterior, SeasonalLocalLevelPosteriorDraw,
 };
 use rustmc_core::bayesian_trend::{
@@ -89,6 +89,7 @@ fn seasonal_config() -> BayesianSeasonalLocalLevelConfig {
         level_variance_prior: ig(3.0, 0.2),
         seasonal_variance_prior: ig(3.0, 0.1),
         observation_variance_prior: ig(3.0, 0.4),
+        observation_noise: ObservationNoise::Iid,
         num_chains: 2,
         num_warmup: 5,
         num_draws: 5,
@@ -150,6 +151,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
                     seasonal_variance: 0.1,
                     observation_variance: 0.2,
                     terminal_state: vec![0.0; 4],
+                    ma1: None,
                 };
                 DRAWS
             ];

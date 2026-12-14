@@ -91,9 +91,12 @@ pub(crate) struct Moments {
 }
 
 /// Moments of the quantities `q`: the inferred variances, in prior order, then
-/// the latents, in the model's order.
+/// the coefficient when there is one (see [`Coefficient`]), then the latents,
+/// in the model's order.
 pub(crate) struct ExactPosterior {
     variance_count: usize,
+    /// The variances and the coefficient: where the latents start.
+    parameter_count: usize,
     /// `E[q_a]`.
     first: Vec<f64>,
     /// `E[q_a q_b]`, row-major over all quantities.
@@ -125,9 +128,9 @@ impl ExactPosterior {
 
     /// `E[v_k (x_i - E x_i)^2]` for variance `k` and latent `i`.
     fn variance_times_squared_deviation(&self, k: usize, i: usize) -> f64 {
-        let x = self.variance_count + i;
+        let x = self.parameter_count + i;
         let mean = self.first[x];
-        let latents = self.quantity_count() - self.variance_count;
+        let latents = self.quantity_count() - self.parameter_count;
         self.variance_times_square[k * latents + i]
             - 2.0 * mean * self.product[k * self.quantity_count() + x]
             + mean * mean * self.first[k]
@@ -168,8 +171,8 @@ impl ExactPosterior {
             }
         }
         for k in 0..self.variance_count {
-            for i in 0..count - self.variance_count {
-                let scale = self.first[k] * sd(self.variance_count + i).powi(2);
+            for i in 0..count - self.parameter_count {
+                let scale = self.first[k] * sd(self.parameter_count + i).powi(2);
                 consider(
                     (self.variance_times_squared_deviation(k, i)
                         - other.variance_times_squared_deviation(k, i))
@@ -178,8 +181,8 @@ impl ExactPosterior {
                     &|| {
                         format!(
                             "E[q{k} (q{} - E q{})^2]",
-                            self.variance_count + i,
-                            self.variance_count + i
+                            self.parameter_count + i,
+                            self.parameter_count + i
                         )
                     },
                 );
@@ -240,11 +243,51 @@ pub(crate) fn exact_posterior(
     axes: &[Axis],
 ) -> ExactPosterior {
     assert_eq!(axes.len(), priors.len(), "one axis per variance");
+    checked_posterior(&Grid::Fixed(model), priors, axes)
+}
+
+/// A coefficient under inference that enters the model's combinations rather
+/// than a term's variance, such as an MA(1) coefficient: the model is rebuilt
+/// at each of its values. It lies strictly between -1 and 1 and is integrated
+/// on a grid of `atanh(coefficient)`, where a prior that vanishes at both ends
+/// decays exponentially and the trapezoid rule converges as fast as on the log
+/// variances.
+pub(crate) struct Coefficient<'a> {
+    pub model_at: &'a dyn Fn(f64) -> LinearGaussianModel,
+    /// The prior's log density at a coefficient, up to a constant.
+    pub log_prior: &'a dyn Fn(f64) -> f64,
+    pub axis: Axis,
+}
+
+/// [`exact_posterior`] with a coefficient under inference as well as the
+/// variances. The coefficient's axis is the last, and its moments follow the
+/// variances' in the result. Products of a variance with each latent's
+/// squared deviation are checked for the variances only.
+pub(crate) fn exact_posterior_with_coefficient(
+    coefficient: &Coefficient<'_>,
+    priors: &[InverseGammaPrior],
+    axes: &[Axis],
+) -> ExactPosterior {
+    assert_eq!(axes.len(), priors.len(), "one axis per variance");
+    let mut all = axes.to_vec();
+    all.push(coefficient.axis);
+    checked_posterior(&Grid::WithCoefficient(coefficient), priors, &all)
+}
+
+/// The model integrated over: fixed, or rebuilt at each coefficient value.
+enum Grid<'a, 'b> {
+    Fixed(&'a LinearGaussianModel),
+    WithCoefficient(&'a Coefficient<'b>),
+}
+
+/// The moments on `axes`, after checking that halving the resolution along
+/// each axis and widening the grid leave them in place.
+fn checked_posterior(grid: &Grid, priors: &[InverseGammaPrior], axes: &[Axis]) -> ExactPosterior {
     assert!(
         axes.iter().all(|axis| axis.points % 2 == 1),
         "an odd number of points holds a grid of twice the spacing"
     );
-    let (fine, coarse) = integrate(model, priors, axes, true);
+    let (fine, coarse) = integrate(grid, priors, axes, true);
     for (k, coarse) in coarse.iter().enumerate() {
         let (coarser, moment) = fine.largest_difference(coarse);
         assert!(
@@ -254,7 +297,7 @@ pub(crate) fn exact_posterior(
         );
     }
     let widened = axes.iter().map(|axis| axis.widened()).collect::<Vec<_>>();
-    let (wide, _) = integrate(model, priors, &widened, false);
+    let (wide, _) = integrate(grid, priors, &widened, false);
     let (wider, moment) = fine.largest_difference(&wide);
     if wider >= WIDENING_TOLERANCE {
         // Name the axis whose widening moves the moments most.
@@ -264,7 +307,7 @@ pub(crate) fn exact_posterior(
                 one[k] = axes[k].widened();
                 (
                     k,
-                    fine.largest_difference(&integrate(model, priors, &one, false).0)
+                    fine.largest_difference(&integrate(grid, priors, &one, false).0)
                         .0,
                 )
             })
@@ -290,13 +333,13 @@ struct Sums {
 }
 
 impl Sums {
-    fn new(count: usize, variance_count: usize) -> Self {
+    fn new(count: usize, variance_count: usize, parameter_count: usize) -> Self {
         Self {
             largest: f64::NEG_INFINITY,
             total: 0.0,
             first: vec![0.0; count],
             product: vec![0.0; count * count],
-            variance_times_square: vec![0.0; variance_count * (count - variance_count)],
+            variance_times_square: vec![0.0; variance_count * (count - parameter_count)],
         }
     }
 
@@ -326,11 +369,12 @@ impl Sums {
         }
     }
 
-    fn finish(self, variance_count: usize) -> ExactPosterior {
+    fn finish(self, variance_count: usize, parameter_count: usize) -> ExactPosterior {
         let total = self.total;
         let normalize = |values: Vec<f64>| values.into_iter().map(|v| v / total).collect();
         ExactPosterior {
             variance_count,
+            parameter_count,
             first: normalize(self.first),
             product: normalize(self.product),
             variance_times_square: normalize(self.variance_times_square),
@@ -338,63 +382,142 @@ impl Sums {
     }
 }
 
+/// A model's covariances split by the variance that scales them, so a grid
+/// point's covariances are weighted sums rather than sums over every term:
+/// group 0 holds the fixed terms' contributions and group `k + 1` those of
+/// the terms with inferred variance `k`, at unit variance. Each group is
+/// row-major: observed by observed, latent by observed, and latent by latent.
+struct Parts {
+    residuals: Vec<f64>,
+    latent_constants: Vec<f64>,
+    observed: Vec<Vec<f64>>,
+    cross: Vec<Vec<f64>>,
+    latent: Vec<Vec<f64>>,
+}
+
+impl Parts {
+    fn new(model: &LinearGaussianModel, variance_count: usize) -> Self {
+        let groups = variance_count + 1;
+        let group_of = |term: &TermVariance| match *term {
+            TermVariance::Fixed(_) => 0,
+            TermVariance::Inferred(k) => k + 1,
+        };
+        let scale_of = |term: &TermVariance| match *term {
+            TermVariance::Fixed(value) => value,
+            TermVariance::Inferred(_) => 1.0,
+        };
+        let table = |rows: &[&Linear], columns: &[&Linear]| -> Vec<Vec<f64>> {
+            let mut table = vec![vec![0.0; rows.len() * columns.len()]; groups];
+            for (i, row) in rows.iter().enumerate() {
+                for (j, column) in columns.iter().enumerate() {
+                    for (k, term) in model.terms.iter().enumerate() {
+                        table[group_of(term)][i * columns.len() + j] +=
+                            row.coefficients[k] * column.coefficients[k] * scale_of(term);
+                    }
+                }
+            }
+            table
+        };
+        let observed = model
+            .observed
+            .iter()
+            .map(|(quantity, _)| quantity)
+            .collect::<Vec<_>>();
+        let latents = model.latents.iter().collect::<Vec<_>>();
+        Self {
+            residuals: model
+                .observed
+                .iter()
+                .map(|(quantity, value)| value - quantity.constant)
+                .collect(),
+            latent_constants: model.latents.iter().map(|latent| latent.constant).collect(),
+            observed: table(&observed, &observed),
+            cross: table(&latents, &observed),
+            latent: table(&latents, &latents),
+        }
+    }
+
+    /// `sum_g weights[g] groups[g]`.
+    fn combine(groups: &[Vec<f64>], weights: &[f64]) -> Vec<f64> {
+        let mut total = vec![0.0; groups[0].len()];
+        for (group, weight) in groups.iter().zip(weights) {
+            for (sum, value) in total.iter_mut().zip(group) {
+                *sum += weight * value;
+            }
+        }
+        total
+    }
+}
+
 /// The trapezoid integral on the grid, and for each axis the integral on the
 /// points even along it.
 fn integrate(
-    model: &LinearGaussianModel,
+    grid: &Grid,
     priors: &[InverseGammaPrior],
     axes: &[Axis],
     half_resolution: bool,
 ) -> (ExactPosterior, Vec<ExactPosterior>) {
     let dimension = priors.len();
-    let observed = model.observed.len();
-    let latent_count = model.latents.len();
-    let count = dimension + latent_count;
-    let residuals = model
-        .observed
-        .iter()
-        .map(|(quantity, value)| value - quantity.constant)
-        .collect::<Vec<_>>();
-    let mut fine = Sums::new(count, dimension);
-    let halved = if half_resolution { dimension } else { 0 };
+    // The coefficient's axis, when there is one, follows the variances' and
+    // so changes slowest: the model is rebuilt once per coefficient value.
+    let axis_count = axes.len();
+    let parameter_count = axis_count;
+    // The coefficient at an axis position, and its log prior in `atanh`
+    // coordinates, which includes the Jacobian `1 - value^2`.
+    let coefficient_at = |position: usize| -> (f64, f64) {
+        let value = axes[dimension].value(position).tanh();
+        let log_prior = match grid {
+            Grid::Fixed(_) => 0.0,
+            Grid::WithCoefficient(coefficient) => {
+                (coefficient.log_prior)(value) + value.ln_1p() + (-value).ln_1p()
+            }
+        };
+        (value, log_prior)
+    };
+    // The parts of the current model, and the coefficient position they were
+    // built at.
+    let mut built: (usize, Parts) = match grid {
+        Grid::Fixed(model) => (0, Parts::new(model, dimension)),
+        Grid::WithCoefficient(coefficient) => (
+            0,
+            Parts::new(&(coefficient.model_at)(coefficient_at(0).0), dimension),
+        ),
+    };
+    let observed = built.1.residuals.len();
+    let latent_count = built.1.latent_constants.len();
+    let count = parameter_count + latent_count;
+    let mut fine = Sums::new(count, dimension, parameter_count);
+    let halved = if half_resolution { axis_count } else { 0 };
     let mut coarse = (0..halved)
-        .map(|_| Sums::new(count, dimension))
+        .map(|_| Sums::new(count, dimension, parameter_count))
         .collect::<Vec<_>>();
 
-    let mut index = vec![0usize; dimension];
+    let mut index = vec![0usize; axis_count];
     loop {
-        let log_variances = index
+        let mut coefficient = None;
+        if let Grid::WithCoefficient(spec) = grid {
+            let position = index[dimension];
+            let (value, log_prior) = coefficient_at(position);
+            if built.0 != position {
+                built = (position, Parts::new(&(spec.model_at)(value), dimension));
+            }
+            coefficient = Some((value, log_prior));
+        }
+        let parts = &built.1;
+        assert_eq!(parts.residuals.len(), observed);
+        assert_eq!(parts.latent_constants.len(), latent_count);
+        let log_variances = index[..dimension]
             .iter()
             .zip(axes)
             .map(|(&i, axis)| axis.value(i))
             .collect::<Vec<_>>();
         let variances = log_variances.iter().map(|v| v.exp()).collect::<Vec<_>>();
-        let term_variances = model
-            .terms
-            .iter()
-            .map(|term| match *term {
-                TermVariance::Fixed(value) => value,
-                TermVariance::Inferred(k) => variances[k],
-            })
+        let weights = std::iter::once(1.0)
+            .chain(variances.iter().copied())
             .collect::<Vec<_>>();
-        let covariance = |a: &Linear, b: &Linear| -> f64 {
-            a.coefficients
-                .iter()
-                .zip(&b.coefficients)
-                .zip(&term_variances)
-                .map(|((x, y), v)| x * y * v)
-                .sum()
-        };
-        let mut matrix = vec![0.0; observed * observed];
-        for i in 0..observed {
-            for j in 0..=i {
-                let value = covariance(&model.observed[i].0, &model.observed[j].0);
-                matrix[i * observed + j] = value;
-                matrix[j * observed + i] = value;
-            }
-        }
+        let matrix = Parts::combine(&parts.observed, &weights);
         let lower = cholesky(&matrix, observed);
-        let whitened = forward_solve(&lower, observed, &residuals);
+        let whitened = forward_solve(&lower, observed, &parts.residuals);
         // Half the log determinant of the observations' covariance.
         let half_log_determinant = (0..observed)
             .map(|i| lower[i * observed + i].ln())
@@ -407,42 +530,41 @@ fn integrate(
             .zip(&variances)
             .map(|((prior, log_v), v)| -prior.shape * log_v - prior.scale / v)
             .sum::<f64>();
+        let log_prior = log_prior + coefficient.map_or(0.0, |(_, log_prior)| log_prior);
         let log_density =
             log_prior - half_log_determinant - 0.5 * whitened.iter().map(|z| z * z).sum::<f64>();
 
         // Each latent's conditional mean, and the whitened cross-covariances
         // that give the latents' conditional covariance.
-        let whitened_cross = model
-            .latents
-            .iter()
-            .map(|latent| {
-                let cross = model
-                    .observed
-                    .iter()
-                    .map(|(quantity, _)| covariance(latent, quantity))
-                    .collect::<Vec<_>>();
-                forward_solve(&lower, observed, &cross)
-            })
+        let cross = Parts::combine(&parts.cross, &weights);
+        let latent_covariance = Parts::combine(&parts.latent, &weights);
+        let whitened_cross = (0..latent_count)
+            .map(|i| forward_solve(&lower, observed, &cross[i * observed..(i + 1) * observed]))
             .collect::<Vec<_>>();
-        let means = model
-            .latents
+        let means = parts
+            .latent_constants
             .iter()
             .zip(&whitened_cross)
-            .map(|(latent, c)| latent.constant + dot(c, &whitened))
+            .map(|(constant, c)| constant + dot(c, &whitened))
             .collect::<Vec<_>>();
         let conditional_covariance = |i: usize, j: usize| {
-            covariance(&model.latents[i], &model.latents[j])
-                - dot(&whitened_cross[i], &whitened_cross[j])
+            latent_covariance[i * latent_count + j] - dot(&whitened_cross[i], &whitened_cross[j])
         };
         // `E[q | variances]`, `E[q_a q_b | variances]` and
-        // `E[v_k x_i^2 | variances]`.
-        let first = variances.iter().chain(&means).copied().collect::<Vec<_>>();
+        // `E[v_k x_i^2 | variances]`, with the coefficient among the
+        // conditioning parameters when there is one.
+        let first = variances
+            .iter()
+            .copied()
+            .chain(coefficient.map(|(value, _)| value))
+            .chain(means.iter().copied())
+            .collect::<Vec<_>>();
         let mut product = vec![0.0; count * count];
         for a in 0..count {
             for b in 0..count {
                 let mut value = first[a] * first[b];
-                if a >= dimension && b >= dimension {
-                    value += conditional_covariance(a - dimension, b - dimension);
+                if a >= parameter_count && b >= parameter_count {
+                    value += conditional_covariance(a - parameter_count, b - parameter_count);
                 }
                 product[a * count + b] = value;
             }
@@ -482,12 +604,12 @@ fn integrate(
 
         let mut axis = 0;
         loop {
-            if axis == dimension {
+            if axis == axis_count {
                 let coarse = coarse
                     .into_iter()
-                    .map(|sums| sums.finish(dimension))
+                    .map(|sums| sums.finish(dimension, parameter_count))
                     .collect();
-                return (fine.finish(dimension), coarse);
+                return (fine.finish(dimension, parameter_count), coarse);
             }
             index[axis] += 1;
             if index[axis] < axes[axis].points {
@@ -626,7 +748,7 @@ pub(crate) fn check_posterior(draws: &Draws, exact: &ExactPosterior) -> Vec<Fail
     };
     let deviations = (0..count).map(deviation).collect::<Vec<_>>();
     let comparisons =
-        count + count * (count + 1) / 2 + exact.variance_count * (count - exact.variance_count);
+        count + count * (count + 1) / 2 + exact.variance_count * (count - exact.parameter_count);
     let tolerance = mcse_tolerance(comparisons);
     let mut failures = Vec::new();
     let mut worst = (0.0f64, String::new());
@@ -664,8 +786,8 @@ pub(crate) fn check_posterior(draws: &Draws, exact: &ExactPosterior) -> Vec<Fail
         }
     }
     for k in 0..exact.variance_count {
-        for i in 0..count - exact.variance_count {
-            let x = exact.variance_count + i;
+        for i in 0..count - exact.parameter_count {
+            let x = exact.parameter_count + i;
             let products = elementwise(&draws[k].1, &deviations[x], |v, d| v * d * d);
             let label = format!("{} times {}'s squared deviation", draws[k].0, draws[x].0);
             let error = Estimate::new(label.clone(), Check::Dependence, &products).compare(

@@ -29,7 +29,7 @@ use rustmc_core::bayesian_regression::{
 };
 use rustmc_core::bayesian_seasonal::{
     fit_bayesian_seasonal_local_level,
-    BayesianSeasonalLocalLevelConfig as CoreBayesianSeasonalLocalLevelConfig,
+    BayesianSeasonalLocalLevelConfig as CoreBayesianSeasonalLocalLevelConfig, ObservationNoise,
     SeasonalPosteriorPredictiveForecast as CoreSeasonalPosteriorPredictiveForecast,
 };
 use rustmc_core::bayesian_trend::{
@@ -91,9 +91,27 @@ enum CellForecast {
 }
 impl Config {
     fn allocation_size(&self, history: usize) -> Result<usize, String> {
+        // Filter and smoother workspaces span the history, with eight dense
+        // buffers per step, except for the MA(1) seasonal filter, which keeps
+        // one square root of the augmented covariance per chain.
+        let mut workspace_steps = history.checked_add(1).ok_or("history overflow")?;
+        let mut buffers = 8;
         let (chains, draws, parameters, dimension) = match self {
             Self::Hurdle(c) => (c.num_chains, c.num_draws, 4, 1),
             Self::Local(c) => (c.num_chains, c.num_draws, 3, 1),
+            Self::Seasonal(c) if matches!(c.observation_noise, ObservationNoise::Ma1 { .. }) => {
+                workspace_steps = 1;
+                buffers = 1;
+                // Three variances, the coefficient, the terminal state and
+                // the terminal innovation; the filter's square root spans the
+                // state, the innovation and the previous innovation.
+                (
+                    c.num_chains,
+                    c.num_draws,
+                    c.period.checked_add(5).ok_or("dimension overflow")?,
+                    c.period.checked_add(2).ok_or("dimension overflow")?,
+                )
+            }
             Self::Seasonal(c) => (
                 c.num_chains,
                 c.num_draws,
@@ -123,10 +141,10 @@ impl Config {
         // Include a pre-observation state and conservative dense filter/smoother buffers.
         allocation_product(&[
             chains.max(1),
-            history.checked_add(1).ok_or("history overflow")?,
+            workspace_steps,
             dimension,
             dimension,
-            8,
+            buffers,
         ])?;
         let posterior = allocation_product(&[chains, draws, parameters])?;
         let retained = posterior
@@ -234,6 +252,9 @@ impl CellFit {
     fn forecast_allocation_size(&self, steps: usize) -> Result<usize, String> {
         let components = match self {
             Self::Local(_) | Self::Ar(_) | Self::Hurdle(_) => 3,
+            // Under MA(1) noise one more value per draw, the carried noise,
+            // counted conservatively as a whole path.
+            Self::Seasonal(fit) if fit.posterior.is_ma1() => 5,
             Self::Seasonal(_) | Self::Trend(_) => 4,
             Self::Regression(_) => 6,
         };

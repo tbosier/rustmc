@@ -236,3 +236,198 @@ def test_validation_rejects_insufficient_or_invalid_seasonal_fits(rustmc_module)
             forecast.interval(level)
         with pytest.raises(ValueError, match="strictly between"):
             forecast.cumulative_interval(level)
+
+
+def ma1_observations(seed=5, count=60, coefficient=0.6, variances=(0.04, 0.01, 0.2)):
+    """A period-4 seasonal local level whose errors are eps[t] + coefficient eps[t - 1]."""
+    rng = np.random.default_rng(seed)
+    sd = np.sqrt(variances)
+    level, effects, values = 5.0, [-0.25, -0.25, -0.5], []
+    previous = rng.normal(0.0, sd[2])
+    for _ in range(count):
+        level += rng.normal(0.0, sd[0])
+        effect = -sum(effects) + rng.normal(0.0, sd[1])
+        effects = [effect] + effects[:-1]
+        innovation = rng.normal(0.0, sd[2])
+        values.append(level + effect + innovation + coefficient * previous)
+        previous = innovation
+    return np.asarray(values)
+
+
+def make_ma1_model(rmc, **options):
+    return rmc.BayesianSeasonalLocalLevel(
+        period=4,
+        level_variance_prior=rmc.InverseGammaPrior(3.0, 0.16),
+        seasonal_variance_prior=rmc.InverseGammaPrior(3.0, 0.08),
+        observation_variance_prior=rmc.InverseGammaPrior(3.0, 0.36),
+        initial_level=5.0,
+        initial_seasonal_effects=[1.0, -0.5, -0.25, -0.25],
+        initial_level_variance=4.0,
+        initial_seasonal_variance=2.0,
+        observation_noise="ma1",
+        **options,
+    )
+
+
+def test_ma1_noise_options_and_their_errors(rustmc_module):
+    rmc = rustmc_module
+    default = make_model(rmc)
+    assert default.observation_noise == "iid"
+    assert default.ma_coefficient_prior is None
+    assert "observation_noise" not in repr(default)
+
+    model = make_ma1_model(rmc)
+    assert model.observation_noise == "ma1"
+    prior = model.ma_coefficient_prior
+    assert (prior.alpha, prior.beta) == (2.0, 2.0)
+    assert "observation_noise='ma1'" in repr(model)
+    custom = make_ma1_model(rmc, ma_coefficient_prior=rmc.ShiftedBetaPrior(3.0, 1.5))
+    assert (custom.ma_coefficient_prior.alpha, custom.ma_coefficient_prior.beta) == (3.0, 1.5)
+
+    # Shapes below 1, or above 1e6, put prior mass where a coefficient rounds
+    # onto -1 or 1, which the sampler cannot reach.
+    for alpha, beta in ((0.0, 2.0), (0.5, 2.0), (2.0, 0.99), (2.0, -1.0), (np.nan, 2.0),
+                        (np.inf, 2.0), (1e20, 1.0), (1.0, 2e6)):
+        with pytest.raises(ValueError):
+            rmc.ShiftedBetaPrior(alpha, beta)
+    rmc.ShiftedBetaPrior(1.0, 1.0)
+    rmc.ShiftedBetaPrior(1e6, 1.0)
+    priors = [rmc.InverseGammaPrior(3.0, 0.16), rmc.InverseGammaPrior(3.0, 0.08),
+              rmc.InverseGammaPrior(3.0, 0.36)]
+    with pytest.raises(ValueError, match="observation_noise"):
+        rmc.BayesianSeasonalLocalLevel(4, *priors, observation_noise="ar1")
+    with pytest.raises(ValueError, match="requires observation_noise='ma1'"):
+        rmc.BayesianSeasonalLocalLevel(4, *priors, ma_coefficient_prior=rmc.ShiftedBetaPrior(2, 2))
+    # A diffuse initial state is accepted.
+    rmc.BayesianSeasonalLocalLevel(
+        4, *priors, observation_noise="ma1", initial_level_variance=1e15,
+        initial_seasonal_variance=1e15).fit(ma1_observations(), chains=1, draws=4, warmup=2)
+    # With every observed value isolated by missing ones the data cannot tell
+    # the coefficient's sign, so the fit is refused; the default noise fits.
+    isolated = ma1_observations()
+    isolated[1::2] = np.nan
+    with pytest.raises(ValueError, match="neighboring observed values"):
+        make_ma1_model(rmc).fit(isolated, chains=1, draws=4, warmup=2)
+    make_model(rmc).fit(isolated, chains=1, draws=4, warmup=2)
+    # Regression on exog assumes independent errors.
+    y = ma1_observations()
+    x = np.linspace(-1, 1, y.size)[:, None]
+    prior = rmc.GaussianCoefficientPrior([0.0], [[1.0]])
+    with pytest.raises(ValueError, match="exog is not supported"):
+        model.fit(y, chains=1, draws=4, warmup=2, exog=x, coefficient_prior=prior)
+    with pytest.raises(ValueError, match="exog is not supported"):
+        model.fit_batch([y, y], ids=["a", "b"], chains=1, draws=4, warmup=2,
+                        exog=[x, x], coefficient_priors=[prior, prior])
+
+
+def test_ma1_fit_reports_the_coefficient_everywhere(rustmc_module):
+    rmc = rustmc_module
+    y = ma1_observations()
+    y[[9, 30]] = np.nan
+    model = make_ma1_model(rmc)
+    fit = model.fit(y, chains=2, draws=60, warmup=40, seed=17)
+    repeated = model.fit(y, chains=2, draws=60, warmup=40, seed=17)
+    assert fit.observation_noise == "ma1"
+    samples = fit.get_samples_2d()
+    assert {"ma_coefficient", "terminal_noise_innovation"} <= set(samples)
+    for name, values in samples.items():
+        assert values.shape == (2, 60)
+        assert np.isfinite(values).all()
+        np.testing.assert_array_equal(values, repeated.get_samples_2d()[name])
+    assert np.all(np.abs(samples["ma_coefficient"]) < 1.0)
+    assert np.std(samples["ma_coefficient"]) > 0.0
+
+    names = [row["name"] for row in fit.diagnostics()]
+    assert "ma_coefficient" in names and "terminal_noise_innovation" in names
+    summary_rows = {line.split()[0] for line in fit.summary().splitlines() if line.strip()}
+    assert {"ma_coefficient", "terminal_noise_innovation"} <= summary_rows
+    assert fit.sampler_stats["sampler"] == (
+        "Gibbs over variances and MA(1) coefficient with states integrated out (slice steps)")
+    assert "square-root Kalman filter" in rmc.BayesianSeasonalLocalLevel.__doc__
+    assert not any(w["code"] == "known_limitation" for w in fit.warnings())
+    # The independent-noise fit keeps its own sampler name and limitation.
+    iid = make_model(rmc).fit(y, chains=2, draws=60, warmup=40, seed=17)
+    assert iid.sampler_stats["sampler"] == "conjugate Gibbs/FFBS"
+    assert "ma_coefficient" not in iid.get_samples_2d()
+
+
+def test_ma1_forecast_carries_the_last_innovation_into_the_first_step(rustmc_module, tmp_path):
+    rmc = rustmc_module
+    fit = make_ma1_model(rmc).fit(ma1_observations(), chains=2, draws=50, warmup=40, seed=3)
+    forecast = fit.forecast(steps=5, seed=8)
+    samples = fit.get_samples_2d()
+    carried = samples["ma_coefficient"] * samples["terminal_noise_innovation"]
+    signal = forecast.level_samples + forecast.seasonal_samples
+    np.testing.assert_allclose(forecast.mean_samples[..., 0], signal[..., 0] + carried)
+    np.testing.assert_array_equal(forecast.mean_samples[..., 1:], signal[..., 1:])
+    np.testing.assert_array_equal(
+        forecast.observation_samples, fit.forecast(steps=5, seed=8).observation_samples
+    )
+
+    draws = rmc.ForecastDraws.from_result(forecast)
+    np.testing.assert_array_equal(draws.mean_samples, forecast.mean_samples)
+    path = tmp_path / "ma1.npz"
+    draws.save(path)
+    loaded = rmc.ForecastDraws.load(path)
+    np.testing.assert_array_equal(loaded.observation_samples, forecast.observation_samples)
+    np.testing.assert_array_equal(loaded.mean_samples, forecast.mean_samples)
+
+
+def test_ma1_coefficient_recovers_the_sign_and_size_of_the_correlation(rustmc_module):
+    """The exported coefficient must carry the data's sign, not just a magnitude.
+
+    Under the default prior alone the posterior mean is 0 and the 90% interval is
+    about (-0.73, 0.73), so neither window below can be reached without the data.
+    """
+    model = make_ma1_model(rustmc_module)
+    for truth, window in ((0.8, (0.5, 0.95)), (-0.6, (-0.85, -0.3))):
+        y = ma1_observations(seed=11, count=400, coefficient=truth)
+        fit = model.fit(y, chains=2, draws=300, warmup=200, seed=3)
+        mean = float(fit.get_samples_2d()["ma_coefficient"].mean())
+        assert window[0] < mean < window[1], (truth, mean)
+
+
+def test_ma1_batch_cells_are_ma1_fits(rustmc_module):
+    model = make_ma1_model(rustmc_module)
+    series = [ma1_observations(seed=1), ma1_observations(seed=2)]
+    batch = model.fit_batch(series, ids=["a", "b"], chains=2, draws=30, warmup=20, seed=4)
+    warnings = batch.warnings()
+    for cell in ("a", "b"):
+        assert batch[cell].observation_noise == "ma1"
+        assert "ma_coefficient" in batch[cell].get_samples_2d()
+        assert not any(w["code"] == "known_limitation" for w in warnings[cell])
+
+    # The batch size guard charges the MA(1) filter one square root of the
+    # augmented covariance per chain, not the dense smoother buffers over the
+    # history that FFBS needs. Those put this weekly cell over the limit
+    # although the single fit runs.
+    rmc = rustmc_module
+    y = np.sin(np.arange(300) * 2 * np.pi / 52)
+    weekly = rmc.BayesianSeasonalLocalLevel(52, rmc.InverseGammaPrior(3.0, 0.1),
+                                            rmc.InverseGammaPrior(3.0, 0.01),
+                                            rmc.InverseGammaPrior(3.0, 0.3),
+                                            observation_noise="ma1")
+    batch = weekly.fit_batch([y], ids=["weekly"], chains=4, draws=1, warmup=1, seed=1)
+    assert batch["weekly"].observation_noise == "ma1"
+
+    # Nor eight such square roots: at period 900, four chains hold four
+    # 902 by 902 factors, 3,254,416 values, and eight per chain would be
+    # 26,035,328, over the 25,000,000 limit. The single fit runs, so the
+    # one-cell batch must too.
+    long = rmc.BayesianSeasonalLocalLevel(900, rmc.InverseGammaPrior(3.0, 0.1),
+                                          rmc.InverseGammaPrior(3.0, 0.01),
+                                          rmc.InverseGammaPrior(3.0, 0.3),
+                                          observation_noise="ma1")
+    y = np.array([0.1, -0.2, 0.3])
+    long.fit(y, chains=4, draws=1, warmup=1, seed=1)
+    batch = long.fit_batch([y], ids=["long"], chains=4, draws=1, warmup=1, seed=1)
+    assert batch["long"].observation_noise == "ma1"
+
+
+def test_ma1_fit_converts_to_arviz(rustmc_module):
+    pytest.importorskip("arviz")
+    fit = make_ma1_model(rustmc_module).fit(ma1_observations(), chains=2, draws=30, warmup=20,
+                                            seed=2)
+    data = fit.to_arviz()
+    assert data.posterior["ma_coefficient"].shape == (2, 30)
+    assert data.posterior["terminal_noise_innovation"].shape == (2, 30)
