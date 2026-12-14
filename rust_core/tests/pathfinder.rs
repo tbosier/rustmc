@@ -1,6 +1,6 @@
 //! Pathfinder end to end: exact Gaussian moments, non-Gaussian targets
 //! against NUTS, k-hat on the funnel, failure reporting, determinism, graph
-//! models.
+//! models, and NUTS started from Pathfinder draws.
 //!
 //! `examples/pathfinder_validation.rs` prints the fuller tables these
 //! assertions are drawn from.
@@ -12,7 +12,8 @@ use rustmc_core::data::{DataBinding, DataInputs};
 use rustmc_core::graph::Graph;
 use rustmc_core::model::{compile, GraphModel, ModelSpec};
 use rustmc_core::pathfinder::{
-    pathfinder, pathfinder_graph, LbfgsTermination, PathfinderConfig, PathfinderResult,
+    pathfinder, pathfinder_graph, sample_target_with_pathfinder_init, LbfgsTermination,
+    PathfinderConfig, PathfinderResult,
 };
 use rustmc_core::sampler::SamplerConfig;
 use rustmc_core::target::{sample_target, LogDensity};
@@ -541,6 +542,148 @@ fn unusable_starts_and_target_errors_are_errors() {
     assert!(error.contains("num_elbo_draws"), "{error}");
 }
 
+#[test]
+fn initial_positions_prefer_distinct_finite_draws() {
+    let target = DiagonalGaussian::spread(4);
+    let result = pathfinder(&target, &PathfinderConfig::default(), None).unwrap();
+    let starts = result.initial_positions(6, |_| Ok(true)).unwrap();
+    assert_eq!(starts.len(), 6);
+    for (i, a) in starts.iter().enumerate() {
+        assert!(result.draws.contains(a));
+        for b in &starts[..i] {
+            assert_ne!(a, b);
+        }
+    }
+}
+
+#[test]
+fn initial_positions_skip_draws_the_check_refuses() {
+    let target = DiagonalGaussian::spread(2);
+    let result = pathfinder(&target, &PathfinderConfig::default(), None).unwrap();
+    let starts = result.initial_positions(4, |x| Ok(x[0] > -2.0)).unwrap();
+    assert!(starts.iter().all(|x| x[0] > -2.0));
+    let error = result.initial_positions(4, |_| Ok(false)).unwrap_err();
+    assert!(error.contains("finite log density and gradient"), "{error}");
+    let error = result
+        .initial_positions(4, |_| Err("backend down".to_string()))
+        .unwrap_err();
+    assert_eq!(error, "backend down");
+}
+
+/// A standard normal whose gradient is NaN below -0.3, though its density is
+/// finite there: a draw there can be scored but cannot start a chain.
+struct NanGradientBelowPoint3;
+
+impl LogDensity for NanGradientBelowPoint3 {
+    fn dimension(&self) -> usize {
+        1
+    }
+    fn log_density_gradient(&self, q: &[f64], g: &mut [f64]) -> Result<f64, String> {
+        g[0] = if q[0] < -0.3 { f64::NAN } else { -q[0] };
+        Ok(-0.5 * q[0] * q[0])
+    }
+}
+
+#[test]
+fn pathfinder_starts_skip_draws_with_a_non_finite_gradient() {
+    // Most draws have a usable gradient, but the first ones taken used to
+    // include draws below -0.3 and the sampler refused them, failing the
+    // call for seeds 1, 2, 3 and 5.
+    for seed in 1..=5 {
+        let (fit, found) = sample_target_with_pathfinder_init(
+            &NanGradientBelowPoint3,
+            SamplerConfig {
+                num_chains: 4,
+                num_draws: 100,
+                num_warmup: 100,
+                show_progress: false,
+                seed,
+                ..Default::default()
+            },
+            &PathfinderConfig {
+                seed,
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("seed {seed}: {error}"));
+        assert_eq!(fit.samples.len(), 4);
+        assert!(found.draws.iter().any(|d| d[0] < -0.3), "seed {seed}");
+    }
+}
+
+#[test]
+fn an_oversized_sampling_request_is_refused_before_pathfinder_runs() {
+    struct Counting(std::sync::atomic::AtomicUsize);
+    impl LogDensity for Counting {
+        fn dimension(&self) -> usize {
+            300
+        }
+        fn log_density_gradient(&self, q: &[f64], g: &mut [f64]) -> Result<f64, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            for (g, q) in g.iter_mut().zip(q) {
+                *g = -q;
+            }
+            Ok(-0.5 * q.iter().map(|v| v * v).sum::<f64>())
+        }
+    }
+    let target = Counting(Default::default());
+    // 4 chains of a million 300-dimensional draws: within the transition
+    // limit, but 1.2e9 retained values.
+    let error = sample_target_with_pathfinder_init(
+        &target,
+        SamplerConfig {
+            num_chains: 4,
+            num_draws: 1_000_000,
+            num_warmup: 100,
+            show_progress: false,
+            ..Default::default()
+        },
+        &PathfinderConfig::default(),
+    )
+    .unwrap_err();
+    assert!(error.contains("safety limit"), "{error}");
+    assert_eq!(target.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
+fn nuts_from_pathfinder_starts_recovers_a_correlated_gaussian() {
+    let target = CorrelatedGaussian::ar1(10, 0.9);
+    let config = SamplerConfig {
+        num_chains: 4,
+        num_draws: 2000,
+        num_warmup: 300,
+        show_progress: false,
+        seed: 9,
+        ..Default::default()
+    };
+    let (fit, found) =
+        sample_target_with_pathfinder_init(&target, config.clone(), &PathfinderConfig::default())
+            .unwrap();
+    assert_eq!(found.successful_paths(), 4);
+    let report = fit.diagnostics();
+    assert_eq!(fit.total_divergences(), 0);
+    for (i, p) in report.params.iter().enumerate() {
+        assert!(p.r_hat < 1.01, "{}: r-hat {}", p.name, p.r_hat);
+        assert!(p.ess_bulk > 400.0, "{}: ESS {}", p.name, p.ess_bulk);
+        let z = (p.mean - target.mean[i]) / p.mcse_mean;
+        assert!(
+            z.abs() < 4.0,
+            "{}: mean {} vs {} ({z} MCSE)",
+            p.name,
+            p.mean,
+            target.mean[i]
+        );
+    }
+    // Without Pathfinder the starts are still the seeded random ones:
+    // repeatable, and not the Pathfinder starts. (This does not compare with
+    // the previous release; the random start code only gained a seed-domain
+    // parameter, which the sampler passes as before.)
+    let plain = sample_target(&target, config.clone(), None).unwrap();
+    let again = sample_target(&target, config, None).unwrap();
+    assert_eq!(plain.samples, again.samples);
+    assert_ne!(plain.samples, fit.samples);
+}
+
 fn graph_model() -> (GraphModel, DataBinding) {
     // mu ~ Normal(0, 10), sigma ~ HalfNormal(5), y ~ Normal(mu, sigma).
     let definition: ModelSpec = serde_json::from_value(serde_json::json!({
@@ -577,7 +720,7 @@ fn graph_model() -> (GraphModel, DataBinding) {
 }
 
 #[test]
-fn graph_models_report_constrained_draws() {
+fn graph_models_report_constrained_draws_and_start_nuts() {
     let (model, binding) = graph_model();
     let found = model
         .pathfinder(&binding, &PathfinderConfig::default(), None)
@@ -620,6 +763,15 @@ fn graph_models_report_constrained_draws() {
     )
     .unwrap();
     assert_eq!(direct.draws, found.result.draws);
+    // And NUTS from Pathfinder starts.
+    let (fit, _) = model
+        .sample_with_pathfinder_init(binding, config, &PathfinderConfig::default())
+        .unwrap();
+    let report = fit.samples.diagnostics();
+    for (i, p) in report.params.iter().enumerate() {
+        assert!(p.r_hat < 1.01);
+        assert!(((p.mean - ref_mean[i]) / ref_sd[i]).abs() < 0.1);
+    }
 }
 
 #[test]

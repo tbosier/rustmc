@@ -1039,7 +1039,7 @@ class CompiledModel:
         max_tree_depth: int = 10,
         num_leapfrog_steps: int = 15,
         show_progress: bool = True,
-        init: ArrayLike | None = None,
+        init: ArrayLike | Literal["pathfinder"] | None = None,
         metric: Literal["auto", "diag", "dense"] = "auto",
     ) -> FitResult: ...
     def pathfinder(
@@ -1885,7 +1885,7 @@ def sample(
     max_tree_depth: int = 10,
     num_leapfrog_steps: int = 15,
     show_progress: bool = True,
-    init: ArrayLike | None = None,
+    init: ArrayLike | Literal["pathfinder"] | None = None,
     metric: Literal["auto", "diag", "dense"] = "auto",
 ) -> FitResult: ...
 

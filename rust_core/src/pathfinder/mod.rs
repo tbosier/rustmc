@@ -59,6 +59,7 @@ use crate::graph::Graph;
 use crate::psis;
 use crate::sampler::{
     random_initial_position_in_domain, reject_discrete_latent_parameters, with_thread_pool,
+    SampleResult, SamplerConfig,
 };
 use crate::seeding::{
     chain_seed, stream_seed, PATHFINDER_INIT_SEED_DOMAIN, PATHFINDER_PATH_SEED_DOMAIN,
@@ -72,6 +73,7 @@ use rand_chacha::ChaCha8Rng;
 use rand_distr::StandardNormal;
 use rayon::prelude::*;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// Pathfinder settings. The defaults are CmdStan's `pathfinder` defaults.
 #[derive(Debug, Clone)]
@@ -361,6 +363,49 @@ impl PathfinderResult {
         cov.iter_mut().for_each(|c| *c /= denominator);
         cov
     }
+
+    /// One start per chain for NUTS or HMC, taken from the returned draws in
+    /// order: draws with a finite log density that `usable` accepts, each
+    /// point at most once while there are enough. A sampler also needs a
+    /// finite gradient at its start, which a draw's finite log density does
+    /// not promise, so `usable` should check it. When there are fewer
+    /// distinct usable draws than chains (heavily degenerate importance
+    /// weights), starts repeat. Resampled draws are mixed across paths, but
+    /// without resampling the draws are in path order, so every start can
+    /// come from the first successful path.
+    ///
+    /// # Errors
+    ///
+    /// No draw is usable, or `usable` fails.
+    pub fn initial_positions(
+        &self,
+        num_chains: usize,
+        mut usable: impl FnMut(&[f64]) -> Result<bool, String>,
+    ) -> Result<Vec<Vec<f64>>, String> {
+        let mut distinct: Vec<&Vec<f64>> = Vec::new();
+        let mut seen: HashSet<Vec<u64>> = HashSet::new();
+        for (draw, log_p) in self.draws.iter().zip(&self.log_density) {
+            if distinct.len() == num_chains {
+                break;
+            }
+            if !log_p.is_finite() || !seen.insert(draw.iter().map(|x| x.to_bits()).collect()) {
+                continue;
+            }
+            if usable(draw)? {
+                distinct.push(draw);
+            }
+        }
+        if distinct.is_empty() {
+            return Err(
+                "no Pathfinder draw has a finite log density and gradient to start \
+                        a chain from"
+                    .into(),
+            );
+        }
+        Ok((0..num_chains)
+            .map(|chain| distinct[chain % distinct.len()].clone())
+            .collect())
+    }
 }
 
 /// Pathfinder on a custom target, in its unconstrained coordinates.
@@ -420,6 +465,57 @@ pub fn pathfinder_graph(
             Ok(GraphDensity { graph, evaluator })
         },
     )
+}
+
+/// Sample a custom target with NUTS or HMC, starting each chain from a
+/// Pathfinder draw ([`PathfinderResult::initial_positions`]). Returns the
+/// fit and the Pathfinder run that chose the starts.
+pub fn sample_target_with_pathfinder_init<T: LogDensity + ?Sized>(
+    target: &T,
+    config: SamplerConfig,
+    pathfinder_config: &PathfinderConfig,
+) -> Result<(SampleResult, PathfinderResult), String> {
+    config.validate()?;
+    // The sampler's own size check, before Pathfinder runs and before one
+    // start per chain is allocated.
+    crate::sampler::check_retained_draws(config.num_chains, config.num_draws, target.dimension())?;
+    let found = pathfinder(target, pathfinder_config, None)?;
+    let mut density = TargetDensity {
+        target,
+        scratch: Vec::new(),
+    };
+    let mut gradient = vec![0.0; target.dimension()];
+    let initial = found.initial_positions(config.num_chains, |x| {
+        Ok(density.evaluate(x, &mut gradient)?.is_some())
+    })?;
+    let fit = crate::target::sample_target(target, config, Some(initial))?;
+    Ok((fit, found))
+}
+
+/// Sample a bound graph model with NUTS or HMC, starting each chain from a
+/// Pathfinder draw. See [`sample_target_with_pathfinder_init`].
+pub fn sample_bound_with_pathfinder_init(
+    graph: Arc<Graph>,
+    binding: DataBinding,
+    config: SamplerConfig,
+    pathfinder_config: &PathfinderConfig,
+) -> Result<(SampleResult, PathfinderResult), String> {
+    config.validate()?;
+    // The sampler's own size check, before Pathfinder runs and before one
+    // start per chain is allocated.
+    crate::sampler::check_retained_draws(config.num_chains, config.num_draws, graph.param_count)?;
+    let found = pathfinder_graph(&graph, &binding, pathfinder_config, None)?;
+    let mut density = GraphDensity {
+        graph: &graph,
+        evaluator: Evaluator::try_with_binding(&graph, binding.clone())
+            .map_err(|error| error.to_string())?,
+    };
+    let mut gradient = vec![0.0; graph.param_count];
+    let initial = found.initial_positions(config.num_chains, |x| {
+        Ok(density.evaluate(x, &mut gradient)?.is_some())
+    })?;
+    let fit = crate::sampler::sample_bound_with_init(graph, binding, config, Some(initial))?;
+    Ok((fit, found))
 }
 
 /// A log density for one path: `Ok(Some(log p))` with the gradient of

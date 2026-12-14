@@ -147,6 +147,25 @@ impl GraphModel {
         .map_err(ModelError::invalid)?;
         ModelFit::new(self.clone(), binding, raw)
     }
+    /// Sample as [`Self::sample`] does, starting each chain from a draw of a
+    /// Pathfinder run on the same data
+    /// ([`crate::pathfinder::PathfinderResult::initial_positions`]), and
+    /// return that run with the fit.
+    pub fn sample_with_pathfinder_init(
+        &self,
+        binding: DataBinding,
+        config: SamplerConfig,
+        pathfinder_config: &PathfinderConfig,
+    ) -> ModelResult<(ModelFit, PathfinderResult)> {
+        let (raw, found) = crate::pathfinder::sample_bound_with_pathfinder_init(
+            Arc::clone(&self.structure),
+            binding.clone(),
+            config,
+            pathfinder_config,
+        )
+        .map_err(ModelError::invalid)?;
+        Ok((ModelFit::new(self.clone(), binding, raw)?, found))
+    }
     /// Pathfinder variational inference on this model and `binding`
     /// ([`crate::pathfinder::pathfinder_graph`]). `initial` holds one raw
     /// (unconstrained) start per path, or `None` for random starts.

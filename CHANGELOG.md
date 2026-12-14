@@ -41,6 +41,15 @@ versioning while the public API is stabilized.
   measured, though it cannot flag a
   mode that no path found, or mass misallocated between modes that different paths
   found. See [the reference](docs/reference.md#compiledmodelpathfinder).
+- `sample(..., init="pathfinder")`, on `CompiledModel` and `rmc.sample`, starts each
+  chain at a Pathfinder draw where the log density and gradient are finite, a
+  different one per chain while there are enough. The default start is unchanged.
+  With `warmup=200` over five seeds it cut warmup divergences from 291 to 92 and
+  raised the lowest bulk ESS, averaged over the seeds, from 3957 to 6365 for a narrow
+  Gaussian far from the origin, and made no clear difference for logistic regression,
+  eight schools (centered or not), or a 50-dimensional correlated Gaussian. Those
+  numbers leave out the Pathfinder run's own cost. A wrong-typed `init` now gets a
+  `TypeError` message that also names `"pathfinder"`.
 - **Compound samplers in Rust (`rustmc_core::kernels`).** One chain can now update
   different blocks of a custom `LogDensity` with different kernels: NUTS or HMC on some
   coordinates, exact Gibbs draws on others, slice, random-walk Metropolis or elliptical
