@@ -54,6 +54,43 @@ pub const POSTERIOR_PREDICT_SEED_DOMAIN: u64 = 0x5052_4544_5F47_454E;
 /// Domain separator for a prior-predictive stream, `"PRIOR_GN"`.
 pub const PRIOR_PREDICT_SEED_DOMAIN: u64 = 0x5052_494F_525F_474E;
 
+/// Domain separator for the random starting points of Pathfinder's paths,
+/// `"PF_INIT_"`.
+pub const PATHFINDER_INIT_SEED_DOMAIN: u64 = 0x5046_5F49_4E49_545F;
+
+/// Domain separator for the draws each Pathfinder path makes (its ELBO
+/// estimates and returned draws), `"PF_PATHS"`.
+pub const PATHFINDER_PATH_SEED_DOMAIN: u64 = 0x5046_5F50_4154_4853;
+
+/// Domain separator for multi-path Pathfinder's importance resampling,
+/// `"PF_PSIS_"`.
+pub const PATHFINDER_RESAMPLE_SEED_DOMAIN: u64 = 0x5046_5F50_5349_535F;
+/// Domain separator for the seed a fit forecasts with when the caller passes
+/// none, `"FCST_DFT"`.
+pub const DEFAULT_FORECAST_SEED_DOMAIN: u64 = 0x4643_5354_5F44_4654;
+
+/// The seed a fitted forecasting model forecasts with when the caller passes
+/// none, derived from the seed the fit itself was sampled with.
+///
+/// The Python `forecast` methods of the forecasting fits call this with the
+/// fit's own seed; for a batch cell that is the cell's fit seed, which already
+/// depends on the batch seed and the cell ID. The forecast then keys each
+/// chain's stream from the result exactly as it does from an explicit seed,
+/// so omitting the seed is the same as passing this value. The result depends
+/// only on `fit_seed`: forecasting one fit twice gives the same draws, and
+/// fits with different seeds forecast with different noise, since the map is
+/// a bijection.
+///
+/// The derivation re-keys `fit_seed` through [`DEFAULT_FORECAST_SEED_DOMAIN`]
+/// rather than reusing it, so a fit sampled with seed `s` does not, in
+/// general, forecast as if the caller had passed `seed=s`, and the value its
+/// forecast stage keys chains from has no simple relation to the one its
+/// sampler did. The value is fixed across releases; changing it changes every
+/// default forecast.
+pub fn default_forecast_seed(fit_seed: u64) -> u64 {
+    stream_seed(fit_seed, DEFAULT_FORECAST_SEED_DOMAIN)
+}
+
 /// Re-key a caller's seed into a named RNG stream.
 ///
 /// A simulation that seeded a generator with the raw integer would replay
@@ -102,6 +139,23 @@ mod tests {
     }
 
     #[test]
+    fn pathfinder_streams_avoid_the_sampler_chains_on_the_same_seed() {
+        // `init="pathfinder"` hands Pathfinder the fit's own seed.
+        // Paths and chains are keyed per index; the resampling is one stream.
+        let mut seeds = vec![stream_seed(42, PATHFINDER_RESAMPLE_SEED_DOMAIN)];
+        for index in 0..64 {
+            seeds.push(chain_seed(42, index, PATHFINDER_INIT_SEED_DOMAIN));
+            seeds.push(chain_seed(42, index, PATHFINDER_PATH_SEED_DOMAIN));
+            seeds.push(chain_seed(42, index, SAMPLER_FIT_SEED_DOMAIN));
+            seeds.push(chain_seed(42, index, SAMPLER_INIT_SEED_DOMAIN));
+        }
+        let mut unique = seeds.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), seeds.len());
+    }
+
+    #[test]
     fn adjacent_fit_seeds_do_not_share_chains() {
         // `seed + chain` made seed 42's chain 1 the same stream as seed 43's
         // chain 0.
@@ -147,6 +201,40 @@ mod tests {
                 chain_seed(seed ^ flip, 0, PRIOR_PREDICT_SEED_DOMAIN),
                 chain_seed(seed, 0, POSTERIOR_PREDICT_SEED_DOMAIN)
             );
+        }
+    }
+
+    #[test]
+    fn default_forecast_seeds_are_pinned() {
+        // Changing any of these changes every forecast made without a seed.
+        assert_eq!(default_forecast_seed(0), 5_104_780_509_395_384_171);
+        assert_eq!(default_forecast_seed(42), 9_390_686_585_675_945_555);
+        assert_eq!(default_forecast_seed(43), 6_914_459_892_149_846_973);
+        assert_eq!(default_forecast_seed(u64::MAX), 6_034_603_603_240_967_907);
+    }
+
+    #[test]
+    fn default_forecast_seed_is_neither_the_fit_seed_nor_a_sampler_stream() {
+        for seed in [0u64, 1, 42, 43, 1 << 40, u64::MAX] {
+            let forecast = default_forecast_seed(seed);
+            assert_ne!(forecast, seed);
+            assert_ne!(forecast, default_forecast_seed(seed.wrapping_add(1)));
+            for chain in 0..64 {
+                for domain in [
+                    SAMPLER_FIT_SEED_DOMAIN,
+                    SAMPLER_INIT_SEED_DOMAIN,
+                    POSTERIOR_PREDICT_SEED_DOMAIN,
+                    PRIOR_PREDICT_SEED_DOMAIN,
+                ] {
+                    assert_ne!(forecast, chain_seed(seed, chain, domain));
+                    // The forecast keys its chains from the derived seed; none
+                    // of those keys is a key the fit drew from.
+                    assert_ne!(
+                        chain_seed(forecast, chain, POSTERIOR_PREDICT_SEED_DOMAIN),
+                        chain_seed(seed, chain, domain)
+                    );
+                }
+            }
         }
     }
 

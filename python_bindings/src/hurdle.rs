@@ -160,6 +160,9 @@ pub(crate) struct PyHurdleFit {
 }
 
 impl ForecastFit for PyHurdleFit {
+    fn fit_seed(&self) -> u64 {
+        self.config.seed
+    }
     fn sampler(&self) -> &'static str {
         if self.posterior.positive_count == 0 {
             "independent_prior_and_beta"
@@ -265,8 +268,21 @@ impl PyHurdleFit {
         )?;
         Ok(stats)
     }
-    #[pyo3(signature = (steps, seed=43))]
-    fn forecast(&self, py: Python<'_>, steps: usize, seed: u64) -> PyResult<PyHurdleForecast> {
+    /// The seed `forecast` draws with when no seed is passed, derived from
+    /// the seed this fit was sampled with.
+    #[getter]
+    fn default_forecast_seed(&self) -> u64 {
+        ForecastFit::default_forecast_seed(self)
+    }
+
+    #[pyo3(signature = (steps, seed=None))]
+    fn forecast(
+        &self,
+        py: Python<'_>,
+        steps: usize,
+        seed: Option<u64>,
+    ) -> PyResult<PyHurdleForecast> {
+        let seed = forecast_seed(seed, Some(self.fit_seed()));
         let inner = py
             .allow_threads(|| self.posterior.forecast(steps, seed))
             .map_err(bayesian_forecast_error)?;

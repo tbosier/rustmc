@@ -4309,13 +4309,26 @@ mod tests {
     /// the log density, every gradient component and every node's own values,
     /// for every elementwise operator, every pairing of two gathered vectors,
     /// a scalar and data, both transforms, and parameters that send some values
-    /// to zero, infinity or NaN. NaNs are compared by their bits too. Rust
-    /// guarantees neither the sign nor the payload of a NaN, nor the same
-    /// results from functions like `exp` and `powf` on every platform, so a
-    /// match here is a fact about the build and platform that ran it.
+    /// to zero, infinity or NaN. The sign of a NaN is not compared: Rust
+    /// leaves the sign of a NaN from an arithmetic operation unspecified, and
+    /// the same source gave a NaN of either sign depending on inlining and
+    /// codegen units. The rest of a NaN's bits are compared. Rust also does
+    /// not guarantee the same results from functions like `exp` and `powf` on
+    /// every platform, so a match here is a fact about the build and platform
+    /// that ran it.
     #[test]
     fn resolved_loops_match_the_per_element_loops_bit_for_bit() {
         use ElementwiseOp::*;
+        // Every value's bits, with the sign bit cleared on a NaN only, so a
+        // NaN still differs from every number and from a NaN with another
+        // quiet bit or payload.
+        let bits = |x: f64| {
+            if x.is_nan() {
+                x.to_bits() & !(1u64 << 63)
+            } else {
+                x.to_bits()
+            }
+        };
         let binary = [Add, Sub, Mul, Div, Pow];
         let unary = [Neg, Exp, Log, Sigmoid, Sqrt, Tanh, Softplus, Sin, Cos];
         let mut cases = Vec::new();
@@ -4355,16 +4368,12 @@ mod tests {
                     per_element.compute(&g, point);
                     let label = format!("{op:?} {kinds:?} {transform:?} {point:?}");
                     assert_eq!(
-                        resolved.total_logp.to_bits(),
-                        per_element.total_logp.to_bits(),
+                        bits(resolved.total_logp),
+                        bits(per_element.total_logp),
                         "{label}"
                     );
                     for (k, (&l, &r)) in resolved.grad.iter().zip(&per_element.grad).enumerate() {
-                        assert_eq!(
-                            l.to_bits(),
-                            r.to_bits(),
-                            "{label}, gradient {k}: {l:e} {r:e}"
-                        );
+                        assert_eq!(bits(l), bits(r), "{label}, gradient {k}: {l:e} {r:e}");
                         finite_gradients += l.is_finite() as usize;
                         compared += 1;
                     }
@@ -4374,11 +4383,9 @@ mod tests {
                         let length = per_element.node_len(node.id);
                         let values = |e: &Evaluator| -> Vec<u64> {
                             if length == 0 {
-                                vec![e.scalar_at(node.id).to_bits()]
+                                vec![bits(e.scalar_at(node.id))]
                             } else {
-                                (0..length)
-                                    .map(|i| e.vec_elem(node.id, i).to_bits())
-                                    .collect()
+                                (0..length).map(|i| bits(e.vec_elem(node.id, i))).collect()
                             }
                         };
                         assert_eq!(

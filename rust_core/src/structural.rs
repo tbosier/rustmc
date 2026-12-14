@@ -279,6 +279,25 @@ pub struct StructuralPosterior {
     pub config: StructuralConfig,
     pub chains: Vec<Vec<StructuralDraw>>,
     pub training_rows: Vec<Vec<f64>>,
+    /// The seed [`fit`] sampled this posterior with, from which a forecast
+    /// made without a seed derives its own
+    /// ([`crate::seeding::default_forecast_seed`]). `None` for a
+    /// prior-predictive posterior and for one loaded from a version 1
+    /// artifact, which did not record it.
+    #[serde(
+        default,
+        deserialize_with = "recorded_seed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub seed: Option<u64>,
+}
+/// A stored seed is an integer when present. Without this, `"seed": null`
+/// would read as an absent seed and pass as a version 1 posterior, which
+/// has no `seed` field at all.
+fn recorded_seed<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<u64>, D::Error> {
+    u64::deserialize(deserializer).map(Some)
 }
 /// Not reachable from either structural loader today - it is a forecast/smoother
 /// result, not part of an artifact - but it derives `Deserialize`, so it is held
@@ -470,6 +489,7 @@ impl StructuralConfig {
             config: self.clone(),
             chains: vec![chain],
             training_rows: vec![],
+            seed: None,
         }
         // `forecast` re-keys whatever it is given through FORECAST_SEED_DOMAIN,
         // so handing it the prior-predictive key rather than the caller's own
@@ -606,6 +626,7 @@ pub fn fit(
         config: config.clone(),
         chains,
         training_rows: rows,
+        seed: Some(sampling.seed),
     })
 }
 
@@ -880,6 +901,9 @@ impl StructuralPosterior {
     }
 }
 
+/// The first `rustmc.structural` posterior version to record the fit seed.
+const SEEDED_POSTERIOR_VERSION: u32 = 2;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedPosterior {
@@ -956,20 +980,36 @@ impl StructuralPosterior {
         }
         Ok(())
     }
+    /// Serialize as a `rustmc.structural` artifact: version 2, which records
+    /// the fit seed, or version 1 for a posterior without one (one loaded
+    /// from a version 1 artifact), so that older readers can still load it.
     pub fn to_json(&self) -> Result<String> {
         self.validate()?;
         serde_json::to_string(&SavedPosterior {
             format: "rustmc.structural".into(),
-            version: 1,
+            version: if self.seed.is_some() {
+                SEEDED_POSTERIOR_VERSION
+            } else {
+                1
+            },
             posterior: self.clone(),
         })
         .map_err(|e| invalid(&e.to_string()))
     }
+    /// Load a version 1 or 2 `rustmc.structural` artifact. Version 2 must
+    /// record the fit seed and version 1 must not.
     pub fn from_json(value: &str) -> Result<Self> {
         let saved: SavedPosterior =
             serde_json::from_str(value).map_err(|e| invalid(&e.to_string()))?;
-        if saved.version != 1 || saved.format != "rustmc.structural" {
+        if !matches!(saved.version, 1 | SEEDED_POSTERIOR_VERSION)
+            || saved.format != "rustmc.structural"
+        {
             return Err(invalid("unsupported structural posterior format/version"));
+        }
+        if (saved.version == SEEDED_POSTERIOR_VERSION) != saved.posterior.seed.is_some() {
+            return Err(invalid(
+                "a version 2 structural posterior records its fit seed and a version 1 one does not",
+            ));
         }
         saved.posterior.validate()?;
         Ok(saved.posterior)
@@ -1450,6 +1490,45 @@ mod tests {
                 .replace("\"version\":1", "\"version\":2")
         )
         .is_err());
+    }
+    #[test]
+    fn persistence_records_the_fit_seed_and_still_reads_version_one() {
+        let c = level(0.1, 1.0);
+        let posterior = fit(&[0.0, 0.3, 0.1], None, &c, &settings(3)).unwrap();
+        assert_eq!(posterior.seed, Some(491));
+        let saved = posterior.to_json().unwrap();
+        assert!(saved.contains("\"version\":2") && saved.contains("\"seed\":491"));
+        assert_eq!(
+            StructuralPosterior::from_json(&saved).unwrap().seed,
+            Some(491)
+        );
+        // A version 1 artifact has no seed, loads without one and is written
+        // back as version 1, so a reader that predates the seed still loads it.
+        let old = saved
+            .replace("\"version\":2", "\"version\":1")
+            .replace(",\"seed\":491", "");
+        let loaded = StructuralPosterior::from_json(&old).unwrap();
+        assert_eq!(loaded.seed, None);
+        assert_eq!(loaded.to_json().unwrap(), old);
+        // Each version must agree with whether a seed is recorded.
+        assert!(
+            StructuralPosterior::from_json(&saved.replace("\"version\":2", "\"version\":1"))
+                .is_err()
+        );
+        assert!(
+            StructuralPosterior::from_json(&old.replace("\"version\":1", "\"version\":2")).is_err()
+        );
+        assert!(
+            StructuralPosterior::from_json(&saved.replace("\"version\":2", "\"version\":3"))
+                .is_err()
+        );
+        // A null seed is not an absent one.
+        for version in ["\"version\":1", "\"version\":2"] {
+            let null = saved
+                .replace("\"version\":2", version)
+                .replace("\"seed\":491", "\"seed\":null");
+            assert!(StructuralPosterior::from_json(&null).is_err(), "{version}");
+        }
     }
     #[test]
     fn student_static_location_matches_independent_likelihood_quadrature() {

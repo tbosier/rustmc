@@ -5,6 +5,7 @@ use crate::builder::{
 };
 use crate::fit_result::FitResult;
 use crate::model_error;
+use crate::pathfinder::{init_config, Init};
 use ndarray::Array2;
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::PyValueError;
@@ -111,9 +112,11 @@ pub(crate) fn sample(
     max_tree_depth: usize,
     num_leapfrog_steps: usize,
     show_progress: bool,
-    init: Option<Vec<Vec<f64>>>,
+    init: Option<&Bound<'_, PyAny>>,
     metric: &str,
 ) -> PyResult<FitResult> {
+    // First, as when pyo3 converted `init` before the body ran.
+    let init = Init::parse(init)?;
     let config = SamplerOptions {
         chains,
         draws,
@@ -141,7 +144,13 @@ pub(crate) fn sample(
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let model = compiled.into_model(model_spec);
     let fit = py
-        .allow_threads(|| model.sample(binding, config, init))
+        .allow_threads(|| match init {
+            Init::Random => model.sample(binding, config, None),
+            Init::Positions(positions) => model.sample(binding, config, Some(positions)),
+            Init::Pathfinder => model
+                .sample_with_pathfinder_init(binding, config, &init_config(seed, threads))
+                .map(|(fit, _)| fit),
+        })
         .map_err(model_error)?;
     Ok(FitResult::new(fit))
 }

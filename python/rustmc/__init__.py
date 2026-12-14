@@ -88,6 +88,7 @@ __all__ = [
     "NormalInverseGammaPrior",
     "ParamRef",
     "ParameterError",
+    "PathfinderResult",
     "PiecewiseLinearLoss",
     "ReconciledForecast",
     "RunoffFit",
