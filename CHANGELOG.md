@@ -6,6 +6,12 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `rustmc_core` crate now ships the MIT license text. The manifest named no
+  license file and `rust_core/` had none, so the license at the repository root never
+  went into the crate; no tagged release had a license file in `rust_core/`.
+
 ### Breaking changes
 
 - Rust only: `BayesianSeasonalLocalLevelConfig` has a new `observation_noise` field,

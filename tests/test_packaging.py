@@ -108,6 +108,13 @@ def test_release_versions_are_synchronized():
     assert len(set(versions.values())) == 1, f"release version mismatch: {versions}"
 
 
+def test_rust_crate_ships_the_license_text():
+    # The manifest sets license = "MIT" with no license-file, and cargo does not
+    # pick up the repository root's LICENSE on its own. MIT requires the notice in
+    # every copy, so the crate keeps its own. CI checks the built archive too.
+    assert (REPO_ROOT / "rust_core" / "LICENSE").read_bytes() == (REPO_ROOT / "LICENSE").read_bytes()
+
+
 def test_python_bridge_cannot_collide_on_crates_io():
     binding_manifest = (REPO_ROOT / "python_bindings" / "Cargo.toml").read_text()
     assert re.search(r'(?m)^publish\s*=\s*false\s*$', binding_manifest), (
