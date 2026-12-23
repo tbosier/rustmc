@@ -6,7 +6,44 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-23
+
 ### Breaking changes
+
+- **Forecasts made without a seed draw differently.** `forecast()` on
+  `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
+  `BayesianLocalLinearTrendFit`, `BayesianARFit`, `BayesianHurdleLogNormalFit`,
+  `BayesianHierarchicalMeanFit`, `BayesianRegressionFit`, `StructuralFit` and
+  `DynamicGLMFit` now defaults to `seed=None`, which uses the new
+  `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
+  by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
+  gives identical draws. An explicit seed draws exactly what it drew in 0.16.0, so
+  pass `seed=43` to reproduce a forecast made then without one.
+- `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
+  own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
+  `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
+  a seed, cells still use `forecast_cell_seed(seed, id, "forecast")`. Draws still do
+  not depend on `threads` or `chunk_size`.
+- `forecast_scenarios()` without a seed takes the fit's `default_forecast_seed` as
+  the base for its per-scenario seeds instead of 43. `ForecastSession.forecast()`
+  passes through to its fit, so it changes the same way.
+- A `StructuralFit` is saved as version 2 of the `rustmc.structural` artifact, which
+  records the fit seed and which 0.16.0 and earlier cannot load. Version 1 artifacts
+  still load. They have no seed, so their forecasts without a seed keep the old
+  default of 43, and they are saved again as version 1.
+- A `DynamicGLMFit` artifact saved by 0.16.0 already records its fit seed, so once
+  loaded it forecasts without a seed under the new rule, not with 43.
+- Rust struct literals of `structural::StructuralPosterior` need the new `seed`
+  field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
+  version 1 artifact).
+
+Graph-model prediction is unchanged: `FitResult.predict()`,
+`FitResult.posterior_predictive()`, `BatchResult.predict()` and
+`to_arviz(include_ppc=True)` still default to seed 42 whatever seed the fit used,
+because a graph fit and its artifact do not record that seed. `backtest()` still
+forecasts each fold with a seed derived from its own `seed` and the origin. Prior
+prediction, `naive_forecast()` and `ScenarioForecast.mixture()` keep their fixed
+defaults, since they have no fit seed to derive from.
 
 - Rust only: `BayesianSeasonalLocalLevelConfig` has a new `observation_noise` field,
   `SeasonalLocalLevelPosteriorDraw` a new `ma1` field and
@@ -39,7 +76,6 @@ versioning while the public API is stabilized.
   missing value and `ShiftedBetaPrior(2.5, 2.0)`, the draws match the moments of the
   exact joint posterior of the four parameters, the terminal state and `eps[T-1]`,
   integrated on a grid from the model's definition.
-### Added
 
 - **Pareto-smoothed importance sampling.** `rustmc_core::psis` smooths log importance
   ratios as ArviZ 0.16's `psislw` does (Vehtari, Simpson, Gelman, Yao and Gabry, 2024).
@@ -124,88 +160,11 @@ versioning while the public API is stabilized.
   warmup's step-size search, not only during the trajectory; this only changes fits
   that already fail.
 
-### Tests
-
-- `tests/kernels_exactness.rs` holds compound fits to the exactness gate's moment checks
-  (4 MCSE on each mean and variance, bulk ESS at least 400, no divergences), at the
-  default settings except where noted. A normal model with unknown mean and variance
-  under the normal-inverse-gamma prior, sampled as `(mu, log sigma^2)`, passes with NUTS
-  on both, NUTS on the mean and an exact Gibbs draw of the log variance, slice on both,
-  Gibbs on both in random order, elliptical slice and Gibbs, random walk and slice, and
-  HMC on both (with 3 leapfrog steps; longer fixed paths resonate on this posterior: 7
-  steps gave a bulk ESS of 32), against the exact Student-t and inverse-gamma moments. A two-level
-  Gaussian hierarchy passes with exact Gibbs or elliptical slice updates of the group
-  effects and NUTS or slice on the hyperparameters (elliptical slice with NUTS at a
-  target acceptance of 0.95 and 5000 draws, since at the defaults it diverged and fell
-  short of the ESS floor), against moments from quadrature over the log scale that a
-  whole-vector NUTS fit also matches. NUTS on half of the 50-dimensional correlated
-  Gaussian and an exact block Gibbs update of the other half pass the full existing
-  gate, squared norm included, at one seed, as does elliptical slice with a dense prior
-  factor on a 6-dimensional correlated Gaussian. Slice draws on two plateaus match the
-  exact moments with a log density offset of 0 and of -1e16; the slice test used to
-  compare `log f(x)` with `log f(x0) + log u`, which rounds at that offset and put 27%
-  of the mass on the lower plateau instead of 11.9%. Elliptical slice passes the same
-  plateau check at both offsets; it now hands the slice test the likelihood relative to
-  the current point, where adding the prior term to a density near -1e16 had rounded the
-  slice level (15.7 MCSE off on the mean). Over 200 seeds for each
-  normal-inverse-gamma and hierarchy mix, a mix failed the gate on at most 2 fits:
-  random walk and slice on two (variance errors of 4.74 and 4.18 MCSE), Gibbs and NUTS
-  on the hierarchy on two (one divergence each), elliptical slice and NUTS on the
-  hierarchy on one (a variance error of 4.98 MCSE), and every other mix on none. The
-  average signed error over seeds stayed within 0.25 MCSE for every mix. Two wrong Gibbs
-  conditionals fail the gate on every seed: leaving out the log transform's Jacobian
-  (200 of 200 seeds, smallest error 11.9 MCSE at 1000 draws) and leaving out the prior's
-  term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
-  smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
-A forecast made without a seed now derives its seed from the fit's own seed. Before,
-every forecasting fit defaulted to `seed=43`, so two fits of one model drew the same
-forecast noise unless the caller passed a seed.
-
-### Breaking changes
-
-- **Forecasts made without a seed draw differently.** `forecast()` on
-  `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
-  `BayesianLocalLinearTrendFit`, `BayesianARFit`, `BayesianHurdleLogNormalFit`,
-  `BayesianHierarchicalMeanFit`, `BayesianRegressionFit`, `StructuralFit` and
-  `DynamicGLMFit` now defaults to `seed=None`, which uses the new
-  `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
-  by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
-  gives identical draws. An explicit seed draws exactly what it drew in 0.16.0, so
-  pass `seed=43` to reproduce a forecast made then without one.
-- `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
-  own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
-  `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
-  a seed, cells still use `forecast_cell_seed(seed, id, "forecast")`. Draws still do
-  not depend on `threads` or `chunk_size`.
-- `forecast_scenarios()` without a seed takes the fit's `default_forecast_seed` as
-  the base for its per-scenario seeds instead of 43. `ForecastSession.forecast()`
-  passes through to its fit, so it changes the same way.
-- A `StructuralFit` is saved as version 2 of the `rustmc.structural` artifact, which
-  records the fit seed and which 0.16.0 and earlier cannot load. Version 1 artifacts
-  still load. They have no seed, so their forecasts without a seed keep the old
-  default of 43, and they are saved again as version 1.
-- A `DynamicGLMFit` artifact saved by 0.16.0 already records its fit seed, so once
-  loaded it forecasts without a seed under the new rule, not with 43.
-- Rust struct literals of `structural::StructuralPosterior` need the new `seed`
-  field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
-  version 1 artifact).
-
-Graph-model prediction is unchanged: `FitResult.predict()`,
-`FitResult.posterior_predictive()`, `BatchResult.predict()` and
-`to_arviz(include_ppc=True)` still default to seed 42 whatever seed the fit used,
-because a graph fit and its artifact do not record that seed. `backtest()` still
-forecasts each fold with a seed derived from its own `seed` and the origin. Prior
-prediction, `naive_forecast()` and `ScenarioForecast.mixture()` keep their fixed
-defaults, since they have no fit seed to derive from.
-
-### Added
-
 - `default_forecast_seed`, a read-only property on every forecasting fit listed above:
   the seed `forecast()` uses when none is passed.
 - `rustmc_core::seeding::default_forecast_seed` and its domain constant
   `DEFAULT_FORECAST_SEED_DOMAIN` (`"FCST_DFT"`). Its values are pinned by tests and
   fixed across releases.
-### Added
 
 - `rustmc_core::modeling::dist`, univariate distributions for log densities written
   over `ad::Real`: Normal, StudentT, Cauchy, Laplace, Logistic, Gumbel, SkewNormal,
@@ -321,6 +280,43 @@ defaults, since they have no fit seed to derive from.
   far off, as `a^(b - 1)` was before: the derivative is 0 for a negative base even if
   it is a normal number, and at `a = 1 - 745 * 2^-53`, `b = 2^53` it is 4.45e-308
   where the true value is 2.54e-308. Smaller exponents are unchanged to the bit.
+
+### Tests
+
+- `tests/kernels_exactness.rs` holds compound fits to the exactness gate's moment checks
+  (4 MCSE on each mean and variance, bulk ESS at least 400, no divergences), at the
+  default settings except where noted. A normal model with unknown mean and variance
+  under the normal-inverse-gamma prior, sampled as `(mu, log sigma^2)`, passes with NUTS
+  on both, NUTS on the mean and an exact Gibbs draw of the log variance, slice on both,
+  Gibbs on both in random order, elliptical slice and Gibbs, random walk and slice, and
+  HMC on both (with 3 leapfrog steps; longer fixed paths resonate on this posterior: 7
+  steps gave a bulk ESS of 32), against the exact Student-t and inverse-gamma moments. A two-level
+  Gaussian hierarchy passes with exact Gibbs or elliptical slice updates of the group
+  effects and NUTS or slice on the hyperparameters (elliptical slice with NUTS at a
+  target acceptance of 0.95 and 5000 draws, since at the defaults it diverged and fell
+  short of the ESS floor), against moments from quadrature over the log scale that a
+  whole-vector NUTS fit also matches. NUTS on half of the 50-dimensional correlated
+  Gaussian and an exact block Gibbs update of the other half pass the full existing
+  gate, squared norm included, at one seed, as does elliptical slice with a dense prior
+  factor on a 6-dimensional correlated Gaussian. Slice draws on two plateaus match the
+  exact moments with a log density offset of 0 and of -1e16; the slice test used to
+  compare `log f(x)` with `log f(x0) + log u`, which rounds at that offset and put 27%
+  of the mass on the lower plateau instead of 11.9%. Elliptical slice passes the same
+  plateau check at both offsets; it now hands the slice test the likelihood relative to
+  the current point, where adding the prior term to a density near -1e16 had rounded the
+  slice level (15.7 MCSE off on the mean). Over 200 seeds for each
+  normal-inverse-gamma and hierarchy mix, a mix failed the gate on at most 2 fits:
+  random walk and slice on two (variance errors of 4.74 and 4.18 MCSE), Gibbs and NUTS
+  on the hierarchy on two (one divergence each), elliptical slice and NUTS on the
+  hierarchy on one (a variance error of 4.98 MCSE), and every other mix on none. The
+  average signed error over seeds stayed within 0.25 MCSE for every mix. Two wrong Gibbs
+  conditionals fail the gate on every seed: leaving out the log transform's Jacobian
+  (200 of 200 seeds, smallest error 11.9 MCSE at 1000 draws) and leaving out the prior's
+  term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
+  smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
+A forecast made without a seed now derives its seed from the fit's own seed. Before,
+every forecasting fit defaulted to `seed=43`, so two fits of one model drew the same
+forecast noise unless the caller passed a seed.
 
 ## [0.16.0] - 2026-11-06
 
@@ -1683,7 +1679,8 @@ you are on 0.12.0 and pass a 2-D `X` that is not C-contiguous, upgrade.
 
 - Last public PyPI release before the fitted forecasting and 0.9 correctness work.
 
-[Unreleased]: https://github.com/tbosier/rustmc/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/tbosier/rustmc/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/tbosier/rustmc/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/tbosier/rustmc/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/tbosier/rustmc/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/tbosier/rustmc/compare/v0.13.0...v0.14.0
