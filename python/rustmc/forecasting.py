@@ -210,8 +210,13 @@ class ScenarioForecast:
             output[selected] = flat[positions]
             if means is not None:
                 means[selected] = forecast.mean_samples.reshape(flat.shape)[positions]
+        metadata = {"scenario_labels": labels, "probabilities": probabilities.tolist(), "draw_kind": "scenario_mixture"}
+        # The series of a reconciled forecast are hierarchy nodes that include their own
+        # totals; keep the marker so aggregate() still refuses to sum them unweighted.
+        if any(f.metadata.get("source") == "ReconciledForecast" for f in self.forecasts.values()):
+            metadata["source"] = "ReconciledForecast"
         return ForecastDraws(output[np.newaxis], None if means is None else means[np.newaxis], first.dates, first.series,
-            {"scenario_labels": labels, "probabilities": probabilities.tolist(), "draw_kind": "scenario_mixture"})
+            metadata)
 
 
 def forecast_scenarios(fit: Any, scenarios: Mapping[str, Any], *, probabilities: Mapping[str, float] | None = None,

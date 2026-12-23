@@ -6,6 +6,14 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Fixed
+
+- `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
+  series are hierarchy nodes, so `aggregate()` without weights raises instead of
+  summing each total with its children. Before, a reconciled total of 30 mixed into a
+  one-scenario mixture aggregated to 60, and the wrong total carried through `save()`,
+  `load()` and `decide()`. The marker is kept when any scenario is reconciled.
+
 ### Breaking changes
 
 - Rust only: `BayesianSeasonalLocalLevelConfig` has a new `observation_noise` field,

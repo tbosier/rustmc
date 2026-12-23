@@ -458,3 +458,37 @@ def test_a_reconciled_hierarchy_is_not_summed_into_a_decision_by_default(rmc):
     assert rmc.decide(total, rmc.SquaredLoss(), steps=[0]).decision == 30.0
     weighted = rmc.ForecastDraws.from_result(reconciled).aggregate(weights=[1.0, 0.0, 0.0])
     assert np.all(weighted.observation_samples == 30.0)
+
+
+def test_a_scenario_mixture_of_reconciled_forecasts_is_not_summed_either(rmc, tmp_path):
+    # A mixture used to drop the metadata that marks reconciled nodes, so
+    # aggregate() summed the total with its children: 30 became 60.
+    draws = np.zeros((1, 4, 3, 1))
+    draws[:, :, 1, 0], draws[:, :, 2, 0] = 10.0, 20.0
+    reconciled = rmc.ForecastDraws.from_result(rmc.reconcile(
+        draws, rmc.Hierarchy.from_labels([("a",), ("b",)]), method="bottom_up"))
+    mixed = rmc.ScenarioForecast({"base": reconciled}, {"base": 1.0}).mixture(draws=8)
+    assert mixed.metadata["source"] == "ReconciledForecast"
+    assert mixed.metadata["draw_kind"] == "scenario_mixture"
+    with pytest.raises(ValueError, match="reconciled hierarchy"):
+        mixed.aggregate()
+    path = tmp_path / "mixed.npz"
+    mixed.save(path)
+    with pytest.raises(ValueError, match="reconciled hierarchy"):
+        rmc.ForecastDraws.load(path).aggregate()
+    total = mixed.aggregate(weights=[1.0, 0.0, 0.0])
+    assert np.all(total.observation_samples == 30.0)
+    assert rmc.decide(total, rmc.SquaredLoss(), steps=[0]).decision == 30.0
+
+
+def test_a_mixture_marks_reconciled_nodes_when_any_scenario_is_reconciled(rmc):
+    draws = np.zeros((1, 4, 3, 1))
+    draws[:, :, 1, 0], draws[:, :, 2, 0] = 10.0, 20.0
+    reconciled = rmc.ForecastDraws.from_result(rmc.reconcile(
+        draws, rmc.Hierarchy.from_labels([("a",), ("b",)]), method="bottom_up"))
+    plain = rmc.ForecastDraws(reconciled.observation_samples, None, reconciled.dates,
+                              reconciled.series)
+    mixed = rmc.ScenarioForecast({"plain": plain, "reconciled": reconciled},
+                                 {"plain": 0.5, "reconciled": 0.5}).mixture(draws=8)
+    with pytest.raises(ValueError, match="reconciled hierarchy"):
+        mixed.aggregate()
