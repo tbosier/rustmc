@@ -460,35 +460,55 @@ def test_a_reconciled_hierarchy_is_not_summed_into_a_decision_by_default(rmc):
     assert np.all(weighted.observation_samples == 30.0)
 
 
+def _reconciled_30(rmc):
+    draws = np.zeros((1, 4, 3, 1))
+    draws[:, :, 1, 0], draws[:, :, 2, 0] = 10.0, 20.0
+    return rmc.ForecastDraws.from_result(rmc.reconcile(
+        draws, rmc.Hierarchy.from_labels([("a",), ("b",)]), method="bottom_up"))
+
+
 def test_a_scenario_mixture_of_reconciled_forecasts_is_not_summed_either(rmc, tmp_path):
     # A mixture used to drop the metadata that marks reconciled nodes, so
     # aggregate() summed the total with its children: 30 became 60.
-    draws = np.zeros((1, 4, 3, 1))
-    draws[:, :, 1, 0], draws[:, :, 2, 0] = 10.0, 20.0
-    reconciled = rmc.ForecastDraws.from_result(rmc.reconcile(
-        draws, rmc.Hierarchy.from_labels([("a",), ("b",)]), method="bottom_up"))
+    reconciled = _reconciled_30(rmc)
     mixed = rmc.ScenarioForecast({"base": reconciled}, {"base": 1.0}).mixture(draws=8)
     assert mixed.metadata["source"] == "ReconciledForecast"
     assert mixed.metadata["draw_kind"] == "scenario_mixture"
+    assert np.all(mixed.observation_samples[..., 0, :] == 30.0)
     with pytest.raises(ValueError, match="reconciled hierarchy"):
         mixed.aggregate()
     path = tmp_path / "mixed.npz"
     mixed.save(path)
+    loaded = rmc.ForecastDraws.load(path)
     with pytest.raises(ValueError, match="reconciled hierarchy"):
-        rmc.ForecastDraws.load(path).aggregate()
-    total = mixed.aggregate(weights=[1.0, 0.0, 0.0])
+        loaded.aggregate()
+    total = loaded.aggregate(weights=[1.0, 0.0, 0.0])
+    assert total.observation_samples.shape == (1, 8, 1)
     assert np.all(total.observation_samples == 30.0)
     assert rmc.decide(total, rmc.SquaredLoss(), steps=[0]).decision == 30.0
 
 
-def test_a_mixture_marks_reconciled_nodes_when_any_scenario_is_reconciled(rmc):
-    draws = np.zeros((1, 4, 3, 1))
-    draws[:, :, 1, 0], draws[:, :, 2, 0] = 10.0, 20.0
-    reconciled = rmc.ForecastDraws.from_result(rmc.reconcile(
-        draws, rmc.Hierarchy.from_labels([("a",), ("b",)]), method="bottom_up"))
-    plain = rmc.ForecastDraws(reconciled.observation_samples, None, reconciled.dates,
-                              reconciled.series)
+def test_a_mixture_marks_reconciled_nodes_whichever_scenario_is_reconciled(rmc):
+    reconciled = _reconciled_30(rmc)
+    plain = rmc.ForecastDraws(np.ones_like(reconciled.observation_samples), None,
+                              reconciled.dates, reconciled.series)
+    for order in (("reconciled", "plain"), ("plain", "reconciled")):
+        forecasts = {"reconciled": reconciled, "plain": plain}
+        mixed = rmc.ScenarioForecast({k: forecasts[k] for k in order},
+                                     {"plain": 0.5, "reconciled": 0.5}).mixture(draws=64)
+        with pytest.raises(ValueError, match="reconciled hierarchy"):
+            mixed.aggregate()
+
+
+def test_a_mixture_that_cannot_draw_a_reconciled_scenario_stays_summable(rmc):
+    reconciled = _reconciled_30(rmc)
+    plain = rmc.ForecastDraws(np.ones_like(reconciled.observation_samples), None,
+                              reconciled.dates, reconciled.series,
+                              {"source": np.array(["custom", "metadata"])})
     mixed = rmc.ScenarioForecast({"plain": plain, "reconciled": reconciled},
-                                 {"plain": 0.5, "reconciled": 0.5}).mixture(draws=8)
-    with pytest.raises(ValueError, match="reconciled hierarchy"):
-        mixed.aggregate()
+                                 {"plain": 1.0, "reconciled": 0.0}).mixture(draws=8)
+    assert "source" not in mixed.metadata
+    assert np.all(mixed.aggregate().observation_samples == 3.0)
+    reduced = reconciled.aggregate(weights=[1.0, 0.0, 0.0])
+    remixed = rmc.ScenarioForecast({"total": reduced}, {"total": 1.0}).mixture(draws=8)
+    assert "source" not in remixed.metadata
