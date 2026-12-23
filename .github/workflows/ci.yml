@@ -317,7 +317,10 @@ jobs:
       # Verify (which runs dependency build scripts) without the token in the
       # environment, then upload the already-verified crate with it.
       - if: steps.registry.outputs.published != 'true'
-        run: cargo package -p rustmc_core --locked
+        run: |
+          cargo package -p rustmc_core --locked
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('rust_core/Cargo.toml', 'rb'))['package']['version'])")
+          tar xzf "target/package/rustmc_core-$version.crate" -O "rustmc_core-$version/LICENSE" | cmp LICENSE -
       - if: steps.registry.outputs.published != 'true'
         run: cargo publish -p rustmc_core --locked --no-verify
         env:

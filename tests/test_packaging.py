@@ -109,8 +109,9 @@ def test_release_versions_are_synchronized():
 
 
 def test_rust_crate_ships_the_license_text():
-    # cargo packages only files inside rust_core/, and MIT requires the notice
-    # in every copy, so the crate keeps its own copy of the license.
+    # The manifest sets license = "MIT" with no license-file, and cargo does not
+    # pick up the repository root's LICENSE on its own. MIT requires the notice in
+    # every copy, so the crate keeps its own. CI checks the built archive too.
     assert (REPO_ROOT / "rust_core" / "LICENSE").read_bytes() == (REPO_ROOT / "LICENSE").read_bytes()
 
 

@@ -8,9 +8,9 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
-- The `rustmc_core` crate now ships the MIT license text. Cargo packages only files
-  inside `rust_core/`, and the license lived at the repository root, so 0.16.0 and
-  earlier crates on crates.io have no license file.
+- The `rustmc_core` crate now ships the MIT license text. The manifest named no
+  license file and `rust_core/` had none, so the license at the repository root never
+  went into the crate; no tagged release had a license file in `rust_core/`.
 
 ### Breaking changes
 
