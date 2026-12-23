@@ -6,162 +6,14 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-23
+
 ### Breaking changes
 
-- Rust only: `BayesianSeasonalLocalLevelConfig` has a new `observation_noise` field,
-  `SeasonalLocalLevelPosteriorDraw` a new `ma1` field and
-  `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
-  literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
-  `carried_noise: None` to keep their old meaning. Python is unaffected.
-
-### Added
-
-- `BayesianSeasonalLocalLevel(observation_noise="ma1")` fits MA(1) observation errors,
-  `e[t] = eps[t] + theta * eps[t-1]`, with a prior on `theta` from the new
-  `ShiftedBetaPrior(alpha, beta)` (default `ShiftedBetaPrior(2.0, 2.0)`, density
-  proportional to `1 - theta^2`; both shapes must be between 1 and 1e6).
-  `observation_variance` is then the variance of `eps[t]`. The sampler integrates the
-  states out with a square-root Kalman filter on the state augmented by `eps` and takes
-  one slice step per variance and one for `theta` each sweep; a retained draw adds the
-  terminal state and `eps[T-1]`. Forecast paths carry `theta * eps[T-1]` into the first
-  step, and `mean_samples` includes it there. Fits report `ma_coefficient` and
-  `terminal_noise_innovation` in `get_samples_2d()`, `summary()`, `diagnostics()` and
-  `to_arviz()`, and `sampler_stats["sampler"]` names the sampler. The option refuses
-  `exog`, and a series with no two neighboring observed values, whose likelihood is the
-  same at `theta` and `-theta`. The filter loses precision when the variances are
-  roughly 27 or more orders of magnitude below the initial ones and part of the state is
-  never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
-  `observation_noise="iid"` gives the same seeded draws as before. In `benchmarks/state_variance_mixing.py`, simulated with
-  `theta` 0.4, the worst R-hat over the ten settings was 1.000 to 1.009 for every
-  parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
-  and the observation variance mixed slower (bulk ESS 148 to 497 of 2000 draws, R-hat
-  up to 1.032) in `benchmarks/seasonal_ma1_validation.py`. On one 14-step series with a
-  missing value and `ShiftedBetaPrior(2.5, 2.0)`, the draws match the moments of the
-  exact joint posterior of the four parameters, the terminal state and `eps[T-1]`,
-  integrated on a grid from the model's definition.
-### Added
-
-- **Pareto-smoothed importance sampling.** `rustmc_core::psis` smooths log importance
-  ratios as ArviZ 0.16's `psislw` does (Vehtari, Simpson, Gelman, Yao and Gabry, 2024).
-  `psis()` fits a generalized Pareto distribution to the largest ratios with the Zhang
-  and Stephens estimator and the weakly informative prior that loo and ArviZ use,
-  replaces them with the fit's quantiles at `(i - 1/2) / M` as loo and ArviZ do, and
-  returns the smoothed weights, the shape estimate k-hat, and `TailFit`, which says why
-  there is no k-hat when there is none: no tail above the cutoff, fewer than five
-  ratios in it, or a failed fit. `pareto_k_threshold()` gives `min(1 - 1/log10(S), 0.7)`
-  for more than 10 draws and 0 for 10 or fewer. Reference tests match ArviZ 0.16.0 on
-  NumPy 1.26.4 to 1e-10 (1e-9 for two k-hat values), including ratios tied at the
-  cutoff. This is Rust only.
-- **Pathfinder variational inference.** `CompiledModel.pathfinder(data, ...)` runs
-  multi-path Pathfinder (Zhang, Carpenter, Gelman and Vehtari, 2022) with CmdStan's
-  arguments and defaults and returns a `PathfinderResult`: constrained draws in the
-  `get_samples()` layout, each draw's log density under the target and the
-  approximation, the Pareto k-hat of the pooled importance ratios with its threshold,
-  and per path the termination reason, ELBO trace, chosen iteration and log density
-  evaluations. A failed path is reported with its reason instead of dropped, and
-  `warnings()` lists it along with a k-hat above the threshold. In Rust,
-  `rustmc_core::pathfinder` runs on any `LogDensity` or graph model, with its own
-  L-BFGS (strong Wolfe line search), and weighs the pooled draws with
-  `rustmc_core::psis`. Paths run in parallel and a seed gives the same draws at any
-  thread count, as long as the model's log density does not depend on it. Without
-  resampling, draws outside the support are left out and reported. Accuracy depends
-  on the model. With a history as long as the dimension, the highest-ELBO
-  approximation's mean for a Gaussian target is within 0.004 standard deviations up
-  to 100 dimensions, though the returned draws' mean can be off by up to 0.9 there. A
-  5-predictor logistic regression is within 0.1 standard deviations of NUTS.
-  Covariances beyond about 10 correlated dimensions are off by 30% or more, and
-  funnels collapse into the neck. k-hat exceeded its threshold in every such case
-  measured, though it cannot flag a
-  mode that no path found, or mass misallocated between modes that different paths
-  found. See [the reference](docs/reference.md#compiledmodelpathfinder).
-- `sample(..., init="pathfinder")`, on `CompiledModel` and `rmc.sample`, starts each
-  chain at a Pathfinder draw where the log density and gradient are finite, a
-  different one per chain while there are enough. The default start is unchanged.
-  With `warmup=200` over five seeds it cut warmup divergences from 291 to 92 and
-  raised the lowest bulk ESS, averaged over the seeds, from 3957 to 6365 for a narrow
-  Gaussian far from the origin, and made no clear difference for logistic regression,
-  eight schools (centered or not), or a 50-dimensional correlated Gaussian. Those
-  numbers leave out the Pathfinder run's own cost. A wrong-typed `init` now gets a
-  `TypeError` message that also names `"pathfinder"`.
-- **Compound samplers in Rust (`rustmc_core::kernels`).** One chain can now update
-  different blocks of a custom `LogDensity` with different kernels: NUTS or HMC on some
-  coordinates, exact Gibbs draws on others, slice, random-walk Metropolis or elliptical
-  slice on the rest. `CompoundSampler::new(&target).block(indices, kernel)` assigns
-  disjoint blocks that must cover every coordinate, and one sweep runs every kernel once,
-  in the order added or in a fresh random order each sweep. Warmup is counted in sweeps
-  and ends for every kernel at the same sweep; each kernel adapts its own settings. A
-  `Gibbs` kernel takes a closure that receives the whole unconstrained state and the
-  chain's RNG and writes the block's new unconstrained values; its documentation spells
-  out that transforms and exactness are the caller's responsibility, and it evaluates
-  the target once at the values written so a draw outside the support stops the fit.
-  The output buffer arrives filled with NaN, so a value the closure forgets to write
-  stops the fit instead of keeping the old one.
-  Every kernel sees the same support: a point with a non-finite density or any
-  non-finite gradient element is outside it, as for the whole-vector samplers. Chains
-  run in parallel with the same per-chain seeding as `sample_target`, so draws do not
-  depend on the thread count as long as kernels and Gibbs closures take their random
-  numbers only from the generator they are passed. `CompoundResult` reports R-hat, ESS
-  and MCSE through `diagnostics::compute_diagnostics`, keeps every transition per kernel
-  (acceptance, divergences, step size, evaluations, and the full NUTS or HMC record with
-  tree depth), and gives fit warnings with each NUTS or HMC block's divergence and
-  tree-depth checks named by block. E-BFMI is not reported for a Hamiltonian block that
-  shares the target with other kernels, since they change its energy between its
-  transitions. It converts to a `SampleResult`: a single NUTS or HMC block over every
-  coordinate keeps its records, and a fit with several blocks gets one summary record
-  per sweep, divergent when any Hamiltonian block diverged, with energy and step size
-  left NaN, so the converted result's warnings still report divergences.
-  `CompoundResult::warnings` says more, naming the block of each check. Your own type
-  can own a block if it implements the `Kernel` trait and is `Clone + Sync + 'static`.
-  Rust only; the Python bindings do not expose it yet.
-- The NUTS and HMC blocks run the crate's only NUTS and HMC code. The chain loops in
-  `nuts.rs` and `hmc.rs` now drive a per-transition state (`NutsChain`, `HmcChain`)
-  that the blocks drive too. Seeded draws do not change: 48 seeded NUTS and HMC fits
-  (graph and custom targets, every metric kind, warmups from 20 to 500, a fixed and a
-  searched step size) and both experimental frozen and adapted fits give the same draws
-  and transition records to the bit before and after. The ignored test
-  `tests/sampler_fingerprints.rs` prints those fingerprints, and its module doc says how
-  to compare two revisions. A transition now also stops when the target fails during
-  warmup's step-size search, not only during the trajectory; this only changes fits
-  that already fail.
-
-### Tests
-
-- `tests/kernels_exactness.rs` holds compound fits to the exactness gate's moment checks
-  (4 MCSE on each mean and variance, bulk ESS at least 400, no divergences), at the
-  default settings except where noted. A normal model with unknown mean and variance
-  under the normal-inverse-gamma prior, sampled as `(mu, log sigma^2)`, passes with NUTS
-  on both, NUTS on the mean and an exact Gibbs draw of the log variance, slice on both,
-  Gibbs on both in random order, elliptical slice and Gibbs, random walk and slice, and
-  HMC on both (with 3 leapfrog steps; longer fixed paths resonate on this posterior: 7
-  steps gave a bulk ESS of 32), against the exact Student-t and inverse-gamma moments. A two-level
-  Gaussian hierarchy passes with exact Gibbs or elliptical slice updates of the group
-  effects and NUTS or slice on the hyperparameters (elliptical slice with NUTS at a
-  target acceptance of 0.95 and 5000 draws, since at the defaults it diverged and fell
-  short of the ESS floor), against moments from quadrature over the log scale that a
-  whole-vector NUTS fit also matches. NUTS on half of the 50-dimensional correlated
-  Gaussian and an exact block Gibbs update of the other half pass the full existing
-  gate, squared norm included, at one seed, as does elliptical slice with a dense prior
-  factor on a 6-dimensional correlated Gaussian. Slice draws on two plateaus match the
-  exact moments with a log density offset of 0 and of -1e16; the slice test used to
-  compare `log f(x)` with `log f(x0) + log u`, which rounds at that offset and put 27%
-  of the mass on the lower plateau instead of 11.9%. Elliptical slice passes the same
-  plateau check at both offsets; it now hands the slice test the likelihood relative to
-  the current point, where adding the prior term to a density near -1e16 had rounded the
-  slice level (15.7 MCSE off on the mean). Over 200 seeds for each
-  normal-inverse-gamma and hierarchy mix, a mix failed the gate on at most 2 fits:
-  random walk and slice on two (variance errors of 4.74 and 4.18 MCSE), Gibbs and NUTS
-  on the hierarchy on two (one divergence each), elliptical slice and NUTS on the
-  hierarchy on one (a variance error of 4.98 MCSE), and every other mix on none. The
-  average signed error over seeds stayed within 0.25 MCSE for every mix. Two wrong Gibbs
-  conditionals fail the gate on every seed: leaving out the log transform's Jacobian
-  (200 of 200 seeds, smallest error 11.9 MCSE at 1000 draws) and leaving out the prior's
-  term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
-  smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
 A forecast made without a seed now derives its seed from the fit's own seed. Before,
-every forecasting fit defaulted to `seed=43`, so two fits of one model drew the same
-forecast noise unless the caller passed a seed.
-
-### Breaking changes
+every forecasting fit defaulted to `seed=43`. Fits sampled with different seeds now
+forecast with different noise; two fits that both used the default fitting seed of 42
+still share it. Version 1 structural artifacts keep 43, as described below.
 
 - **Forecasts made without a seed draw differently.** `forecast()` on
   `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
@@ -198,14 +50,144 @@ forecasts each fold with a seed derived from its own `seed` and the origin. Prio
 prediction, `naive_forecast()` and `ScenarioForecast.mixture()` keep their fixed
 defaults, since they have no fit seed to derive from.
 
+- `sample(..., init=...)` on `CompiledModel` and `rmc.sample` raises `ValueError` for a
+  string other than `"pathfinder"`; 0.16.0 raised `TypeError` for any string. Other
+  wrong types still raise `TypeError`.
+- Rust only: `BayesianSeasonalLocalLevelConfig` has a new `observation_noise` field,
+  `SeasonalLocalLevelPosteriorDraw` a new `ma1` field and
+  `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
+  literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
+  `carried_noise: None` to keep their old meaning. Python is unaffected.
+
 ### Added
+
+- `BayesianSeasonalLocalLevel(period, level_variance_prior, seasonal_variance_prior,
+  observation_variance_prior, observation_noise="ma1")` fits MA(1) observation errors,
+  `e[t] = eps[t] + theta * eps[t-1]`, with a prior on `theta` from the new
+  `ShiftedBetaPrior(alpha, beta)`, passed as `ma_coefficient_prior` (default `ShiftedBetaPrior(2.0, 2.0)`, density
+  proportional to `1 - theta^2`; both shapes must be between 1 and 1e6).
+  `observation_variance` is then the variance of `eps[t]`. The sampler integrates the
+  states out with a square-root Kalman filter on the state augmented by `eps` and takes
+  one slice step per variance and one for `theta` each sweep; a retained draw adds the
+  terminal state and `eps[T-1]`. Forecast paths carry `theta * eps[T-1]` into the first
+  step, and `mean_samples` includes it there. Fits report `ma_coefficient` and
+  `terminal_noise_innovation` in `get_samples_2d()`, `summary()`, `diagnostics()` and
+  `to_arviz()`, and `sampler_stats["sampler"]` names the sampler. The option refuses
+  `exog`, and needs at least three observed values, two of them neighbors: without a
+  neighboring pair the likelihood is the same at `theta` and `-theta`. The filter loses precision when the variances are
+  roughly 27 or more orders of magnitude below the initial ones and part of the state is
+  never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
+  `observation_noise="iid"` gives the same seeded draws as before. In `benchmarks/state_variance_mixing.py`, simulated with
+  `theta` 0.4, the worst R-hat over the ten settings was 1.000 to 1.009 for every
+  parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
+  and the observation variance mixed slower (bulk ESS 148 to 497 of 2000 draws, R-hat
+  up to 1.032) in `benchmarks/seasonal_ma1_validation.py`. On one 14-step series with a
+  missing value and `ShiftedBetaPrior(2.5, 2.0)`, the draws match the moments of the
+  exact joint posterior of the four parameters, the terminal state and `eps[T-1]`,
+  integrated on a grid from the model's definition.
+
+- **Pareto-smoothed importance sampling.** `rustmc_core::psis` smooths log importance
+  ratios as ArviZ 0.16's `psislw` does (Vehtari, Simpson, Gelman, Yao and Gabry, 2024).
+  `psis()` fits a generalized Pareto distribution to the largest ratios with the Zhang
+  and Stephens estimator and the weakly informative prior that loo and ArviZ use,
+  replaces them with the fit's quantiles at `(i - 1/2) / M` as loo and ArviZ do, and
+  returns normalized log weights (smoothed when the tail fit succeeds, raw otherwise),
+  the shape estimate k-hat, and `TailFit`, which says why there is no k-hat when there
+  is none: no tail above the cutoff, fewer than five ratios in it, or a failed fit.
+  Every non-finite ratio, `+inf` included, gets zero weight, and `psis()` returns
+  `None` when no ratio is finite. `pareto_k_threshold()` gives `min(1 - 1/log10(S), 0.7)`
+  for more than 10 draws and 0 for 10 or fewer. Reference tests match ArviZ 0.16.0 on
+  NumPy 1.26.4 to 1e-10 (1e-9 for two k-hat values), including ratios tied at the
+  cutoff. This is Rust only.
+- **Pathfinder variational inference.** `CompiledModel.pathfinder(data, ...)` runs
+  multi-path Pathfinder (Zhang, Carpenter, Gelman and Vehtari, 2022) following CmdStan's
+  algorithm and most of its defaults (argument names and a few defaults differ: `draws`,
+  `threads` and a fixed default `seed=42`; see the reference) and returns a `PathfinderResult`: constrained draws in the
+  `get_samples()` layout, each draw's log density under the target and the
+  approximation (both in unconstrained coordinates, matching `get_unconstrained()`), the Pareto k-hat of the pooled importance ratios with its threshold,
+  and per path the termination reason, ELBO trace, chosen iteration and log density
+  evaluations. A failed path is reported with its reason instead of dropped, and
+  `warnings()` lists it along with a k-hat above the threshold; when every path fails,
+  the call raises an error instead. In Rust,
+  `rustmc_core::pathfinder` runs on a `LogDensity` or a graph model without discrete
+  latent parameters, with its own
+  L-BFGS (strong Wolfe line search), and with more than one path
+  importance-resamples the pooled draws with `rustmc_core::psis`. A single path, or
+  `psis_resample=False`, returns the approximation's own draws unweighted, and
+  `resampled` is false. Paths run in parallel and a seed gives the same draws at any
+  thread count, as long as the model's log density does not depend on it. Without
+  resampling, draws outside the support are left out and reported. Accuracy depends
+  on the model. With a history as long as the dimension, the highest-ELBO
+  approximation's mean for a Gaussian target is within 0.004 standard deviations up
+  to 100 dimensions, though the returned draws' mean can be off by up to 0.9 there. A
+  5-predictor logistic regression is within 0.1 standard deviations of NUTS. At the
+  default `history_size=5`, a 100-dimensional diagonal Gaussian with scales from 0.1 to
+  10 gave returned draws whose mean was off by 2.1 standard deviations (k-hat 4.91).
+  Covariances at 50 and 100 correlated dimensions, the sizes measured above 10, are off
+  by 30% or more, and
+  funnels collapse into the neck. k-hat exceeded its threshold in every such case
+  measured, though it cannot flag a
+  mode that no path found, or mass misallocated between modes that different paths
+  found. See [the reference](docs/reference.md#compiledmodelpathfinder).
+- `sample(..., init="pathfinder")`, on `CompiledModel` and `rmc.sample`, starts each
+  chain at a Pathfinder draw where the log density and gradient are finite, a
+  different one per chain while there are enough. The default start is unchanged.
+  With `warmup=200` over five seeds it cut warmup divergences from 291 to 92 and
+  raised the lowest bulk ESS, averaged over the seeds, from 3957 to 6365 for a narrow
+  Gaussian far from the origin, and made no clear difference for logistic regression,
+  eight schools (centered or not), or a 50-dimensional correlated Gaussian. Those
+  numbers leave out the Pathfinder run's own cost. A wrong-typed `init` now gets a
+  `TypeError` message that also names `"pathfinder"`, and an unknown string gets a
+  `ValueError` (see Breaking changes).
+- **Compound samplers in Rust (`rustmc_core::kernels`).** One chain can now update
+  different blocks of a custom `LogDensity` with different kernels: NUTS or HMC on some
+  coordinates, exact Gibbs draws on others, slice, random-walk Metropolis or elliptical
+  slice on the rest. An elliptical slice block's Gaussian prior may depend on other
+  coordinates but not on the block's own values, which the types cannot check. `CompoundSampler::new(&target).block(indices, kernel)` assigns
+  disjoint blocks that must cover every coordinate, and one sweep runs every kernel once,
+  in the order added or in a fresh random order each sweep. Warmup is counted in sweeps
+  and ends for every kernel at the same sweep; each kernel adapts its own settings. Inside a compound sampler, a NUTS or HMC block
+  asked for a `Dense` or `Auto` metric adapts a diagonal one. A
+  `Gibbs` kernel takes a closure that receives the whole unconstrained state and the
+  chain's RNG and writes the block's new unconstrained values; its documentation spells
+  out that transforms and exactness are the caller's responsibility, and it evaluates
+  the target once at the values written so a draw outside the support stops the fit.
+  The output buffer arrives filled with NaN, so a value the closure forgets to write
+  stops the fit instead of keeping the old one.
+  Every kernel sees the same support: a point with a non-finite density or any
+  non-finite gradient element is outside it, as for the whole-vector samplers. Chains
+  run in parallel with the same per-chain seeding as `sample_target`, so draws do not
+  depend on the thread count as long as kernels and Gibbs closures take their random
+  numbers only from the generator they are passed. `CompoundResult` reports R-hat, ESS
+  and MCSE through `diagnostics::compute_diagnostics`, keeps every transition per kernel
+  (acceptance, divergences, step size, evaluations, and the full NUTS record with tree
+  depth or the HMC record, which has none), and gives fit warnings with each NUTS or HMC block's divergence and
+  tree-depth checks named by block. E-BFMI is not reported for a Hamiltonian block that
+  shares the target with other kernels, since they change its energy between its
+  transitions. It converts to a `SampleResult`: a single NUTS or HMC block over every
+  coordinate keeps its records, and a fit with several blocks gets one summary record
+  per sweep, divergent when any Hamiltonian block diverged, with energy and step size
+  left NaN, so the converted result's warnings still report divergences. A fit with no
+  NUTS or HMC block converts with no transition records.
+  `CompoundResult::warnings` says more, naming the block of each check. Your own type
+  can own a block if it implements the `Kernel` trait and is `Clone + Sync + 'static`.
+  Rust only; the Python bindings do not expose it yet.
+- The NUTS and HMC blocks run the crate's only NUTS and HMC code. The chain loops in
+  `nuts.rs` and `hmc.rs` now drive a per-transition state (`NutsChain`, `HmcChain`)
+  that the blocks drive too. Seeded draws do not change: 48 seeded NUTS and HMC fits
+  (graph and custom targets, every metric kind, warmups from 20 to 500, a fixed and a
+  searched step size) and both experimental frozen and adapted fits give the same draws
+  and transition records to the bit before and after. The ignored test
+  `rust_core/tests/sampler_fingerprints.rs` prints those fingerprints, and its module doc says how
+  to compare two revisions. A transition now also stops when the target fails during
+  warmup's step-size search, not only during the trajectory; this only changes fits
+  that already fail.
 
 - `default_forecast_seed`, a read-only property on every forecasting fit listed above:
   the seed `forecast()` uses when none is passed.
 - `rustmc_core::seeding::default_forecast_seed` and its domain constant
   `DEFAULT_FORECAST_SEED_DOMAIN` (`"FCST_DFT"`). Its values are pinned by tests and
   fixed across releases.
-### Added
 
 - `rustmc_core::modeling::dist`, univariate distributions for log densities written
   over `ad::Real`: Normal, StudentT, Cauchy, Laplace, Logistic, Gumbel, SkewNormal,
@@ -218,7 +200,8 @@ defaults, since they have no fit seed to derive from.
   InverseGamma, Beta, Binomial, Poisson, NegativeBinomial and their variants) have
   partials with respect to every real parameter, including shapes, degrees of freedom
   and the negative binomial size, from forward-mode derivatives of the series and
-  continued fractions. Counts can be integers or `f64`. Arguments can be `R`, `f64` or slices of either,
+  continued fractions. Counts can be `u64`, `u32`, `usize`, `i64`, `i32` or `f64` (not `u8`), and integer
+  counts above 2^53 are outside the support. Arguments can be `R`, `f64` or slices of either,
   broadcast against each other, and a log density over many elements is one tape node
   with analytic partials. Normalizing constants are always included. Values match
   mpmath to within 1e-14 at typical and tail points, apart from a few inputs that are
@@ -295,7 +278,7 @@ defaults, since they have no fit seed to derive from.
   computed from it, such as its exponential or a total that includes it. The dynamic
   GLM's negative-binomial log mass with dispersion below about 6e-307 is now finite
   where the rest of its formula is (with dispersion 1e-310 and a log mean of -1000
-  another term still overflows, and it stays `-inf`). `ln_gamma` still returns
+  another term still overflows for a positive count, and it stays `-inf`). `ln_gamma` still returns
   infinity from about 2.556e305, a little before its value leaves the range at about
   2.560e305, on purpose: the Beta and Student-t densities subtract values of that size,
   and a finite result there would be wrong by far more than the answer. The cost, as in
@@ -321,6 +304,40 @@ defaults, since they have no fit seed to derive from.
   far off, as `a^(b - 1)` was before: the derivative is 0 for a negative base even if
   it is a normal number, and at `a = 1 - 745 * 2^-53`, `b = 2^53` it is 4.45e-308
   where the true value is 2.54e-308. Smaller exponents are unchanged to the bit.
+
+### Tests
+
+- `rust_core/tests/kernels_exactness.rs` holds compound fits to the exactness gate's moment checks
+  (4 MCSE on each mean and variance, bulk ESS at least 400, no divergences), at the
+  default settings except where noted. A normal model with unknown mean and variance
+  under the normal-inverse-gamma prior, sampled as `(mu, log sigma^2)`, passes with NUTS
+  on both, NUTS on the mean and an exact Gibbs draw of the log variance, slice on both,
+  Gibbs on both in random order, elliptical slice and Gibbs, random walk and slice, and
+  HMC on both (with 3 leapfrog steps; longer fixed paths resonate on this posterior: 7
+  steps gave a bulk ESS of 32), against the exact Student-t and inverse-gamma moments. A two-level
+  Gaussian hierarchy passes with exact Gibbs or elliptical slice updates of the group
+  effects and NUTS or slice on the hyperparameters (elliptical slice with NUTS at a
+  target acceptance of 0.95 and 5000 draws, since at the defaults it diverged and fell
+  short of the ESS floor), against moments from quadrature over the log scale that a
+  whole-vector NUTS fit also matches. NUTS on half of the 50-dimensional correlated
+  Gaussian and an exact block Gibbs update of the other half pass the full existing
+  gate, squared norm included, at one seed, as does elliptical slice with a dense prior
+  factor on a 6-dimensional correlated Gaussian. Slice draws on two plateaus match the
+  exact moments with a log density offset of 0 and of -1e16; the slice test used to
+  compare `log f(x)` with `log f(x0) + log u`, which rounds at that offset and put 27%
+  of the mass on the lower plateau instead of 11.9%. Elliptical slice passes the same
+  plateau check at both offsets; it now hands the slice test the likelihood relative to
+  the current point, where adding the prior term to a density near -1e16 had rounded the
+  slice level (15.7 MCSE off on the mean). Over 200 seeds for each
+  normal-inverse-gamma and hierarchy mix, a mix failed the gate on at most 2 fits:
+  random walk and slice on two (variance errors of 4.74 and 4.18 MCSE), Gibbs and NUTS
+  on the hierarchy on two (one divergence each), elliptical slice and NUTS on the
+  hierarchy on one (a variance error of 4.98 MCSE), and every other mix on none. The
+  average signed error over seeds stayed within 0.25 MCSE for every mix. Two wrong Gibbs
+  conditionals fail the gate on every seed: leaving out the log transform's Jacobian
+  (200 of 200 seeds, smallest error 11.9 MCSE at 1000 draws) and leaving out the prior's
+  term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
+  smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
 
 ## [0.16.0] - 2026-11-06
 
@@ -1683,7 +1700,8 @@ you are on 0.12.0 and pass a 2-D `X` that is not C-contiguous, upgrade.
 
 - Last public PyPI release before the fitted forecasting and 0.9 correctness work.
 
-[Unreleased]: https://github.com/tbosier/rustmc/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/tbosier/rustmc/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/tbosier/rustmc/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/tbosier/rustmc/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/tbosier/rustmc/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/tbosier/rustmc/compare/v0.13.0...v0.14.0
