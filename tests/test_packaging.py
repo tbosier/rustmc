@@ -108,6 +108,12 @@ def test_release_versions_are_synchronized():
     assert len(set(versions.values())) == 1, f"release version mismatch: {versions}"
 
 
+def test_rust_crate_ships_the_license_text():
+    # cargo packages only files inside rust_core/, and MIT requires the notice
+    # in every copy, so the crate keeps its own copy of the license.
+    assert (REPO_ROOT / "rust_core" / "LICENSE").read_bytes() == (REPO_ROOT / "LICENSE").read_bytes()
+
+
 def test_python_bridge_cannot_collide_on_crates_io():
     binding_manifest = (REPO_ROOT / "python_bindings" / "Cargo.toml").read_text()
     assert re.search(r'(?m)^publish\s*=\s*false\s*$', binding_manifest), (

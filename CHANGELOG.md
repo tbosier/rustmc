@@ -6,6 +6,12 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `rustmc_core` crate now ships the MIT license text. Cargo packages only files
+  inside `rust_core/`, and the license lived at the repository root, so 0.16.0 and
+  earlier crates on crates.io have no license file.
+
 ### Breaking changes
 
 - Rust only: `BayesianSeasonalLocalLevelConfig` has a new `observation_noise` field,
