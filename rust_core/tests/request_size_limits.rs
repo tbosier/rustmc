@@ -167,19 +167,20 @@ fn oversized_predictions_are_refused() {
 /// the model's size is only known once the matrix is.
 #[test]
 fn priors_widened_by_a_matrix_count_toward_the_parameter_limit() {
-    let product = |k: usize| serde_json::json!({"MatVec": {"param_name": format!("b{k}"), "data_key": format!("x{k}")}});
-    let prior = |k: usize| serde_json::json!({"Normal": {"name": format!("b{k}"), "mu": {"Const": 0.0}, "sigma": {"Const": 1.0}}});
-    let definition: ModelSpec = serde_json::from_value(serde_json::json!({
-        "dimensions": {}, "potentials": [], "likelihoods": [],
-        "priors": [prior(0), prior(1)],
-        "deterministics": [["m0", product(0)], ["m1", product(1)]]
-    }))
-    .unwrap();
-    let matrices = |columns: usize| {
-        HashMap::from([0, 1].map(|k| (format!("x{k}"), (vec![1.0; columns], 1, columns))))
+    let compile_beside = |n: usize| {
+        let definition: ModelSpec = serde_json::from_value(serde_json::json!({
+            "dimensions": {}, "potentials": [], "likelihoods": [],
+            "priors": [
+                {"VectorNormal": {"name": "a", "mu": 0.0, "sigma": 1.0, "n": n}},
+                {"Normal": {"name": "b", "mu": {"Const": 0.0}, "sigma": {"Const": 1.0}}}
+            ],
+            "deterministics": [["m", {"MatVec": {"param_name": "b", "data_key": "x"}}]]
+        }))
+        .unwrap();
+        let three_columns = HashMap::from([("x".to_string(), (vec![1.0; 3], 1, 3))]);
+        compile(&definition, &HashMap::new(), &three_columns)
     };
-    let compiled = compile(&definition, &HashMap::new(), &matrices(3)).unwrap();
-    assert_eq!(compiled.graph.param_count, 6);
-    // Two of these fit under the limit of 25 million one at a time.
-    assert_refused(compile(&definition, &HashMap::new(), &matrices(12_500_001)).map(|_| ()));
+    assert_eq!(compile_beside(4).unwrap().graph.param_count, 7);
+    // At the limit of 25 million with `b` as one parameter, and over it as three.
+    assert_refused(compile_beside(24_999_999).map(|_| ()));
 }

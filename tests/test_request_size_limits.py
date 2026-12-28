@@ -152,10 +152,9 @@ def test_the_schedule_limit_counts_only_iterations_that_run(call):
 
 
 def test_the_schedule_limit_is_a_cell_error_when_a_batch_collects():
-    prior = r.InverseGammaPrior(3.0, 1.0)
-    batch = r.BayesianLocalLevel(prior, prior).fit_batch(
-        [[1.0, 2.0, 3.0]], ["a"], chains=1, draws=5, warmup=10**13, errors="collect")
-    assert "safety limit" in str(batch.errors["a"])
+    collected = refusal("print(r.BayesianLocalLevel(ig, ig).fit_batch([[1.0, 2.0, 3.0]], ['a'], chains=1, "
+                        "draws=5, warmup=10**13, errors='collect').errors)")
+    assert collected.startswith("{'a':") and "safety limit" in collected
 
 
 def test_oversized_leapfrog_counts_raise():
