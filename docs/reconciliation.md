@@ -97,7 +97,7 @@ Intervals are pointwise and equal-tailed, and use the same quantile rule as ever
 forecast. `rmc.ForecastDraws.from_result(result)` gives a `ForecastDraws` with the node
 names as series labels, for saving and scoring. `result.uncertainty_kind` is the label of
 the forecast that was reconciled, so a prior predictive stays labeled as one; it is
-`None` for arrays.
+`None` for arrays and for a `ForecastDraws` without a label, such as a scenario mixture.
 
 `reconcile` also accepts, in place of the array:
 

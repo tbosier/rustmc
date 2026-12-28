@@ -396,11 +396,14 @@ def test_reconciling_keeps_what_kind_of_draws_they_were(rmc, tmp_path):
 
 def test_unlabeled_draws_reconcile_without_a_kind(rmc, hierarchy):
     draws = base_draws(hierarchy.node_count)
-    for unlabeled in (draws, dict(zip(NODES, np.moveaxis(draws, 2, 0))), rmc.ForecastDraws(draws),
+    # A mixture drops the label, here of prior draws.
+    prior = rmc.ForecastDraws(draws, metadata={"uncertainty_kind": "parameter_integrated_prior_predictive"})
+    mixture = rmc.ScenarioForecast({"base": prior}, {"base": 1.0}).mixture(draws=8)
+    for unlabeled in (draws, dict(zip(NODES, np.moveaxis(draws, 2, 0))), rmc.ForecastDraws(draws), mixture,
                       rmc.ForecastDraws(draws, metadata={"uncertainty_kind": 3})):
         result = rmc.reconcile(unlabeled, hierarchy, method="ols")
         assert result.uncertainty_kind is None
-        assert rmc.ForecastDraws.from_result(result).metadata["uncertainty_kind"] == "posterior_predictive"
+        assert rmc.ForecastDraws.from_result(result).metadata["uncertainty_kind"] is None
 
 
 @pytest.mark.parametrize(

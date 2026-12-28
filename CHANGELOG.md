@@ -29,8 +29,10 @@ versioning while the public API is stabilized.
   property of `ReconciledForecast`, and `ForecastDraws.from_result` copies it. Before,
   the label was lost and `from_result` wrote `"posterior_predictive"`, also for a prior
   predictive. A reconciled forecast from a fit now has the fit's own label, such as
-  `"parameter_integrated_posterior_predictive"`. For arrays the property is `None` and
-  `from_result` still writes `"posterior_predictive"`.
+  `"parameter_integrated_posterior_predictive"`. Arrays, and a `ForecastDraws` without a
+  label such as a scenario mixture, do not say what kind of draws they hold. For those
+  the property is `None`, and so is the label that `from_result` writes, which was
+  `"posterior_predictive"`.
 
 ### Breaking changes
 

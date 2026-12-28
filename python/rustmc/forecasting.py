@@ -107,8 +107,7 @@ class ForecastDraws:
                 series = result.node_names
         return cls(result.observation_samples, _conditional_mean_samples(result),
             None if dates is None else tuple(dates), None if series is None else tuple(series),
-            {"source": type(result).__name__,
-                "uncertainty_kind": getattr(result, "uncertainty_kind", None) or "posterior_predictive"})
+            {"source": type(result).__name__, "uncertainty_kind": getattr(result, "uncertainty_kind", "posterior_predictive")})
 
     @property
     def observation_mean(self) -> np.ndarray:

@@ -68,7 +68,7 @@ def _uncertainty_kind(draws: Any) -> str | None:
     if isinstance(draws, ForecastDraws):
         kind = draws.metadata.get("uncertainty_kind")
     elif isinstance(draws, _native.ForecastBatchForecast):
-        # The cells of a batch are forecasts of one model.
+        # Cells can have different models, but the forecasts of every batch model have the same label.
         kind = draws[draws.ids[0]].uncertainty_kind
     else:
         kind = getattr(draws, "uncertainty_kind", None)
