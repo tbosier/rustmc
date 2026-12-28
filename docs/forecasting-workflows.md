@@ -275,10 +275,11 @@ argument defaults to `"raise"`, so one failing fold aborts the run unless
 
 `NamedDesign(array, ("price", "holiday"))` records feature identity and order. Wrap a
 model in `ForecastSession(model, y, exog=named_design, fit_kwargs=...)`; subsequent
-forecast/update designs must have exactly those names in the same order. A session
-trained on a plain array has no names to check against, so it refuses a `NamedDesign`;
-pass the array with its columns in training order. Unnamed native model inputs validate
-shape only.
+forecast/update designs must have exactly those names in the same order. A pandas or
+polars DataFrame works as a `NamedDesign` whose features are its columns, except that
+columns labeled 0, 1, ... count as unnamed. A session trained on a plain array has no
+names to check against, so it refuses named designs; pass an array with its columns in
+training order. Unnamed native model inputs validate shape only.
 
 `forecast_scenarios(session, {"base": base_design, "promotion": promotion_design},
 probabilities={"base": .7, "promotion": .3})` retains each conditional forecast.
@@ -287,7 +288,8 @@ Scenario `label` is forecast with `forecast_cell_seed(seed, label, "forecast")`;
 reproducible and fits with different seeds start from different bases.
 Its `.mixture(draws=1000, seed=...)` samples whole paths, preserving time dependence.
 Scenario weights describe a user-specified distribution independent of posterior
-parameters; they are not inferred. Direct native fits accept unnamed scenario arrays.
+parameters; they are not inferred. Direct native fits accept unnamed scenario arrays
+and refuse named designs, DataFrames included.
 
 `session.update(new_y, exog=new_design)` appends observations and performs a complete
 parameter-posterior refit. The session changes only after success. It is not an

@@ -51,9 +51,28 @@ class NamedDesign:
         object.__setattr__(self, "features", names)
 
     def require_features(self, expected: Sequence[str]) -> np.ndarray:
-        if tuple(expected) != self.features:
-            raise ValueError(f"future features {self.features!r} must match training order {tuple(expected)!r}")
+        _require_features(self.features, expected)
         return self.values
+
+
+def _require_features(names: tuple[Any, ...], expected: Sequence[Any]) -> None:
+    if tuple(expected) != names:
+        raise ValueError(f"future features {names!r} must match training order {tuple(expected)!r}")
+
+
+def _feature_names(design: Any) -> tuple[Any, ...] | None:
+    """The names a design carries, or None: a NamedDesign's features or a DataFrame's columns.
+
+    ``columns`` with ``to_numpy`` identifies a pandas or polars DataFrame without importing either.
+    Columns labeled 0, 1, ... only say their position, as in a frame made from an array, so they
+    count as no names.
+    """
+    if isinstance(design, NamedDesign):
+        return design.features
+    if not (hasattr(design, "columns") and hasattr(design, "to_numpy")):
+        return None
+    names = tuple(design.columns)
+    return None if names == tuple(range(len(names))) else names
 
 
 @dataclass(frozen=True)
@@ -243,8 +262,9 @@ def forecast_scenarios(fit: Any, scenarios: Mapping[str, Any], *, probabilities:
         values = design.values if isinstance(design, NamedDesign) else np.asarray(design, dtype=float)
         if values.ndim not in (2, 3):
             raise ValueError("scenario exog must have time and feature axes")
-        if isinstance(design, NamedDesign) and not isinstance(fit, ForecastSession):
-            raise ValueError("named scenario designs require a ForecastSession to verify training feature identities")
+        if _feature_names(design) is not None and not isinstance(fit, ForecastSession):
+            raise ValueError("named scenario designs, DataFrames included, require a ForecastSession to verify training "
+                "feature identities; for a fit, pass arrays with their columns in training order")
         result = fit.forecast(values.shape[-2], exog=design if isinstance(fit, ForecastSession) else values,
             seed=forecast_cell_seed(seed, label, "forecast"), **kwargs)
         outputs[label] = ForecastDraws.from_result(result, dates=dates)
@@ -265,7 +285,7 @@ class ForecastSession:
         exposure: Any = None, fit_kwargs: Mapping[str, Any] | None = None):
         self.model = model
         self.observations = np.array(observations, dtype=float, copy=True)
-        self.features = exog.features if isinstance(exog, NamedDesign) else None
+        self.features = _feature_names(exog)
         self.exog = None if exog is None else np.array(exog.values if isinstance(exog, NamedDesign) else exog, dtype=float, copy=True)
         self.exposure = None if exposure is None else np.array(exposure, dtype=float, copy=True)
         self.fit_kwargs = dict(fit_kwargs or {})
@@ -305,14 +325,16 @@ class ForecastSession:
     def _future_design(self, exog: Any) -> np.ndarray | None:
         if exog is None:
             return None
+        names = _feature_names(exog)
         if self.features is not None:
-            if not isinstance(exog, NamedDesign):
-                raise ValueError("future exog must be NamedDesign to verify training feature identities")
-            return exog.require_features(self.features)
-        if isinstance(exog, NamedDesign):
+            if names is None:
+                raise ValueError("future exog must be a NamedDesign or a DataFrame with named columns, to verify "
+                    "training feature identities")
+            _require_features(names, self.features)
+        elif names and self.exog is not None:
             raise ValueError("the session was trained without feature names, so the names of this design cannot be "
-                "checked; train it on a NamedDesign, or pass design.values with its columns in training order")
-        return np.asarray(exog, dtype=float)
+                "checked; train it on a NamedDesign or a DataFrame, or pass an array with its columns in training order")
+        return np.asarray(exog.values if isinstance(exog, NamedDesign) else exog, dtype=float)
 
     def forecast(self, steps: int, *, exog: Any = None, dates: Sequence[Any] | None = None, **kwargs: Any) -> ForecastDraws:
         if exog is not None:

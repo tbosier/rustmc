@@ -142,6 +142,88 @@ def test_unnamed_session_refuses_names_it_cannot_check():
     assert len(session.observations) == 5
 
 
+class Frame:
+    """The parts of a pandas or polars DataFrame that a session reads."""
+    def __init__(self, data):
+        self.columns = list(data)
+        self.data = data
+
+    def to_numpy(self):
+        return np.column_stack([self.data[name] for name in self.columns])
+
+    def __array__(self, dtype=None, copy=None):
+        return self.to_numpy().astype(dtype or float)
+
+
+@pytest.fixture(params=["stand-in", "pandas"])
+def frame(request):
+    return Frame if request.param == "stand-in" else pytest.importorskip("pandas").DataFrame
+
+
+class FirstColumnModel:
+    """Forecasts the first design column, so a reordered design shows in the output."""
+    def fit(self, y, exog=None, **kwargs):
+        return SimpleNamespace(forecast=lambda steps, exog=None, **kw: SimpleNamespace(
+            observation_samples=np.broadcast_to(np.asarray(exog)[:, 0], (1, 5, steps))))
+
+
+def test_data_frame_columns_are_checked_like_named_features(frame):
+    price, holiday = [20., 21., 22.], [0., 1., 0.]
+    session = r.ForecastSession(FirstColumnModel(), [1., 2., 3.], exog=frame({"price": price, "holiday": holiday}))
+    assert session.features == ("price", "holiday")
+    ordered, reordered = frame({"price": price, "holiday": holiday}), frame({"holiday": holiday, "price": price})
+    other = frame({"price": price, "promotion": holiday})
+    for design, message in ((reordered, "training order"), (other, "training order"),
+                            (r.NamedDesign(np.ones((3, 2)), ("holiday", "price")), "training order"),
+                            (np.ones((3, 2)), "NamedDesign or a DataFrame")):
+        for call in (lambda: session.forecast(3, exog=design), lambda: session.update([4., 5., 6.], exog=design),
+                     lambda: r.forecast_scenarios(session, {"base": design})):
+            with pytest.raises(ValueError, match=message):
+                call()
+    assert len(session.observations) == 3
+    for design in (ordered, r.NamedDesign(np.column_stack([price, holiday]), ("price", "holiday"))):
+        np.testing.assert_array_equal(session.forecast(3, exog=design).observation_mean, price)
+        scenario = r.forecast_scenarios(session, {"base": design}).forecasts["base"]
+        np.testing.assert_array_equal(scenario.observation_mean, price)
+    session.update([4., 5., 6.], exog=ordered)
+    assert session.exog.shape == (6, 2)
+
+
+def test_named_session_accepts_a_matching_data_frame(frame):
+    design = r.NamedDesign(np.ones((3, 2)), ("price", "holiday"))
+    session = r.ForecastSession(FirstColumnModel(), [1., 2., 3.], exog=design)
+    np.testing.assert_array_equal(
+        session.forecast(2, exog=frame({"price": [7., 8.], "holiday": [0., 1.]})).observation_mean, [7., 8.])
+    with pytest.raises(ValueError, match="training order"):
+        session.forecast(2, exog=frame({"holiday": [0., 1.], "price": [7., 8.]}))
+
+
+def test_data_frame_names_need_a_named_session(frame):
+    named = frame({"price": [7., 8.], "holiday": [0., 1.]})
+    session = r.ForecastSession(FirstColumnModel(), [1., 2., 3.], exog=np.ones((3, 2)))
+    with pytest.raises(ValueError, match="trained without feature names"):
+        session.forecast(2, exog=named)
+    with pytest.raises(ValueError, match="require a ForecastSession"):
+        r.forecast_scenarios(session.fit, {"base": named})
+    # Columns labeled 0, 1, ... are what a frame made from an array has: no names.
+    unnamed = frame({0: [7., 8.], 1: [0., 1.]})
+    np.testing.assert_array_equal(session.forecast(2, exog=unnamed).observation_mean, [7., 8.])
+    assert r.ForecastSession(FirstColumnModel(), [1., 2.], exog=unnamed).features is None
+    with pytest.raises(ValueError, match="trained without feature names"):
+        session.forecast(2, exog=frame({1: [0., 1.], 0: [7., 8.]}))
+
+
+def test_session_without_a_design_still_takes_one_with_no_columns():
+    fixed = r.VarianceParameter.fixed
+    model = r.StructuralModel([r.StructuralComponent.level("level", fixed(.1), 0., 1.)], fixed(.2))
+    session = r.ForecastSession(model, [1., 2., 3.], fit_kwargs=dict(chains=1, draws=4, warmup=1))
+    empty = r.NamedDesign(np.empty((2, 0)), ())
+    assert session.forecast(2, exog=empty).observation_samples.shape == (1, 4, 2)
+    assert r.forecast_scenarios(session, {"base": empty}).forecasts["base"].observation_samples.shape == (1, 4, 2)
+    with pytest.raises(r.InferenceError, match="total regression features"):
+        session.forecast(2, exog=r.NamedDesign(np.ones((2, 1)), ("price",)))
+
+
 def test_missing_baseline_does_not_discard_model_fold():
     class Model:
         def fit(self, y, **kwargs):
