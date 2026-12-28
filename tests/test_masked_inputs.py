@@ -92,6 +92,21 @@ def test_backtest_reports_a_model_that_returns_masked_draws():
     assert "samples is a masked array" in result.errors[4]
 
 
+def test_backtest_scores_the_draws_it_keeps():
+    class Lazy:
+        """Draws that are made on conversion, and differ each time."""
+        made = 0.
+
+        def __array__(self, dtype=None, copy=None):
+            self.made += 1.
+            return np.full((1, 5, 2), self.made)
+    class LazyModel(Model):
+        def fit(self, y, **kwargs):
+            return SimpleNamespace(forecast=lambda steps, **kw: SimpleNamespace(observation_samples=Lazy()))
+    fold, = r.backtest(LazyModel(), np.zeros(6), horizon=2, origins=[4]).folds
+    np.testing.assert_array_equal(fold.scores["bias"], fold.samples.mean(axis=(0, 1)))
+
+
 @pytest.mark.parametrize("call", CALLS)
 def test_a_mask_that_hides_nothing_is_accepted(call):
     CALLS[call](lambda values: np.ma.masked_array(np.array(values, dtype=float), mask=False))

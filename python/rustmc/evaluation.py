@@ -588,8 +588,9 @@ def backtest(
             fit = candidate.fit(train, **fit_options)
             forecast = fit.forecast(horizon, **forecast_options)
             samples = forecast.observation_samples
+            if not _has_masked(samples):  # score_forecast refuses a mask, which asarray would drop
+                samples = np.asarray(samples)
             scores = score_forecast(samples, truth, levels)
-            samples = np.asarray(samples)
             baseline = None
             baseline_samples = None
             baseline_error = None

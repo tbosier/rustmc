@@ -26,7 +26,8 @@ versioning while the public API is stabilized.
   `forecast_scenarios()`, `naive_forecast()`, `ForecastDraws` and its `aggregate()`
   weights, and the arguments of `interval_score()`, `crps()`,
   `weighted_interval_score()` and `score_forecast()`. A masked array with no entry
-  masked is still accepted. Fill missing observations with `.filled(np.nan)`.
+  masked is still accepted. Fill missing observations with `.filled(np.nan)`, after
+  `.astype(float)` for an integer array.
 
 ### Breaking changes
 
