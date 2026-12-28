@@ -124,6 +124,24 @@ def test_session_feature_validation_and_transactional_refit():
         r.ForecastSession(Model(), [1., 2.], fit_kwargs={"exog": np.ones((2, 1))})
 
 
+def test_unnamed_session_refuses_names_it_cannot_check():
+    class Model:
+        def fit(self, y, exog, **kwargs):
+            return SimpleNamespace(forecast=lambda steps, exog, **kw: SimpleNamespace(
+                observation_samples=np.broadcast_to(exog[:, 0], (1, 5, steps))))
+    session = r.ForecastSession(Model(), [1., 2., 3.], exog=np.ones((3, 2)))
+    future = np.array([[1., 2.], [3., 4.]])
+    named = r.NamedDesign(future, ("price", "holiday"))
+    for call in (lambda: session.forecast(2, exog=named), lambda: session.update([4., 5.], exog=named),
+                 lambda: r.forecast_scenarios(session, {"base": named})):
+        with pytest.raises(ValueError, match="trained without feature names.*NamedDesign.*training order"):
+            call()
+    assert len(session.observations) == 3
+    np.testing.assert_array_equal(session.forecast(2, exog=named.values).observation_mean, [1., 3.])
+    session.update([4., 5.], exog=future)
+    assert len(session.observations) == 5
+
+
 def test_missing_baseline_does_not_discard_model_fold():
     class Model:
         def fit(self, y, **kwargs):

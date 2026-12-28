@@ -275,8 +275,10 @@ argument defaults to `"raise"`, so one failing fold aborts the run unless
 
 `NamedDesign(array, ("price", "holiday"))` records feature identity and order. Wrap a
 model in `ForecastSession(model, y, exog=named_design, fit_kwargs=...)`; subsequent
-forecast/update designs must have exactly those names in the same order. Unnamed
-native model inputs validate shape only.
+forecast/update designs must have exactly those names in the same order. A session
+trained on a plain array has no names to check against, so it refuses a `NamedDesign`;
+pass the array with its columns in training order. Unnamed native model inputs validate
+shape only.
 
 `forecast_scenarios(session, {"base": base_design, "promotion": promotion_design},
 probabilities={"base": .7, "promotion": .3})` retains each conditional forecast.

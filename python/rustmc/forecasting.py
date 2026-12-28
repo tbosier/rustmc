@@ -309,7 +309,10 @@ class ForecastSession:
             if not isinstance(exog, NamedDesign):
                 raise ValueError("future exog must be NamedDesign to verify training feature identities")
             return exog.require_features(self.features)
-        return np.asarray(exog.values if isinstance(exog, NamedDesign) else exog, dtype=float)
+        if isinstance(exog, NamedDesign):
+            raise ValueError("the session was trained without feature names, so the names of this design cannot be "
+                "checked; train it on a NamedDesign, or pass design.values with its columns in training order")
+        return np.asarray(exog, dtype=float)
 
     def forecast(self, steps: int, *, exog: Any = None, dates: Sequence[Any] | None = None, **kwargs: Any) -> ForecastDraws:
         if exog is not None:

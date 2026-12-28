@@ -19,6 +19,11 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- A `ForecastSession` trained on a plain array refuses a `NamedDesign` in `forecast()`,
+  `update()` and `forecast_scenarios()`. Before, it dropped the names and used the
+  columns in the order given, so a design with the wrong features or a different order
+  was accepted. Code that relied on this now raises `ValueError`: train the session on
+  a `NamedDesign`, or pass `design.values`.
 
 ### Breaking changes
 
