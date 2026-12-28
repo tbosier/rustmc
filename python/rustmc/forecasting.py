@@ -43,7 +43,8 @@ def _saved_label(label: Any) -> Any:
         value = part.item() if isinstance(part, np.generic) and part.dtype.kind in "biuf" else part
         if value is None or isinstance(value, (str, int)) or (isinstance(value, float) and np.isfinite(value)):
             return value
-        raise TypeError(f"cannot save {label!r} as a series label; use strings, finite numbers, None or tuples of them")
+        raise TypeError(f"cannot save {label!r} as a series label; use strings, integers, finite floats of up to "
+            "64 bits, None or tuples of them")
     return plain(label)
 
 
