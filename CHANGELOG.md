@@ -8,6 +8,12 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- `FitResult.predict()`, `posterior_predictive()` and `deterministics()` no longer drop
+  the length of a response passed in `data`. On a model with no predictors trained on
+  100 rows, `fit.predict({"y": np.zeros(12)})` returned 100 predictions; it now returns
+  12. The length counts only for a dimension that neither a predictor nor `sizes` gives,
+  and responses that disagree about such a dimension raise. Their values are still not
+  read.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
