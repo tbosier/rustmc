@@ -8,6 +8,11 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- Predictions of a Poisson or negative binomial likelihood no longer raise when the rate
+  underflows to 0, below a linear predictor of about -745: the count there is 0. This
+  covers `predict()`, `posterior_predictive()` and `sample_prior_predictive()`. A rate
+  too large to draw an exact count from still raises, and the message now names the
+  likelihood, or the Poisson prior, and gives the rate.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

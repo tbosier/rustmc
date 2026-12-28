@@ -275,7 +275,9 @@ impl ModelFit {
                         } else {
                             crate::observation::sample(head.family, eta, aux, rng)
                         }
-                        .map_err(ModelError::invalid)?,
+                        .map_err(|error| {
+                            ModelError::invalid(format!("likelihood '{}': {error}", head.name))
+                        })?,
                     );
                 }
             }

@@ -80,3 +80,50 @@ def test_prior_prediction_rejects_unrepresentable_output():
     m.log_normal_prior("x", 800., 1.)
     with pytest.raises(ValueError, match="nonfinite.*display transformation"):
         r.sample_prior_predictive(m.build(), n_samples=2)
+
+
+def _count_model(family, mean=0.):
+    m = r.ModelBuilder()
+    a = m.normal_prior("a", mean, 1.)
+    likelihood = getattr(m, family)
+    aux = () if family == "poisson_log_likelihood" else (2.,)
+    likelihood("claims", a + m.data("offset"), *aux, "y")
+    return m
+
+
+@pytest.mark.parametrize("family", ["poisson_log_likelihood", "negative_binomial_likelihood"])
+def test_a_rate_that_underflows_gives_a_count_of_zero(family):
+    """exp(-800) is 0 in floating point, and the count at that rate is 0."""
+    data = {"offset": np.zeros(3), "y": np.array([1., 0., 2.])}
+    fit = _count_model(family).compile().sample(
+        data, chains=1, draws=20, warmup=20, seed=115, show_progress=False)
+    future = {"offset": np.array([-800., 0., -745.5])}
+    drawn = fit.predict(future)["claims"]
+    assert (drawn[..., [0, 2]] == 0).all() and (drawn[..., 1] > 0).any()
+    np.testing.assert_array_equal(
+        fit.posterior_predictive(data=future)["claims"], drawn.reshape(-1, 3))
+    assert (fit.predict(future, expected=True)["claims"][..., 0] == 0).all()
+    prior = r.sample_prior_predictive(_count_model(family, -800.).build(), data, n_samples=20)
+    assert (prior["claims"] == 0).all()
+
+
+@pytest.mark.parametrize("offset", [40., 800.])
+@pytest.mark.parametrize("family", ["poisson_log_likelihood", "negative_binomial_likelihood"])
+def test_a_rate_too_large_to_draw_names_the_likelihood(family, offset):
+    data = {"offset": np.zeros(3), "y": np.array([1., 0., 2.])}
+    model = _count_model(family)
+    fit = model.compile().sample(
+        data, chains=1, draws=20, warmup=20, seed=116, show_progress=False)
+    message = (r"likelihood 'claims': a Poisson rate of \S+ is too large to draw .*"
+               "the prior or the predictor implies a rate that large")
+    with pytest.raises(ValueError, match=message):
+        fit.predict({"offset": np.array([offset])})
+    with pytest.raises(ValueError, match=message):
+        r.sample_prior_predictive(model.build(), dict(data, offset=np.full(3, offset)), n_samples=5)
+
+
+def test_a_poisson_prior_too_large_to_draw_names_the_prior():
+    m = r.ModelBuilder({"y": np.zeros(1)})
+    m.normal_likelihood("obs", m.poisson_prior("k", 1e17), 1., "y")
+    with pytest.raises(ValueError, match="prior 'k': a Poisson rate of 1.000e17 is too large"):
+        r.sample_prior_predictive(m.build(), n_samples=3)
