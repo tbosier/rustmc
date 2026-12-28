@@ -8,6 +8,25 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- A Poisson or negative binomial dynamic GLM fitted with exposure no longer forecasts
+  without it. `DynamicGLMFit.forecast()`, `ForecastSession.forecast()` and
+  `forecast_scenarios()` used exposure 1 when `exposure` was omitted and gave no
+  warning: a fit with exposure 10,000 and a true mean count of 20 forecast a mean of
+  about 0.002. They now raise and ask for the future exposure. `backtest()` already
+  passed it. A fit made without exposure forecasts as before, with the same seeded
+  draws, and still accepts a forecast `exposure`, which scales its rate.
+- A `DynamicGLMFit` is saved as version 2 of its artifact, which records whether the
+  fit had exposure and which 0.16.0 and earlier cannot load. Version 1 artifacts still
+  load and are saved again as version 1. They do not record it, so a Poisson or
+  negative binomial fit loaded from one now raises when forecast without `exposure`,
+  even if it was fitted without any. Pass all ones in that case: with the same seed,
+  they give the draws 0.16.0 gave without `exposure`.
+- Negative binomial dynamic GLM forecasts and prior predictive draws no longer fail
+  with "positive Gamma intensity underflowed". At a small `dispersion`, such as 0.01 or
+  0.003, the Gamma intensity of some draws underflows to zero, and one such draw stopped
+  the whole request. It is now a count of zero. The counts come from the sampler that
+  graph models already use, and requests that succeeded before keep the same seeded
+  draws.
 - The forecasting samplers for Gaussian state-space models mix their variances. Every one
   but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
   variance given a sampled state path, which nearly determines it, so chains barely moved
@@ -64,6 +83,9 @@ versioning while the public API is stabilized.
   `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
   literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
   `carried_noise: None` to keep their old meaning. Python is unaffected.
+- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
+  `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
+  artifact, whose count forecasts need exposure).
 
 ### Added
 
