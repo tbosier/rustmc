@@ -19,6 +19,20 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- The dynamic GLMs (`BayesianDynamicPoisson`, `BayesianDynamicNegativeBinomial`,
+  `BayesianDynamicHurdleLogNormal`, `BayesianHierarchicalDynamicRegression` and
+  `BayesianDynamicGLM`) mix far better at default settings. The slice sampler took its
+  steps from the prior, and they were tiny when the data say much more than the prior:
+  with counts near 1,000, R-hat was 1.2 to 3.8. It now takes them from a Gaussian
+  approximation of the posterior, computed once before the chains start, and corrects
+  for the approximation in the slice likelihood, so the posterior is the same. On 53 of
+  the 54 simulated panels of `benchmarks/dynamic_glm_mixing.py` the worst R-hat went from
+  4.12 to 1.008 and the smallest bulk ESS of 4,000 draws from 4 to 1,193. The other has
+  60 predictors, 57 observations and counts near 1, and still mixes slowly (R-hat 1.08,
+  from 3.01). A seeded fit gives different draws than before. Saved fits still load.
+  Models with a shared walk and about 1,500 or more periods (fewer with many groups)
+  still use the old steps; "Inference, missingness, and numerical behavior" in
+  `docs/dynamic-glm.md` has the other cases.
 
 ### Breaking changes
 

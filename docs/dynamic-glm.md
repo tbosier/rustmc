@@ -81,20 +81,46 @@ available unchanged.
 
 ## Inference, missingness, and numerical behavior
 
-Inference uses block elliptical slice sampling in independent standard-normal
-coordinates. A sweep updates population coefficients, each group's deviations,
-the shared innovation path, and each group innovation path for each component.
-The slice likelihood is the exact supported observation likelihood; non-Gaussian
-models do not use a Gaussian FFBS approximation. Bracket exhaustion aborts with an
-error. There is no adaptation, target-changing clipping, or removal of inconvenient
-posterior draws. This general kernel can mix slowly with long series or tight
-likelihoods; inspect rank R-hat, bulk/tail ESS, and MCSE before using a fit.
+Inference uses block elliptical slice sampling around a Gaussian approximation of
+the posterior. Before the chains start, a Newton search finds each component's
+posterior mode, a quadratic replaces each observation's log likelihood there, and
+the resulting Gaussian is factored. It depends on the data and the fixed scales
+only, every chain uses the same one, and it does not change during a fit. A sweep
+updates the population coefficients with the shared path, then each group's
+coefficients with its own path, for each component. The slice likelihood is the
+ratio of the exact posterior density to the approximation, so the draws target the
+exact posterior. The sweep ends with an exact Gaussian draw of the population
+coefficients given the groups'. For the Gaussian family and the hurdle's severity
+component the approximation is the posterior and the draws are independent. Bracket
+exhaustion aborts with an error. There is no adaptation, target-changing clipping, or
+removal of inconvenient posterior draws.
+
+The chains take their steps from the prior instead when the approximation cannot be
+used. That happens when factoring it would take too long: from about 1,500 periods with
+a positive `shared_process_sd` (930 with 100 groups), from about 1,200 predictors
+without one, and sooner in panels with many predictors and also many groups or periods.
+It also happens when scales, predictors or responses are too many orders of magnitude
+apart for double precision. That sampler mixes slowly unless counts are small and series
+short: at default settings its worst R-hat was 1.1 to 4.1 on the panels with counts of
+10 and more in `benchmarks/dynamic_glm_mixing.py`. For a longer panel with a shared
+path, use coarser periods or set `shared_process_sd=0`.
+
+With the approximation, the worst R-hat over 53 of that benchmark's 54 panels was
+1.008. The smallest bulk ESS of 4,000 draws was 1,995 on panels of three groups, with
+counts from 1 to 10,000, and 1,193 on 200 groups of 28 periods whose counts are mostly
+zero. The last panel has 60 predictors, 57 observations and counts near 1, and mixes
+slowly: R-hat 1.08, bulk ESS 46. Tiny panels that the prior's steps already handled, a
+few observations or counts nearly all zero, took up to 1.6 times as long per effective
+draw as before, on fits of a few milliseconds. The panels are simulated with the
+model's own random walks and say nothing about data the model does not describe.
+Inspect rank R-hat, bulk/tail ESS, and MCSE, or call `warnings()`, before using any fit.
 
 `fit.diagnostics()` and `summary()` cover population/group coefficients and terminal
 states. `fit.state_samples(component=0)` exposes all historical states, which are
 not individually covered by the default report. `sampler_stats` reports likelihood
-evaluation counts including warmup/thinning, fixed scales, and joint group draws.
-Hamiltonian divergences and acceptance telemetry are inapplicable.
+evaluation counts including warmup/thinning (an independent draw counts as one), fixed
+scales, and joint group draws. Hamiltonian divergences and acceptance telemetry are
+inapplicable.
 
 NaN observations contribute no likelihood. Count zeros remain observed; positive
 counts at zero exposure are rejected. Zero exposure deterministically produces zero
@@ -141,7 +167,8 @@ exposures are supplied explicitly. `to_arviz()` exports named posterior draws an
 observations. These artifacts resume forecasting; they do not resume an ESS chain.
 
 Native validation includes an independent quadrature posterior for Poisson with
-exposure, Gaussian hierarchical conditional means/covariance, simulated count
+exposure, a lattice sum of the posterior of two groups over two periods for Poisson,
+negative binomial and hurdle, Gaussian hierarchical conditional means/covariance, simulated count
 regression and time drift recovery, NB tail/moments, hurdle zero frequency and tail,
 and shared-shock horizon covariance. These are targeted checks, not a universal
 calibration or mixing guarantee.

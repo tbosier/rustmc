@@ -129,6 +129,11 @@ fits (local level, local linear trend and seasonal local level, the last two als
 simulated from each model's own process. The R-hat ranges in the `known_limitation` fit
 warnings and in the reference's slow state-variance mixing section come from it.
 
+`benchmarks/dynamic_glm_mixing.py` prints the worst split R-hat, the smallest bulk and
+tail ESS and the cost of the dynamic GLM fits at default settings, in every family, for
+three simulated groups at counts from 1 to 10,000 and 10, 50 or 300 periods, and for 200
+groups whose counts are mostly zero.
+
 Four scripts measure how `metric="auto"` chooses a dense block; the
 statistical-validation page quotes their records. `curved_metric_choice.py` fits a curved
 two-dimensional target, written as one vector parameter, under each `metric` (five seeds
