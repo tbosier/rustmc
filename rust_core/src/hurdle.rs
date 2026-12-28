@@ -15,12 +15,13 @@ use crate::diagnostics::DiagnosticsReport;
 use crate::forecast_common::{
     check_forecast_size, checked_value_count, invalid_config, inverse_gamma_conditional, numerical,
     overdispersed_positive, path_means, path_quantiles, run_chains, run_gibbs_chains,
-    simulate_draws, split_paths, standard_normal, BayesianForecastError, ForecastQuantile,
-    GibbsSchedule, InverseGammaPrior, PosteriorPredictiveForecast,
+    simulate_draws, split_paths, standard_normal, BayesianForecastError, DrawValues,
+    ForecastQuantile, GibbsSchedule, InverseGammaPrior, PosteriorPredictiveForecast,
     HURDLE_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN, HURDLE_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
     MAX_MATERIALIZED_VALUES,
 };
 use crate::marginal_filter::{slice_sweep, state_stream, VariancePrior};
+use crate::seeding::data_seed;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Beta, Distribution};
@@ -103,6 +104,17 @@ pub struct HurdleLogNormalDraw {
     pub process_variance: f64,
     pub observation_variance: f64,
     pub terminal_log_level: f64,
+}
+
+impl DrawValues for HurdleLogNormalDraw {
+    fn values(&self) -> Vec<f64> {
+        vec![
+            self.payment_probability,
+            self.process_variance,
+            self.observation_variance,
+            self.terminal_log_level,
+        ]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,7 +245,7 @@ pub fn fit_hurdle_lognormal(
     let chains = if positive_count == 0 {
         run_chains(
             config.num_chains,
-            config.seed,
+            data_seed(config.seed, observations.iter().copied()),
             FIT_SEED_DOMAIN,
             |_, _, rng| {
                 let mut draws = Vec::with_capacity(config.num_draws);
@@ -266,7 +278,7 @@ pub fn fit_hurdle_lognormal(
     } else {
         run_gibbs_chains(
             &schedule,
-            config.seed,
+            data_seed(config.seed, observations.iter().copied()),
             FIT_SEED_DOMAIN,
             // These are starting values, not clipped draws from either prior.
             |rng| {

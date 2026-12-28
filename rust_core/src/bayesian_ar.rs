@@ -35,11 +35,12 @@ use crate::diagnostics::DiagnosticsReport;
 use crate::forecast_common::{
     check_forecast_size, checked_value_count, cholesky, dot, invalid_config, path_means,
     path_quantiles, run_chains, sample_inverse_gamma, simulate_draws, solve_lower,
-    solve_lower_transpose, split_paths, standard_normal, BayesianForecastError, ForecastQuantile,
-    AR_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN, AR_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
-    MAX_MATERIALIZED_VALUES,
+    solve_lower_transpose, split_paths, standard_normal, BayesianForecastError, DrawValues,
+    ForecastQuantile, AR_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    AR_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN, MAX_MATERIALIZED_VALUES,
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
+use crate::seeding::data_seed;
 
 /// Explicit Normal-Inverse-Gamma prior for an AR(p) regression.
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +103,12 @@ pub struct BayesianArPosteriorDraw {
     /// `[intercept, lag_1, ..., lag_p]`.
     pub coefficients: Vec<f64>,
     pub innovation_variance: f64,
+}
+
+impl DrawValues for BayesianArPosteriorDraw {
+    fn values(&self) -> Vec<f64> {
+        [&self.coefficients[..], &[self.innovation_variance]].concat()
+    }
 }
 
 /// Exact conjugate posterior samples, preserving chain/draw provenance.
@@ -327,7 +334,7 @@ pub fn fit_bayesian_ar(
 
     let chains = run_chains(
         config.num_chains,
-        config.seed,
+        data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
         |_, _, rng| {
             let mut chain = Vec::with_capacity(config.num_draws);

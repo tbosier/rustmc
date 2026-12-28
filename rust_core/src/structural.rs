@@ -6,14 +6,14 @@
 //! Initial state priors are independent of innovation variances.
 use crate::forecast_common::{
     checked_value_count, dot, overdispersed_positive, require_finite_observations,
-    run_gibbs_chains, simulate_draws, standard_normal, GibbsSchedule, InverseGammaPrior,
-    MAX_MATERIALIZED_VALUES, STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    run_gibbs_chains, simulate_draws, standard_normal, DrawValues, GibbsSchedule,
+    InverseGammaPrior, MAX_MATERIALIZED_VALUES, STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     STRUCTURAL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN, STRUCTURAL_PRIOR_SEED_DOMAIN,
 };
 use crate::marginal_filter::{
     slice_split, slice_sweep, state_stream, MarginalFilter, VariancePrior,
 };
-use crate::seeding::chain_seed;
+use crate::seeding::{chain_seed, data_seed};
 use crate::state_space::{LinearGaussianStateSpace, StateSpaceError};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -284,6 +284,17 @@ pub struct StructuralDraw {
     pub observation_variance: f64,
     pub terminal_state: Vec<f64>,
     pub states: Option<Vec<Vec<f64>>>,
+}
+
+impl DrawValues for StructuralDraw {
+    fn values(&self) -> Vec<f64> {
+        [
+            &self.variances[..],
+            &[self.observation_variance],
+            &self.terminal_state,
+        ]
+        .concat()
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -611,7 +622,7 @@ pub fn fit(
     let filter = MarginalFilter::new(&template, &inferred)?;
     let chains = run_gibbs_chains(
         &schedule,
-        sampling.seed,
+        data_seed(sampling.seed, y.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             let mut variances: Vec<f64> = inferred
