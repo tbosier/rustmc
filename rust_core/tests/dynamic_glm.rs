@@ -1,5 +1,10 @@
 use rustmc_core::dynamic_glm::*;
 
+/// Saved by rustmc 0.16.0 from PyPI: a Poisson fit with exposure and a
+/// Gaussian fit. Version 1 does not say whether a fit had exposure.
+const V1_EXPOSURE: &str = include_str!("fixtures/dynamic_glm_v1_exposure.json");
+const V1_GAUSSIAN: &str = include_str!("fixtures/dynamic_glm_v1_gaussian.json");
+
 fn cfg(family: Family) -> DynamicGlmConfig {
     DynamicGlmConfig {
         family,
@@ -133,6 +138,7 @@ fn known_posterior(family: Family, draws: usize) -> DynamicGlmPosterior {
         features: 0,
         likelihood_evaluations: vec![0],
         observed_count: 0,
+        fitted_with_exposure: Some(false),
     }
 }
 
@@ -237,7 +243,7 @@ fn missing_zero_semantics_and_artifact_validation() {
     assert!(observations[0][1].is_nan());
     assert_eq!(f, restored.forecast(2, None, None, 7).unwrap());
     assert!(
-        DynamicGlmPosterior::from_json(&json.replace("\"version\":1", "\"version\":99")).is_err()
+        DynamicGlmPosterior::from_json(&json.replace("\"version\":2", "\"version\":99")).is_err()
     );
     let mut damaged: serde_json::Value = serde_json::from_str(&json).unwrap();
     damaged["posterior"]["groups"] = serde_json::json!(2);
@@ -379,6 +385,140 @@ fn nb_intercept_matches_grid_and_chains_are_thread_invariant() {
         first += weight * b;
     }
     assert!((mean(&samples) - first / norm).abs() < 0.04);
+}
+
+/// A rate learned per unit of exposure is not a count forecast, so a fit with
+/// exposure must be told the future exposure instead of assuming one.
+#[test]
+fn a_fit_with_exposure_refuses_to_forecast_without_it() {
+    for family in [Family::Poisson, Family::NegativeBinomial] {
+        let mut config = cfg(family);
+        config.chains = 1;
+        config.draws = 200;
+        config.warmup = 200;
+        config.initial_mean = -6.;
+        let y = vec![vec![18., 23., 20., f64::NAN, 21.]];
+        let exposure = vec![vec![1e4; 5]];
+        let fit = fit_dynamic_glm(&y, None, Some(&exposure), &config).unwrap();
+        let (restored, _) = DynamicGlmPosterior::from_json(&fit.to_json(&y).unwrap()).unwrap();
+        for posterior in [&fit, &restored] {
+            let error = posterior.forecast(3, None, None, 7).unwrap_err();
+            let error = error.to_string();
+            assert!(error.contains("was fitted with exposure"), "{error}");
+            assert!(error.contains("pass exposure"), "{error}");
+            let future = vec![vec![1e4, 1e4, 0.]];
+            let forecast = posterior.forecast(3, None, Some(&future), 7).unwrap();
+            for path in forecast.mean_paths[0].iter().map(|draw| &draw[0]) {
+                assert!(path[0] > 5. && path[0] < 80. && path[2] == 0., "{path:?}");
+            }
+        }
+        let saved: serde_json::Value = serde_json::from_str(&fit.to_json(&y).unwrap()).unwrap();
+        assert_eq!(saved["version"], 2);
+        assert_eq!(saved["posterior"]["fitted_with_exposure"], true);
+    }
+}
+
+/// Without exposure the fitted rate is per time step, so a forecast exposure
+/// multiplies it and a unit exposure changes nothing.
+#[test]
+fn a_fit_without_exposure_forecasts_with_or_without_it() {
+    for family in [Family::Poisson, Family::NegativeBinomial] {
+        let mut config = cfg(family);
+        config.draws = 50;
+        config.warmup = 50;
+        let y = vec![vec![3., 1., 4., 2.]];
+        let fit = fit_dynamic_glm(&y, None, None, &config).unwrap();
+        let (fit, _) = DynamicGlmPosterior::from_json(&fit.to_json(&y).unwrap()).unwrap();
+        let plain = fit.forecast(2, None, None, 7).unwrap();
+        let unit = fit.forecast(2, None, Some(&vec![vec![1.; 2]]), 7);
+        assert_eq!(plain, unit.unwrap());
+        let scaled = fit.forecast(2, None, Some(&vec![vec![8.; 2]]), 7).unwrap();
+        for (a, b) in plain.mean_paths.iter().zip(&scaled.mean_paths) {
+            for (a, b) in a
+                .iter()
+                .flatten()
+                .flatten()
+                .zip(b.iter().flatten().flatten())
+            {
+                assert!((b / a - 8.).abs() < 1e-12, "{a} {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn version_one_artifacts_load_but_do_not_guess_the_exposure() {
+    let (old, y) = DynamicGlmPosterior::from_json(V1_EXPOSURE).unwrap();
+    let error = old.forecast(2, None, None, 3).unwrap_err().to_string();
+    assert!(error.contains("does not record"), "{error}");
+    assert!(error.contains("all ones if it had none"), "{error}");
+    let exposure = vec![vec![1e4; 2], vec![5e3; 2]];
+    let forecast = old.forecast(2, None, Some(&exposure), 3).unwrap();
+    // The first draw 0.16.0 made from the same document, exposure and seed.
+    assert_eq!(
+        forecast.observation_paths[0][0],
+        [[17., 23.], [10., 9.]],
+        "a loaded 0.16.0 fit keeps its forecast"
+    );
+    // Ones stand in for no exposure: these are the means 0.16.0 gave without it.
+    let ones = vec![vec![1.; 2]; 2];
+    let unit = old.forecast(2, None, Some(&ones), 3).unwrap();
+    let expected = [
+        [0.0018736250652071167, 0.001980699869757977],
+        [0.002700771872242628, 0.0026200102971283357],
+    ];
+    for (actual, expected) in unit.mean_paths[0][0].iter().zip(expected) {
+        for (a, b) in actual.iter().zip(expected) {
+            assert!((a / b - 1.).abs() < 1e-12, "{a} {b}");
+        }
+    }
+    // Written back as it was, so 0.16.0 still loads it.
+    assert_eq!(old.to_json(&y).unwrap(), V1_EXPOSURE);
+
+    // Exposure exists only for counts, so nothing is unknown here.
+    let (gaussian, y) = DynamicGlmPosterior::from_json(V1_GAUSSIAN).unwrap();
+    gaussian.forecast(2, None, None, 3).unwrap();
+    assert_eq!(gaussian.to_json(&y).unwrap(), V1_GAUSSIAN);
+}
+
+#[test]
+fn artifact_versions_agree_with_whether_exposure_is_recorded() {
+    let load = |edit: &dyn Fn(&mut serde_json::Value), source: &str| {
+        let mut artifact: serde_json::Value = serde_json::from_str(source).unwrap();
+        edit(&mut artifact);
+        DynamicGlmPosterior::from_json(&artifact.to_string())
+    };
+    for (version, recorded, loads) in [
+        (1, None, true),
+        (2, Some(true.into()), true),
+        (2, Some(false.into()), true),
+        (2, None, false),
+        (1, Some(true.into()), false),
+        (1, Some(serde_json::Value::Null), false),
+        (2, Some(serde_json::Value::Null), false),
+        (3, Some(true.into()), false),
+    ] {
+        let edit = |artifact: &mut serde_json::Value| {
+            artifact["version"] = version.into();
+            if let Some(value) = &recorded {
+                artifact["posterior"]["fitted_with_exposure"] = value.clone();
+            }
+        };
+        let result = load(&edit, V1_EXPOSURE);
+        assert_eq!(result.is_ok(), loads, "version {version}, {recorded:?}");
+    }
+    // Only count families take exposure.
+    let gaussian = |exposure: bool| {
+        load(
+            &|artifact| {
+                artifact["version"] = 2.into();
+                artifact["posterior"]["fitted_with_exposure"] = exposure.into();
+            },
+            V1_GAUSSIAN,
+        )
+    };
+    assert!(gaussian(false).is_ok());
+    assert!(gaussian(true).is_err());
 }
 
 /// Forecasts and prior simulations run their chains in parallel; each chain
