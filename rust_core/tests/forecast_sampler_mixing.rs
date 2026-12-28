@@ -128,7 +128,15 @@ fn drifting_coefficient(variances: [f64; 3], rng: &mut ChaCha8Rng) -> Vec<f64> {
 
 fn check(name: &str, regime: &str, report: &DiagnosticsReport, variances: usize) -> Vec<String> {
     let mut failures = Vec::new();
-    for p in report.params.iter().take(variances) {
+    let checked: Vec<_> = report.params.iter().take(variances).collect();
+    assert!(
+        checked.len() == variances
+            && checked
+                .iter()
+                .all(|p| p.name.contains("variance") || p.name.contains("innovation")),
+        "the report must list {variances} variances first"
+    );
+    for p in checked {
         // Shown with --nocapture.
         println!(
             "{name}, {regime}: {} R-hat {:.3}, bulk ESS {:.0}, tail ESS {:.0}",

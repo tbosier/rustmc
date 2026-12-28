@@ -119,8 +119,7 @@ impl InverseGammaPrior {
     /// One draw of a variance from its conjugate full conditional under this
     /// prior, given `count` Gaussian residuals with sum of squares
     /// `sum_of_squares`: `InverseGamma(shape + count / 2, scale +
-    /// sum_of_squares / 2)`. Every Gaussian state-space sampler's variance
-    /// update goes through here.
+    /// sum_of_squares / 2)`.
     pub(crate) fn conditional_draw<R: Rng + ?Sized>(
         self,
         count: usize,

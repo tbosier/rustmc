@@ -28,9 +28,9 @@ use rand_distr::{Distribution, StandardNormal};
 
 const HALF_LOG_2_PI: f64 = 0.918_938_533_204_672_8;
 
-/// Relative error allowed in `exp(ln(x))`. The logarithm of a finite double is
-/// at most 745 in size, so its rounding moves the result by under 2e-13.
-const TRUNCATION_ROUNDING: f64 = 1e-12;
+/// Largest log ratio of two variances that [`slice_split`] works with; the
+/// exponential overflows at 709.
+const MAX_LOG_RATIO: f64 = 700.0;
 
 /// An inverse-gamma prior on a variance, truncated above at `upper`.
 #[derive(Debug, Clone, Copy)]
@@ -52,11 +52,11 @@ impl From<InverseGammaPrior> for VariancePrior {
 impl VariancePrior {
     /// Log density up to a constant, `-inf` above the truncation point.
     ///
-    /// The slice step holds the log of a variance, so a value at the
-    /// truncation point can come back a rounding error above it. That much is
-    /// still inside; [`slice_sweep`] returns such a value to the point itself.
+    /// The slice step holds the log of a variance, so the truncation point
+    /// itself comes back as `exp(ln(upper))`, which can round to just above
+    /// it. That is the bound here; [`slice_sweep`] undoes the rounding.
     fn log_density(&self, variance: f64) -> f64 {
-        if variance > self.upper * (1.0 + TRUNCATION_ROUNDING) {
+        if variance > self.upper.max(self.upper.ln().exp()) {
             f64::NEG_INFINITY
         } else {
             self.prior.log_density(variance)
@@ -146,14 +146,17 @@ impl MarginalFilter {
             })
             .collect();
 
-        let covariance = reverse(model.initial_covariance());
-        let lower = cholesky(&covariance, d).map_err(|_| failure("initial state covariance"))?;
+        // Factored in the model's own order, as the state sampler does, so that
+        // both accept the same covariances and read the same triangle.
+        let lower = cholesky(model.initial_covariance(), d)
+            .map_err(|_| failure("initial state covariance"))?;
         let mut initial_factor = vec![0.0; d * d];
         for row in 0..d {
             for column in 0..=row {
-                initial_factor[column * d + row] = lower[row * d + column];
+                initial_factor[column * d + last - row] = lower[row * d + column];
             }
         }
+        restore_triangle(&mut initial_factor, d, last);
         let (rows, varying_rows) = match model.observation_rows() {
             Some(rows) => (rows.iter().flat_map(|row| reverse(row)).collect(), true),
             None => (reverse(model.observation()), false),
@@ -259,7 +262,7 @@ impl MarginalFilter {
                 }
                 values.copy_from_slice(&self.column);
             }
-            self.restore_triangle();
+            restore_triangle(&mut self.factor, d, self.upper_bandwidth);
         }
         for index in 0..self.fixed_noise.len() {
             let (first, values) = &self.fixed_noise[index];
@@ -272,30 +275,6 @@ impl MarginalFilter {
             self.column.fill(0.0);
             self.column[state] = variance.sqrt();
             self.add_noise(state);
-        }
-    }
-
-    /// Rotate pairs of columns until every entry above the diagonal is zero.
-    fn restore_triangle(&mut self) {
-        let d = self.dimension;
-        for pivot in 0..d {
-            for other in pivot + 1..d.min(pivot + self.upper_bandwidth + 1) {
-                let entry = self.factor[other * d + pivot];
-                if entry == 0.0 {
-                    continue;
-                }
-                let diagonal = self.factor[pivot * d + pivot];
-                let length = radius(diagonal, entry);
-                let (left, right) = self.factor.split_at_mut(other * d);
-                rotate(
-                    &mut left[pivot * d + pivot..(pivot + 1) * d],
-                    &mut right[pivot..d],
-                    diagonal / length,
-                    entry / length,
-                );
-                // Zero up to rounding; every reader relies on exactly zero.
-                right[pivot] = 0.0;
-            }
         }
     }
 
@@ -325,10 +304,17 @@ impl MarginalFilter {
         let d = self.dimension;
         let row = &self.rows[start..start + d];
         for (column, loading) in self.loading.iter_mut().enumerate() {
-            *loading = dot(
-                &row[column..],
-                &self.factor[column * d + column..(column + 1) * d],
-            );
+            let root = &self.factor[column * d + column..(column + 1) * d];
+            let (mut sum, mut size) = (0.0, 0.0);
+            for (a, b) in row[column..].iter().zip(root) {
+                let term = a * b;
+                sum += term;
+                size += term.abs();
+            }
+            // A direction the row does not measure loads on it by a rounding
+            // error, which small enough noise would turn into a measurement.
+            let rounding = 4.0 * d as f64 * f64::EPSILON * size;
+            *loading = if sum.abs() > rounding { sum } else { 0.0 };
         }
         let innovation = observation - dot(row, &self.mean);
         // Rotate the observation's loadings into one column, right to left so
@@ -359,6 +345,30 @@ impl MarginalFilter {
         // z^2 / 2 as (z / sqrt(2))^2 overflows only when the term does.
         let halved = standardized * std::f64::consts::FRAC_1_SQRT_2;
         -(HALF_LOG_2_PI + scale.ln() + halved * halved)
+    }
+}
+
+/// Rotate pairs of columns of a column-major square root until every entry above
+/// the diagonal, none of them more than `bandwidth` columns from it, is zero.
+fn restore_triangle(factor: &mut [f64], d: usize, bandwidth: usize) {
+    for pivot in 0..d {
+        for other in pivot + 1..d.min(pivot + bandwidth + 1) {
+            let entry = factor[other * d + pivot];
+            if entry == 0.0 {
+                continue;
+            }
+            let diagonal = factor[pivot * d + pivot];
+            let length = radius(diagonal, entry);
+            let (left, right) = factor.split_at_mut(other * d);
+            rotate(
+                &mut left[pivot * d + pivot..(pivot + 1) * d],
+                &mut right[pivot..d],
+                diagonal / length,
+                entry / length,
+            );
+            // Zero up to rounding; every reader relies on exactly zero.
+            right[pivot] = 0.0;
+        }
     }
 }
 
@@ -430,15 +440,21 @@ where
     F: FnMut(&[f64]) -> f64,
 {
     let sum = variances[first] + variances[second];
+    let start = variances[first].ln() - variances[second].ln();
+    // Past this a share underflows, and the step has zero density: it can
+    // neither start there nor arrive there, so leaving such a pair to the
+    // sweep keeps the posterior.
+    if !sum.is_finite() || start.abs() > MAX_LOG_RATIO {
+        return Ok(());
+    }
     // The share of the first variance is 1 / (1 + exp(-ratio)), which has
     // derivative share * (1 - share) in the ratio.
     let shares = |ratio: f64| (1.0 / (1.0 + (-ratio).exp()), 1.0 / (1.0 + ratio.exp()));
-    let start = variances[first].ln() - variances[second].ln();
     let ratio = slice_step(
         start,
         |ratio| {
             let (share, rest) = shares(ratio);
-            if share <= 0.0 || rest <= 0.0 {
+            if ratio.abs() > MAX_LOG_RATIO {
                 return f64::NEG_INFINITY;
             }
             variances[first] = sum * share;
@@ -468,7 +484,7 @@ pub(crate) fn state_stream<R: Rng + ?Sized>(rng: &mut R) -> ChaCha8Rng {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forecast_common::{solve_lower, standard_normal};
+    use crate::forecast_common::{sample_inverse_gamma, solve_lower, standard_normal};
 
     /// Log density of the observed values, and the mean and covariance of the
     /// terminal state given them, by dense Gaussian conditioning on the joint
@@ -761,62 +777,125 @@ mod tests {
             .is_ok());
     }
 
-    /// With a flat likelihood, sweeps alternating with splits must leave the
-    /// two priors alone, whose shapes and scales differ.
+    /// Seeing the same row twice adds nothing about the direction it does not
+    /// measure, however small the noise: the row's loading on that direction
+    /// is a rounding error, and must not pass for a measurement.
     #[test]
-    fn a_split_keeps_the_sum_and_leaves_the_priors_invariant() {
+    fn repeated_rows_with_tiny_noise_leave_the_unmeasured_direction_alone() {
+        for noise in [1e-6, 1e-20, 1e-30, 1e-40] {
+            let space = LinearGaussianStateSpace::new(
+                2,
+                vec![1.0, 0.0, 0.0, 1.0],
+                vec![5.0, 6.0],
+                vec![0.0; 4],
+                noise,
+                vec![0.0; 2],
+                vec![1.0, 0.0, 0.0, 1.0],
+            )
+            .unwrap();
+            let mut filter = MarginalFilter::new(&space, &[]).unwrap();
+            for steps in [1, 2, 50] {
+                filter.log_likelihood(&vec![0.0; steps], &[], noise, None);
+                let mut rng = ChaCha8Rng::seed_from_u64(3);
+                let draws = 4000;
+                let square: f64 = (0..draws)
+                    .map(|_| filter.sample_terminal(&mut rng).unwrap()[1].powi(2))
+                    .sum();
+                // The exact variance is 25/61 up to the noise.
+                let variance = square / draws as f64;
+                assert!(
+                    (variance - 25.0 / 61.0).abs() < 0.04,
+                    "noise {noise:e}, {steps} steps: {variance}"
+                );
+            }
+        }
+    }
+
+    /// Both this filter and the state sampler read the initial covariance
+    /// through the same factorization, so any model one accepts the other does,
+    /// even when it is singular to rounding.
+    #[test]
+    fn a_nearly_singular_initial_covariance_is_accepted_as_the_state_sampler_accepts_it() {
+        let c = 1.732_050_807_568_877_2;
+        let space = LinearGaussianStateSpace::new(
+            2,
+            vec![1.0, 1.0, 0.0, 1.0],
+            vec![1.0, 0.0],
+            vec![0.1, 0.0, 0.0, 0.1],
+            1.0,
+            vec![0.0; 2],
+            vec![1.0, c, c, 3.0],
+        )
+        .unwrap();
+        let y = [0.5, 1.5, -0.3];
+        space
+            .sample_states_ffbs(&y, &mut ChaCha8Rng::seed_from_u64(1))
+            .unwrap();
+        let general = space.filter(&y).unwrap().log_likelihood;
+        let mut filter = MarginalFilter::new(&space, &[0, 1]).unwrap();
+        let value = filter.log_likelihood(&y, &[0.1, 0.1], 1.0, None);
+        assert!((value - general).abs() < 1e-12, "{value} against {general}");
+    }
+
+    /// One split of variances drawn from their priors must return draws from
+    /// the same priors, whose shapes and scales differ, and must move them: a
+    /// step that did nothing would pass the first check alone.
+    #[test]
+    fn a_split_keeps_the_sum_moves_and_leaves_the_priors_invariant() {
         let mut rng = ChaCha8Rng::seed_from_u64(12);
         let priors =
             [(4.0, 3.0), (6.0, 1.0)].map(|(shape, scale)| InverseGammaPrior { shape, scale });
-        let slice_priors = [Some(priors[0].into()), None, Some(priors[1].into())];
-        let mut variances = [1.0, 5.0, 0.2];
         let draws = 200_000;
-        let mut sums = [0.0; 4];
+        let mut sums = [0.0; 5];
         for _ in 0..draws {
-            slice_sweep(&mut variances, &slice_priors, |_| 0.0, &mut rng).unwrap();
-            let before = variances;
-            slice_split(
-                &mut variances,
-                (0, 2),
-                (priors[0], priors[1]),
-                |_| 0.0,
-                &mut rng,
-            )
-            .unwrap();
-            let sum = before[0] + before[2];
+            let first = sample_inverse_gamma(priors[0].shape, priors[0].scale, &mut rng).unwrap();
+            let second = sample_inverse_gamma(priors[1].shape, priors[1].scale, &mut rng).unwrap();
+            let mut variances = [first, 5.0, second];
+            let split = |variances: &mut [f64], rng: &mut ChaCha8Rng| {
+                slice_split(variances, (0, 2), (priors[0], priors[1]), |_| 0.0, rng).unwrap()
+            };
+            split(&mut variances, &mut rng);
+            let sum = first + second;
             assert!((variances[0] + variances[2] - sum).abs() < 1e-12 * sum);
             assert_eq!(variances[1], 5.0);
             sums[0] += variances[0];
             sums[1] += variances[2];
             sums[2] += variances[0].ln();
             sums[3] += variances[0] * variances[2];
+            sums[4] += (variances[0] / first).ln().abs();
         }
+        let means = sums.map(|sum| sum / draws as f64);
         // E[V] = scale / (shape - 1), E[ln V] = ln(scale) - digamma(shape),
         // and digamma(4) = 11/6 - gamma. The product's mean is the means'.
         let digamma4 = 11.0 / 6.0 - 0.577_215_664_901_532_9;
-        for (sum, (expected, tolerance)) in sums.iter().zip([
-            (1.0, 0.015),
+        for (actual, (expected, tolerance)) in means.iter().zip([
+            (1.0, 0.01),
+            (0.2, 0.001),
+            (3.0_f64.ln() - digamma4, 0.006),
             (0.2, 0.003),
-            (3.0_f64.ln() - digamma4, 0.01),
-            (0.2, 0.005),
         ]) {
-            let actual = sum / draws as f64;
             assert!(
                 (actual - expected).abs() < tolerance,
                 "{actual} against {expected}"
             );
         }
-        // A ratio beyond the range of a double is a start the step can leave.
-        let mut extreme = [1e-30, 0.0, 1.0];
-        slice_split(
-            &mut extreme,
-            (0, 2),
-            (priors[0], priors[1]),
-            |_| 0.0,
-            &mut rng,
-        )
-        .unwrap();
-        assert!(extreme[0] > 0.0 && extreme[2] > 0.0);
+        assert!(means[4] > 0.05, "the split barely moves: {}", means[4]);
+    }
+
+    /// A ratio past the range of a double leaves no split to compute; the
+    /// sweep moves such a pair instead.
+    #[test]
+    fn a_split_leaves_an_unrepresentable_ratio_alone() {
+        let mut rng = ChaCha8Rng::seed_from_u64(2);
+        let prior = InverseGammaPrior {
+            shape: 3.0,
+            scale: 1.0,
+        };
+        for start in [[1e200, 1e-200], [1e308, 1e308]] {
+            let mut variances = start;
+            slice_split(&mut variances, (0, 1), (prior, prior), |_| 0.0, &mut rng).unwrap();
+            assert_eq!(variances, start);
+        }
     }
 
     /// The slice step works on the log scale, and `exp(ln(cap))` can round to
@@ -856,18 +935,21 @@ mod tests {
             Some(prior.into()),
         ];
         let mut variances = [0.3, 7.0, 0.5];
-        let (mut largest, mut total) = (0.0_f64, 0.0);
+        let (mut truncated, mut at_cap, mut total) = (0.0, 0, 0.0);
         for _ in 0..20_000 {
             slice_sweep(&mut variances, &priors, |_| 0.0, &mut rng).unwrap();
             assert_eq!(variances[1], 7.0);
             assert!(variances[0] <= 0.4);
-            largest = largest.max(variances[0]);
+            truncated += variances[0];
+            at_cap += usize::from(variances[0] == 0.4);
             total += variances[2];
         }
-        assert!(
-            largest > 0.399,
-            "the truncated tail is never reached: {largest}"
-        );
+        // P(V < u) = Q(3, 1/u) and E[V; V < u] = Q(2, 1/u) / 2, with
+        // Q(3, x) = e^-x (1 + x + x^2/2) and Q(2, x) = e^-x (1 + x). At x = 2.5
+        // the mean is (3.5 / 2) / 6.625. Clipping instead would give 0.326.
+        let mean = truncated / 20_000.0;
+        assert!((mean - 1.75 / 6.625).abs() < 0.003, "{mean}");
+        assert!(at_cap < 5, "{at_cap} draws sit exactly on the cap");
         // With a flat likelihood the draws follow the prior, whose mean is 1/2.
         assert!(
             (total / 20_000.0 - 0.5).abs() < 0.03,

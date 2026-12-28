@@ -48,8 +48,8 @@ pub enum WarningCode {
     /// R-hat and ESS could not be computed for a parameter.
     DiagnosticsUnavailable,
     /// A documented problem of the model's sampler that its diagnostics may
-    /// not show on a given fit. No current sampler reports one; the code stays
-    /// so that lists of codes to ignore keep working.
+    /// not show on a given fit. No current sampler has one; a structural fit
+    /// saved by an earlier version, with an earlier sampler, does.
     KnownLimitation,
 }
 
@@ -433,4 +433,17 @@ pub fn has_failure(warnings: &[FitWarning], ignore: &[WarningCode]) -> bool {
     warnings
         .iter()
         .any(|warning| warning.status == WarningStatus::Fail && !ignore.contains(&warning.code))
+}
+
+/// A known limitation of the sampler that produced a fit, reported as a failed
+/// check so that triage flags the fit until the user rules it out by code.
+/// `message` must state the R-hat threshold.
+pub(crate) fn known_limitation(message: String) -> FitWarning {
+    FitWarning::new(
+        WarningCode::KnownLimitation,
+        WarningStatus::Fail,
+        f64::NAN,
+        R_HAT_THRESHOLD,
+    )
+    .message(message)
 }

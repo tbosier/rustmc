@@ -345,7 +345,7 @@ def test_ma1_fit_reports_the_coefficient_everywhere(rustmc_module):
         "Gibbs over variances and MA(1) coefficient with states integrated out (slice steps)")
     assert "square-root Kalman filter" in rmc.BayesianSeasonalLocalLevel.__doc__
     assert not any(w["code"] == "known_limitation" for w in fit.warnings())
-    # The independent-noise fit keeps its own sampler name and limitation.
+    # The independent-noise fit has no such coefficient and its own sampler name.
     iid = make_model(rmc).fit(y, chains=2, draws=60, warmup=40, seed=17)
     assert iid.sampler_stats["sampler"] == (
         "Gibbs over variances with states integrated out (slice steps)")
@@ -430,6 +430,13 @@ def test_ma1_batch_cells_are_ma1_fits(rustmc_module):
     y = np.array([0.1, -0.2, 0.3])
     long.fit(y, chains=4, draws=1, warmup=1, seed=1)
     batch = long.fit_batch([y], ids=["long"], chains=4, draws=1, warmup=1, seed=1)
+    assert batch["long"].observation_noise == "ma1"
+    # Nor two: at period 1800 one factor per chain is 12,988,816 values.
+    long = rmc.BayesianSeasonalLocalLevel(1800, rmc.InverseGammaPrior(3.0, 0.1),
+                                          rmc.InverseGammaPrior(3.0, 0.01),
+                                          rmc.InverseGammaPrior(3.0, 0.3),
+                                          observation_noise="ma1")
+    batch = long.fit_batch([y], ids=["long"], chains=4, draws=1, warmup=0, seed=1)
     assert batch["long"].observation_noise == "ma1"
 
 

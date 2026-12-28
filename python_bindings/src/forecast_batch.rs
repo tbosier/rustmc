@@ -90,15 +90,17 @@ enum CellForecast {
 }
 impl Config {
     fn allocation_size(&self, history: usize) -> Result<usize, String> {
-        // No sampler here keeps a state path. A chain holds two square
+        // No sampler here keeps a state path. A chain holds up to two square
         // matrices of the state's dimension (its filter's square roots, or an
         // autoregression's precision and factor) whatever the history, and a
         // regression also one design row per step.
+        let mut matrices = 2;
         let mut design_rows = 0;
         let (chains, draws, parameters, dimension) = match self {
             Self::Hurdle(c) => (c.num_chains, c.num_draws, 4, 1),
             Self::Local(c) => (c.num_chains, c.num_draws, 3, 1),
             Self::Seasonal(c) if matches!(c.observation_noise, ObservationNoise::Ma1 { .. }) => {
+                matrices = 1;
                 // Three variances, the coefficient, the terminal state and
                 // the terminal innovation; the filter's square root spans the
                 // state, the innovation and the previous innovation.
@@ -137,7 +139,7 @@ impl Config {
             }
         };
         let workspace_rows = dimension
-            .checked_mul(2)
+            .checked_mul(matrices)
             .and_then(|rows| rows.checked_add(design_rows))
             .ok_or("workspace overflow")?;
         allocation_product(&[chains.max(1), workspace_rows, dimension])?;
@@ -680,8 +682,8 @@ impl PyForecastBatchFit {
     }
     /// IDs of the successful cells with at least one failed check, in batch
     /// order. Checks whose code is in `ignore` do not count, so
-    /// `flagged(ignore=["known_limitation"])` leaves out cells of a slowly
-    /// mixing sampler that fail nothing else. Failed cells are not listed: they have
+    /// `flagged(ignore=["ess_tail"])` leaves out cells whose only failure is
+    /// a low tail ESS. Failed cells are not listed: they have
     /// no fit, and their errors are in `errors`.
     #[pyo3(signature = (ignore=None))]
     fn flagged(&self, py: Python<'_>, ignore: Option<Vec<String>>) -> PyResult<Vec<String>> {

@@ -342,15 +342,12 @@ fn local_level_filtered_levels_follow_the_closed_form_gains() {
     }
 }
 
-/// The same defect in the backward-sampling variance, `V Q / (V + Q)`, reached
-/// through the public Gibbs sampler.
+/// The same defect in the sampler's own filter, reached through the public fit.
 ///
-/// The initial variance and both prior modes are `1e-200`, so on the first
-/// iteration every product underflows to zero and `validate_positive_variance`
-/// turns a well scaled model into a `NumericalFailure`. Later iterations draw
-/// their variances, so they are not all `1e-200`, but they stay in that region.
-/// Reverting either of the two variance sites brings the failure back, so this
-/// covers the smoother as well as the filter.
+/// The initial variance and both prior modes are `1e-200`, so a filter that
+/// formed the product of two variances would underflow to zero and give every
+/// start zero density. Later iterations draw their variances, so they are not
+/// all `1e-200`, but they stay in that region.
 #[test]
 fn local_level_gibbs_runs_where_the_variance_products_underflow() {
     let observations = [1e-100, 2e-100, 1.5e-100, 0.5e-100, 1.2e-100];

@@ -560,8 +560,7 @@ impl Ma1Chain {
 /// the other three, `prior(q) * p(y | q, others)`, where `p(y | ...)` is the
 /// exact Kalman filter likelihood with every state and noise innovation
 /// integrated out. No update conditions on the states, so the variances do not
-/// inherit the states' autocorrelation, which is what slows the
-/// independent-noise sampler. A retained draw adds `[x[T - 1], eps[T - 1]]`
+/// inherit the states' autocorrelation. A retained draw adds `[x[T - 1], eps[T - 1]]`
 /// from the filter's last filtered distribution.
 fn fit_ma1(
     observations: &[f64],
@@ -769,7 +768,7 @@ mod tests {
     /// random walk, the new seasonal effect is minus the sum of the previous
     /// `period - 1` plus an innovation, and each observation is level plus
     /// effect plus error. Written from that definition, without the
-    /// state-space matrices or FFBS the sampler uses. The initial effects are
+    /// state-space matrices or filter the sampler uses. The initial effects are
     /// placed as documented, one cycle in forecast order: their expected value
     /// at step `t` is `initial_seasonal_effects[t % period]`. The initial
     /// states' independence and variances follow `seasonal_local_level`, so
@@ -961,7 +960,6 @@ mod tests {
         assert_eq!(names[3], "ma_coefficient");
         assert_eq!(names.last().unwrap(), "terminal_noise_innovation");
         assert_eq!(names.len(), 3 + 1 + 4 + 1);
-        // The independent-noise sampler's known limitation is not this one's.
         assert!(first
             .warnings()
             .iter()

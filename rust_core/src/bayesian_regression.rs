@@ -684,6 +684,59 @@ mod tests {
         assert_eq!(fails(&posterior, WarningCode::DiagnosticsUnavailable), 0);
     }
 
+    /// Which variances are sampled, and in which order the configuration lists
+    /// them, is the caller's choice.
+    #[test]
+    fn variances_are_sampled_as_listed_and_the_rest_stay_fixed() {
+        let y: Vec<f64> = (0..60)
+            .map(|t| (t % 4) as f64 + (t as f64 * 0.3).sin())
+            .collect();
+        let x: Vec<Vec<f64>> = (0..60).map(|t| vec![(t as f64 * 0.37).cos()]).collect();
+        let mut sampled = config();
+        sampled.structural_model = LinearGaussianStateSpace::seasonal_local_level(
+            4,
+            0.1,
+            0.1,
+            1.0,
+            0.0,
+            vec![0.0; 4],
+            4.0,
+            4.0,
+        )
+        .unwrap();
+        let prior = |scale| InverseGammaPrior { shape: 4.0, scale };
+        sampled.innovation_indices = vec![0, 1];
+        sampled.variance_priors = vec![prior(0.6), prior(0.03)];
+        sampled.variance_names = vec!["level_variance".into(), "seasonal_variance".into()];
+        sampled.num_draws = 4000;
+        let mean = |posterior: &RegressionPosterior, index: usize| {
+            let draws = posterior.chains.iter().flatten();
+            draws.clone().map(|draw| draw.variances[index]).sum::<f64>() / draws.count() as f64
+        };
+        let listed = fit_regression(&y, &x, &sampled).unwrap();
+        let mut reversed = sampled.clone();
+        reversed.innovation_indices.reverse();
+        reversed.variance_priors.reverse();
+        reversed.variance_names.reverse();
+        let other = fit_regression(&y, &x, &reversed).unwrap();
+        for index in 0..2 {
+            let (a, b) = (mean(&listed, index), mean(&other, 1 - index));
+            assert!(
+                (a / b - 1.0).abs() < 0.1,
+                "variance {index}: {a} against {b}"
+            );
+        }
+        assert!(mean(&listed, 0) > 3.0 * mean(&listed, 1));
+
+        let mut fixed = sampled;
+        fixed.innovation_indices.clear();
+        fixed.variance_priors.clear();
+        fixed.variance_names.clear();
+        let posterior = fit_regression(&y, &x, &fixed).unwrap();
+        let mut draws = posterior.chains.iter().flatten();
+        assert!(draws.all(|draw| draw.variances.is_empty()));
+    }
+
     /// Moments of the local linear trend with one covariate, against quadrature
     /// over the three log variances with every state and the coefficient
     /// integrated out in closed form from the model as written: no filter and

@@ -304,13 +304,18 @@ impl PyStructuralFit {
         forecast_diagnostics::warnings_list(py, &warnings)
     }
     fn summary(&self) -> String {
-        self.inner.diagnostics().to_table_with_sampler(Some(
-            if self.inner.config.student_df.is_some() {
-                "Sampler: Gibbs over variances with states integrated out (slice steps), and Student-t Gamma precisions given states"
-            } else {
-                "Sampler: Gibbs over variances with states integrated out (slice steps)"
-            },
-        ))
+        let name = self.inner.sampler_name();
+        let steps = match (
+            self.inner.states_integrated_out,
+            self.inner.config.student_df.is_some(),
+        ) {
+            (true, true) => "Gibbs over variances with states integrated out (slice steps), and Student-t Gamma precisions given states",
+            (true, false) => "Gibbs over variances with states integrated out (slice steps)",
+            (false, _) => "an earlier version's Gibbs over variances given sampled states",
+        };
+        self.inner
+            .diagnostics()
+            .to_table_with_sampler(Some(&format!("Sampler: {name}: {steps}")))
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

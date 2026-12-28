@@ -236,7 +236,7 @@ def other_model_fits(y, seed):
 
 
 def other_model_rows(seeds):
-    print("\n## Samplers not changed here: state variances drawn given sampled states")
+    print("\n## Other samplers")
     print(f"n=200, chains={CHAINS} warmup={WARMUP} draws={DRAWS} seeds={list(seeds)}; "
           "the same series and priors as above (the seasonal variance takes the slope "
           "prior); worst R-hat and smallest bulk ESS over seeds")

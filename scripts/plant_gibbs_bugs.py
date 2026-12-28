@@ -169,10 +169,14 @@ def seed_study(first, last):
         for offset in range(first, last + 1):
             environment = {"RUSTMC_EXACT_SEED_OFFSET": str(offset), "RUSTMC_EXACT_REPORT": "1"}
             passed, output = run(test, environment)
-            # The first report is the sampler's draws; later ones are controls.
-            report = next(line for line in output.splitlines() if line.startswith("worst comparison:"))
-            margins.append(float(report.split()[2]))
-            tolerance = float(report.split("tolerance ")[1].split()[0])
+            # Each comparison with the reference reports the sampler's draws and
+            # then a control that must miss, and a test may compare two fits.
+            reports = [line for line in output.splitlines() if line.startswith("worst comparison:")]
+            controls, reports = reports[1::2], reports[::2]
+            if len(controls) != len(reports) or any(float(c.split()[2]) < 10 for c in controls):
+                raise SystemExit(f"unexpected reports from {test}:\n{output}")
+            margins.append(max(float(report.split()[2]) for report in reports))
+            tolerance = float(reports[0].split("tolerance ")[1].split()[0])
             if not passed:
                 failures.append(offset)
         margins.sort()

@@ -302,6 +302,12 @@ pub struct StructuralPosterior {
         skip_serializing_if = "Option::is_none"
     )]
     pub seed: Option<u64>,
+    /// Whether the variances were drawn with the states integrated out, as
+    /// [`fit`] draws them. False for a posterior saved by an earlier version,
+    /// which drew them given sampled states and mixed slowly, and whose
+    /// artifact does not have this field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub states_integrated_out: bool,
 }
 /// A stored seed is an integer when present. Without this, `"seed": null`
 /// would read as an absent seed and pass as a version 1 posterior, which
@@ -502,6 +508,7 @@ impl StructuralConfig {
             chains: vec![chain],
             training_rows: vec![],
             seed: None,
+            states_integrated_out: true,
         }
         // `forecast` re-keys whatever it is given through FORECAST_SEED_DOMAIN,
         // so handing it the prior-predictive key rather than the caller's own
@@ -571,6 +578,11 @@ pub fn fit(
         ],
     )?;
     let rows = config.observation_rows(y.len(), design)?;
+    let precisions = if config.student_df.is_some() {
+        y.len()
+    } else {
+        0
+    };
     let template = config.template()?.with_observation_rows(rows.clone())?;
     let specifications = config.priors();
     let inferred: Vec<usize> = (0..d)
@@ -608,10 +620,10 @@ pub fn fit(
                 .collect();
             variances.push(config.observation_variance.start(rng));
             Ok::<_, StateSpaceError>(ChainState {
-                model: template.clone(),
+                model: needs_paths.then(|| template.clone()),
                 filter: filter.clone(),
                 variances,
-                lambda: vec![1.0; y.len()],
+                lambda: vec![1.0; precisions],
             })
         },
         |ChainState {
@@ -642,7 +654,7 @@ pub fn fit(
             for (&i, &variance) in inferred.iter().zip(variances.iter()) {
                 q[i] = variance;
             }
-            if !needs_paths {
+            let Some(model) = model else {
                 // Leaves the filter at its terminal distribution.
                 log_likelihood(variances);
                 return Ok(Some(StructuralDraw {
@@ -651,7 +663,7 @@ pub fn fit(
                     terminal_state: filter.sample_terminal(&mut state_rng)?,
                     states: None,
                 }));
-            }
+            };
             with_variances(model, &q, r);
             if config.student_df.is_some() {
                 model.set_observation_variances(lambda.iter().map(|l| r / l).collect())?;
@@ -685,6 +697,7 @@ pub fn fit(
         chains,
         training_rows: rows,
         seed: Some(sampling.seed),
+        states_integrated_out: true,
     })
 }
 
@@ -704,7 +717,8 @@ struct DrawPath {
 /// per-time precision multipliers. The model and the filter are working
 /// storage.
 struct ChainState {
-    model: LinearGaussianStateSpace,
+    /// Only for a fit that samples state paths.
+    model: Option<LinearGaussianStateSpace>,
     filter: MarginalFilter,
     variances: Vec<f64>,
     lambda: Vec<f64>,
@@ -735,10 +749,11 @@ impl StructuralPosterior {
     }
     /// The sampler that ran, as `sampler_stats` reports it.
     pub fn sampler_name(&self) -> &'static str {
-        if self.config.student_df.is_some() {
-            "gibbs_collapsed_student_t"
-        } else {
-            "gibbs_collapsed_structural"
+        match (self.states_integrated_out, self.config.student_df.is_some()) {
+            (true, true) => "gibbs_collapsed_student_t",
+            (true, false) => "gibbs_collapsed_structural",
+            (false, true) => "gibbs_ffbs_student_t",
+            (false, false) => "gibbs_ffbs_structural",
         }
     }
     pub fn diagnostics(&self) -> crate::diagnostics::DiagnosticsReport {
@@ -748,7 +763,8 @@ impl StructuralPosterior {
         )
     }
     /// Every failed or unavailable check of this fit (see
-    /// [`crate::diagnostics::fit_warnings`]).
+    /// [`crate::diagnostics::fit_warnings`]), and a `known_limitation` record
+    /// if an earlier version sampled any of its variances.
     pub fn warnings(&self) -> Vec<crate::diagnostics::FitWarning> {
         let sampler = self.sampler_name();
         // A fixed variance is constant by construction. A terminal state is
@@ -789,13 +805,27 @@ impl StructuralPosterior {
                 }
             }
         }
-        crate::diagnostics::fit_warnings(
+        let mut warnings = crate::diagnostics::fit_warnings(
             &self.diagnostics(),
             crate::diagnostics::SamplerTelemetry::NonHamiltonian {
                 sampler,
                 constant: &constant,
             },
-        )
+        );
+        let any_inferred = innovations
+            .into_iter()
+            .chain([&self.config.observation_variance])
+            .any(|v| matches!(v, VarianceParameter::InverseGamma { .. }));
+        if any_inferred && !self.states_integrated_out {
+            warnings.push(crate::diagnostics::warnings::known_limitation(
+                "known limitation: this fit was saved by an earlier version of rustmc, whose \
+                 sampler drew each variance given sampled states and mixed slowly, often with an \
+                 R-hat above the 1.01 threshold; refit the model rather than rely on its \
+                 variances or forecast intervals"
+                    .into(),
+            ));
+        }
+        warnings
     }
     pub fn forecast(
         &self,
@@ -1749,7 +1779,9 @@ mod tests {
 
     /// Moments of a level beside one harmonic whose two variances have
     /// different priors, against the same kind of reference: the sampler also
-    /// updates how those two split their sum.
+    /// updates how those two split their sum. The period is longer than the
+    /// series, so the second coordinate acts as a slope and the data say much
+    /// about the split, against the priors: a split step that ignored them fails.
     #[test]
     fn draws_match_the_exact_posterior_of_a_harmonic() {
         use crate::exact_reference::TermVariance::{Fixed, Inferred};
@@ -1758,13 +1790,13 @@ mod tests {
         };
         let mut rng = ChaCha8Rng::seed_from_u64(4401);
         let steps = 16;
-        let (sine, cosine) = (2.0 * std::f64::consts::PI / 5.0).sin_cos();
+        let (sine, cosine) = (2.0 * std::f64::consts::PI / 24.0).sin_cos();
         let (mut a, mut b) = (1.0, -0.5);
         let mut y = Vec::with_capacity(steps);
         for _ in 0..steps {
             (a, b) = (cosine * a + sine * b, cosine * b - sine * a);
-            a += standard_normal(&mut rng) * 0.6;
-            b += standard_normal(&mut rng) * 0.3;
+            a += standard_normal(&mut rng) * 0.2;
+            b += standard_normal(&mut rng) * 1.2;
             y.push(0.7 + a + standard_normal(&mut rng) * 0.4);
         }
         y[7] = f64::NAN;
@@ -1772,7 +1804,7 @@ mod tests {
         let ig = |shape, scale| InverseGammaPrior { shape, scale };
         let priors = [ig(3.0, 0.7), ig(4.0, 0.4), ig(5.0, 1.0)];
         let mut season =
-            Component::seasonal("season".into(), 5.0, 1, inverse_gamma(priors[0]), 1.3).unwrap();
+            Component::seasonal("season".into(), 24.0, 1, inverse_gamma(priors[0]), 1.3).unwrap();
         season.innovations[1] = inverse_gamma(priors[1]);
         let config = StructuralConfig {
             components: vec![
@@ -1827,7 +1859,7 @@ mod tests {
             &priors,
             &[
                 axis(-7.0, 4.0, 67),
-                axis(-8.0, 3.0, 67),
+                axis(-8.0, 4.5, 77),
                 axis(-6.0, 3.0, 61),
             ],
         );
