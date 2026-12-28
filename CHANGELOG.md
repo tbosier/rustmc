@@ -8,6 +8,23 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- A Poisson or negative binomial dynamic GLM fitted with exposure no longer forecasts
+  without it. `DynamicGLMFit.forecast()`, `ForecastSession.forecast()` and
+  `forecast_scenarios()` used exposure 1 when `exposure` was omitted and gave no
+  warning: a fit with exposure 10,000 and a true mean count of 20 forecast a mean of
+  about 0.002. They now raise and ask for the future exposure. `backtest()` already
+  passed it. A fit made without exposure still forecasts without it, and still
+  accepts a forecast `exposure`, which scales its rate.
+- A `DynamicGLMFit` is saved as version 2 of its artifact, which records whether the
+  fit had exposure and which 0.16.0 and earlier cannot load. Version 1 artifacts still
+  load and are saved again as version 1. They do not record it, so a Poisson or
+  negative binomial fit loaded from one now raises when forecast without `exposure`,
+  even if it was fitted without any. Pass all ones in that case.
+- Negative binomial dynamic GLM forecasts and prior predictive draws no longer fail
+  with "positive Gamma intensity underflowed". At a small `dispersion`, such as 0.01 or
+  0.003, the Gamma intensity of some draws underflows to zero, and one such draw stopped
+  the whole request. It is now a count of zero. The counts come from the sampler that
+  graph models already use.
 - Separately fitted series no longer share random numbers. Every fit defaults to
   `seed=42`, and streams were keyed by the seed alone, so two unrelated series fitted
   with default or equal seeds got nearly the same random draws: in
@@ -37,8 +54,7 @@ versioning while the public API is stabilized.
   `BayesianHurdleLogNormal` and `StructuralModel` with Gaussian or Student-t errors. **Only
   the trends and the seasonal model used to warn about this, so refit any model listed here
   whose fit reported a high R-hat or low ESS.** Consequences:
-  - Seeded draws change for all of these fits, so `seed=43` does not reproduce their
-    forecasts from 0.16.0.
+  - Seeded draws change.
   - No new fit carries a `known_limitation` record. A `StructuralFit` saved by an earlier
     version with an inferred variance now always does, saying to refit it, and keeps its
     old sampler name. New artifacts record which sampler ran, so builds before this one
@@ -50,14 +66,17 @@ versioning while the public API is stabilized.
     `"gibbs_collapsed_student_t"` and `"gibbs_collapsed_hurdle_lognormal"`.
   - Time per draw changes. On series of 400 points, against the old samplers, a structural
     fit with a level and two harmonics took about 6 times as long, a local level or hurdle
-    fit 4 to 5 times (still under 0.05 s), trends 1.7 to 3.2 times, a drifting coefficient
-    1.4 times, and a local level with `exog` 0.7 times. The smallest ESS per second rose at
-    least 16 times in every one.
+    fit 4 to 5 times (still under 0.05 s), trends 1.7 to 3.1 times, a drifting coefficient
+    1.4 times, and a local level with `exog` 0.7 times
+    (`benchmarks/results/2026-12-28-state-variance-mixing-timing.txt`). The smallest bulk
+    ESS rose at least 50 times in every one.
   - A hurdle fit whose data push a variance against its cap no longer stops with a
     "rejection exhausted" error; its draws pile up below the cap.
-- `fit_batch` no longer refuses long or strongly seasonal series that `fit` accepts. Its
+- `fit_batch` no longer refuses ordinary long or seasonal series that `fit` accepts. Its
   size guard charged each cell for a state path that no sampler keeps, so a weekly
-  seasonal model with 300 observations was over the limit. `fit` itself also accepts
+  seasonal model with 300 observations was over the limit. It still counts every chain's
+  working memory where `fit` counts one, so with 4 chains a period above about 1,750 is
+  refused only in a batch. `fit` itself also accepts
   longer histories than it did, for the same reason.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
@@ -78,6 +97,9 @@ versioning while the public API is stabilized.
   `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
   literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
   `carried_noise: None` to keep their old meaning. Python is unaffected.
+- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
+  `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
+  artifact, whose count forecasts need exposure).
 
 ### Added
 

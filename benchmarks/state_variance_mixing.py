@@ -64,7 +64,7 @@ def simulate_level(v, n, rng):
 
 
 def simulate_seasonal(v, n, rng):
-    """Local level plus a dummy seasonal of period 4 whose effects sum to zero."""
+    """Local level plus a dummy seasonal of period 4; a cycle's effects sum to its innovation."""
     sd = np.sqrt(v)
     level, effects, y = 0.0, [0.5, -0.2, -0.4], np.empty(n)
     for t in range(n):

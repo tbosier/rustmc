@@ -345,8 +345,7 @@ fn local_level_filtered_levels_follow_the_closed_form_gains() {
 /// The same defect in the sampler's own filter, reached through the public fit.
 ///
 /// The initial variance and both prior modes are `1e-200`, so a filter that
-/// formed the product of two variances would underflow to zero and give every
-/// start zero density. Later iterations draw their variances, so they are not
+/// formed the product of two variances would underflow to zero. Later iterations draw their variances, so they are not
 /// all `1e-200`, but they stay in that region.
 #[test]
 fn local_level_gibbs_runs_where_the_variance_products_underflow() {
