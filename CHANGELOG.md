@@ -8,6 +8,16 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- `rmc.sample()`, `rmc.batch_sample()` and `rmc.sample_prior_predictive()` now raise for
+  a data key the model does not read, such as `{"Y": y_new}` for a model that observes
+  `"y"`: `unexpected data key 'Y'; did you mean 'y'?`, as `CompiledModel.sample()`
+  already did. Before, the key was ignored, and a builder with `"y"` bound returned the
+  answer for the bound data without an error. A key the builder has bound but the model
+  does not use raises too when passed at the call; bound data itself may still hold
+  unused columns. Calls that passed extra columns and worked now raise; pass only the
+  columns the model reads. The suggestion, here and in `CompiledModel`, now prefers
+  a key that differs only in case: for `"Y"` it used to name `"x"` when the model read
+  both `"x"` and `"y"`.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

@@ -598,6 +598,15 @@ Constructs a model. Data can be bound at build time or passed later to `rmc.samp
 `rmc.batch_sample()`, or `rmc.sample_prior_predictive()`. `dims` maps a data key to a
 named population dimension; keys left out use the compatibility dimension `"obs"`.
 
+Bound data may hold columns the model does not use. A key passed to one of those three
+functions must be one the model reads, as an observed value, index, vector or matrix; it
+replaces the bound column of the same name. Any other key raises `ValueError`, with the
+closest key the model reads when there is a near one. That includes a column the builder
+has bound but the model does not use, since replacing it could not change the result.
+Select the columns before passing a dict that holds more. A `CompiledModel` checks the
+columns bound in the builder as well, so there a spare one raises at the first `sample()`
+or `bind()`.
+
 Data values must be 1-D or 2-D arrays (or lists) of real numbers. Integer arrays are
 accepted when every value is exactly representable as a float64. Scalars, arrays
 with more than two dimensions, boolean, string, bytes, object or complex arrays,
