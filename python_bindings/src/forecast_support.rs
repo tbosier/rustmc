@@ -374,7 +374,7 @@ pub(crate) fn forecast_seed(explicit: Option<u64>, fit_seed: Option<u64>) -> u64
 /// methods between `#[pyclass]`es, so each class keeps one-line wrappers
 /// around the `fit_*` functions below.
 pub(crate) trait ForecastFit {
-    /// The sampler named in `sampler_stats`, e.g. `"conjugate Gibbs/FFBS"`.
+    /// The sampler named in `sampler_stats`.
     fn sampler(&self) -> &'static str;
     /// Which retained quantities the diagnostics cover.
     fn coverage(&self) -> &'static str;

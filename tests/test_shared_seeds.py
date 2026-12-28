@@ -1,0 +1,164 @@
+"""Separately fitted series must not share random numbers because they share a seed.
+
+Every fit defaults to ``seed=42``, and callers often pass one seed for a whole
+run. Up to 0.16.0 that gave every series the same stream, so forecasts of
+unrelated series moved together: summed over series, their intervals were far too
+wide, and differences between series far too narrow.
+"""
+import numpy as np
+import pytest
+
+import rustmc as mc
+
+IG = mc.InverseGammaPrior
+SCHEDULE = dict(chains=4, draws=1000, warmup=200, seed=42)
+# 4,000 draws that are independent across fits correlate by about 0.016.
+LIMIT = 0.1
+
+
+def walk(k):
+    rng = np.random.default_rng(500 + k)
+    return 10 * k + np.cumsum(rng.normal(0, 0.3, 60)) + rng.normal(0, 0.6, 60)
+
+
+def local_level():
+    return mc.BayesianLocalLevel(process_variance_prior=IG(3.0, 0.2), observation_variance_prior=IG(3.0, 0.7))
+
+
+def local_linear_trend():
+    return mc.BayesianLocalLinearTrend(
+        level_variance_prior=IG(3.0, 0.2), slope_variance_prior=IG(3.0, 0.01),
+        observation_variance_prior=IG(3.0, 0.7), initial_level_variance=400.0)
+
+
+def seasonal(noise="iid"):
+    return mc.BayesianSeasonalLocalLevel(
+        period=4, level_variance_prior=IG(3.0, 0.2), seasonal_variance_prior=IG(3.0, 0.05),
+        observation_variance_prior=IG(3.0, 0.7), observation_noise=noise)
+
+
+def structural():
+    V = mc.VarianceParameter.inverse_gamma
+    return mc.StructuralModel([mc.StructuralComponent.level("level", V(3.0, 0.2), 0.0, 400.0)], V(3.0, 0.7))
+
+
+def autoregression():
+    return mc.BayesianAutoRegression(order=1, prior=mc.NormalInverseGammaPrior(np.zeros(2), np.eye(2) * 0.05, 2.5, 0.2))
+
+
+def hurdle(k):
+    rng = np.random.default_rng(700 + k)
+    amounts = np.where(rng.random(60) < 0.3, 0.0, np.exp(rng.normal(1.0, 0.5, 60)))
+    return mc.BayesianHurdleLogNormal(IG(4.0, 0.03), IG(4.0, 0.3)).fit(amounts, **SCHEDULE)
+
+
+def hierarchical(k):
+    model = mc.BayesianHierarchicalMean(group_variance_prior=IG(3.0, 2.0), program_variance_prior=IG(3.0, 2.0),
+                                        observation_variance_prior=IG(3.0, 2.0))
+    y = walk(k)
+    return model.fit([y[:20], y[20:40], y[40:]], [0, 0, 1], **SCHEDULE)
+
+
+def dynamic_poisson(k):
+    counts = np.random.default_rng(900 + k).poisson(5.0, size=(1, 40)).astype(float)
+    return mc.BayesianDynamicPoisson().fit(counts, **SCHEDULE)
+
+
+def runoff(k):
+    """Unknown totals, so the draws are of claims still to come."""
+    n = np.nan
+    first, second = np.random.default_rng(1100 + k).poisson([60, 30], size=(3, 2)).T.astype(float)
+    counts = np.array([[first[0], second[0], 8.0], [first[1], second[1], n], [first[2], n, n]])
+    return mc.DirichletMultinomialRunoff([6, 3, 1], total_shape=4, total_rate=0.04).fit(
+        counts, [0, 1, 2], 2, chains=4, draws=1000, warmup=200, seed=42)
+
+
+X = np.linspace(-1, 1, 60)[:, None]
+COEFFICIENT = mc.GaussianCoefficientPrior([0.0], [[1.0]])
+MODELS = {
+    "local level": (lambda k: local_level().fit(walk(k), **SCHEDULE), {}),
+    "trend": (lambda k: local_linear_trend().fit(walk(k), **SCHEDULE), {}),
+    "seasonal": (lambda k: seasonal().fit(walk(k), **SCHEDULE), {}),
+    "seasonal ma1": (lambda k: seasonal("ma1").fit(walk(k), **SCHEDULE), {}),
+    "structural": (lambda k: structural().fit(walk(k), **SCHEDULE), {}),
+    "ar": (lambda k: autoregression().fit(walk(k), chains=4, draws=1000, seed=42), {}),
+    "regression": (lambda k: local_level().fit(walk(k), exog=X, coefficient_prior=COEFFICIENT, **SCHEDULE),
+                   {"exog": np.ones((3, 1))}),
+    "hurdle": (hurdle, {}),
+    "hierarchical": (hierarchical, {}),
+    "dynamic glm": (dynamic_poisson, {}),
+}
+
+
+def last_step(forecast):
+    """Every draw of the last step, with a panel's first series standing for it."""
+    samples = np.asarray(forecast.observation_samples)
+    while samples.ndim > 3:
+        samples = samples[:, :, 0]
+    return samples[..., -1].ravel()
+
+
+@pytest.mark.parametrize("name", MODELS)
+@pytest.mark.parametrize("seed", [None, 43], ids=["default seed", "one explicit seed"])
+def test_forecasts_of_separate_series_are_independent_at_one_seed(name, seed):
+    fit, kwargs = MODELS[name]
+    a, b = (last_step(fit(k).forecast(3, seed=seed, **kwargs)) for k in (1, 2))
+    correlation = np.corrcoef(a, b)[0, 1]
+    assert abs(correlation) < LIMIT, correlation
+
+
+def graph_fit(k):
+    rng = np.random.default_rng(1300 + k)
+    x = np.linspace(-1, 1, 60)
+    builder = mc.ModelBuilder(data={"x": x, "y": k + x + rng.normal(size=60)})
+    a, b = builder.normal_prior("a", 0.0, 10.0), builder.normal_prior("b", 0.0, 10.0)
+    builder.normal_likelihood("obs", a + b * "x", builder.half_normal_prior("s", 2.0), "y")
+    return mc.sample(builder.build(), chains=2, draws=1000, warmup=300, seed=42, show_progress=False)
+
+
+def test_graph_model_predictions_of_separate_fits_are_independent_at_one_seed():
+    fits = [graph_fit(k) for k in (1, 2)]
+    new = {"x": np.zeros(1)}
+    for predict in (lambda f: f.predict(new)["obs"], lambda f: f.posterior_predictive(data=new)["obs"],
+                    lambda f: f.predict(new, seed=5)["obs"]):
+        a, b = (np.asarray(predict(f)).ravel() for f in fits)
+        assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+    # One fit at one seed keeps its noise across inputs, so scenarios compare
+    # draw by draw: the same draw at x = 0 and x = 1 differs by its slope.
+    at_zero, at_one = (np.asarray(fits[0].predict({"x": np.full(1, v)})["obs"]).ravel() for v in (0.0, 1.0))
+    np.testing.assert_allclose(at_one - at_zero, fits[0].get_samples()["b"], atol=1e-9)
+
+
+def test_a_fit_forecasts_with_the_same_noise_whatever_the_future_inputs():
+    fit = MODELS["regression"][0](1)
+    low, high = (fit.forecast(3, exog=np.full((3, 1), v), seed=9).observation_samples for v in (0.0, 1.0))
+    effect = np.asarray(high) - np.asarray(low)
+    np.testing.assert_allclose(effect[..., 0], effect[..., 2], atol=1e-9)
+
+
+def test_naive_forecasts_of_separate_series_are_independent_at_one_seed():
+    a, b = (mc.naive_forecast(walk(k), 3, draws=4000)[..., -1].ravel() for k in (1, 2))
+    # The two series have different residuals, so shared resampling indices show
+    # as identical ranks within one series rather than as correlation across two.
+    twin = mc.naive_forecast(walk(1) + 1e-3 * np.arange(60) ** 1.5, 3, draws=4000)[..., -1].ravel()
+    assert abs(np.corrcoef(a, twin)[0, 1]) < LIMIT and abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+
+
+def test_runoff_draws_of_separate_triangles_are_independent_at_one_seed():
+    a, b = (np.asarray(runoff(k).ultimate_samples) for k in (1, 2))
+    a, b = (s.reshape(-1, s.shape[-1])[:, -1].astype(float) for s in (a, b))
+    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+
+
+@pytest.mark.parametrize("name", MODELS)
+def test_posterior_draws_of_separate_series_are_independent_at_one_seed(name):
+    fit, _ = MODELS[name]
+    a, b = (fit(k).get_samples_2d() for k in (1, 2))
+    compared = 0
+    for parameter in a:
+        x, y = (np.asarray(s[parameter]) for s in (a, b))
+        x, y = (s.reshape(s.shape[0] * s.shape[1], -1)[:, 0] for s in (x, y))
+        if x.std() > 0 and y.std() > 0:
+            compared += 1
+            assert abs(np.corrcoef(x, y)[0, 1]) < 0.2, parameter
+    assert compared

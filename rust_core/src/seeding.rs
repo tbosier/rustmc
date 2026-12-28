@@ -108,9 +108,93 @@ pub fn stream_seed(seed: u64, domain: u64) -> u64 {
     chain_seed(seed, 0, domain)
 }
 
+/// Key a caller's seed to the observations a fit is about.
+///
+/// Every fit defaults to one seed, and callers pass one seed for a whole run, so a
+/// stream keyed by the seed alone was shared by every series fitted with it. Their
+/// posterior draws and forecasts then moved together, up to a correlation of 1, although
+/// nothing in the series did: sums over series had intervals far too wide, and
+/// differences far too narrow. Series that differ in any value, or in which values are
+/// missing, now sample from unrelated streams. Two fits of the same observations at one
+/// seed still share a stream.
+pub fn data_seed(seed: u64, observations: impl IntoIterator<Item = f64>) -> u64 {
+    observations.into_iter().fold(seed, |key, value| {
+        // One bit pattern for every NaN, and for both zeros.
+        let bits = if value.is_nan() {
+            f64::NAN.to_bits()
+        } else {
+            (value + 0.0).to_bits()
+        };
+        splitmix64_finalize(key ^ bits).wrapping_add(GOLDEN_GAMMA)
+    })
+}
+
+/// Key a caller's seed to the posterior a forecast or prediction is made from, given the
+/// values of its first draw, for the reason [`data_seed`] gives.
+///
+/// Forecasts of one fit at one seed share their noise whatever their horizon or future
+/// inputs, so two scenarios of one fit can be compared draw by draw. The key needs
+/// nothing but the draws, so it also serves fits saved before it existed. Values are
+/// first rounded to about 11 significant digits, so that a build or platform whose
+/// arithmetic differs in the last bits almost always forecasts with the same noise.
+pub fn posterior_seed(seed: u64, first_draw: impl IntoIterator<Item = f64>) -> u64 {
+    const DROPPED_BITS: u32 = 16;
+    data_seed(
+        seed,
+        first_draw.into_iter().map(|value| {
+            let rounded = value.to_bits().saturating_add(1 << (DROPPED_BITS - 1));
+            f64::from_bits(rounded >> DROPPED_BITS << DROPPED_BITS)
+        }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_seeds_separate_series_and_ignore_only_the_kind_of_nan_and_zero() {
+        let base = [1.0, 2.0, f64::NAN, 0.0];
+        let key = |values: &[f64]| data_seed(42, values.iter().copied());
+        assert_eq!(key(&base), key(&[1.0, 2.0, -f64::NAN, -0.0]));
+        let others: [&[f64]; 7] = [
+            &[1.0, 2.0, f64::NAN],
+            &[1.0, 2.0, f64::NAN, 0.0, 0.0],
+            &[2.0, 1.0, f64::NAN, 0.0],
+            &[1.0, 2.0, 0.0, f64::NAN],
+            &[1.0, 2.0f64.next_up(), f64::NAN, 0.0],
+            &[-1.0, 2.0, f64::NAN, 0.0],
+            &[],
+        ];
+        let mut keys: Vec<u64> = others.iter().map(|values| key(values)).collect();
+        keys.push(key(&base));
+        keys.push(data_seed(43, base));
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
+    }
+
+    #[test]
+    fn posterior_seeds_ignore_rounding_noise_and_see_any_real_difference() {
+        let key = |value: f64| posterior_seed(42, [0.3, value]);
+        for value in [1.7, -1.7, 1e9 + 0.1, 3e-200] {
+            assert_eq!(
+                key(value),
+                key(value * (1.0 + 4.0 * f64::EPSILON)),
+                "{value}"
+            );
+            assert_ne!(key(value), key(value * (1.0 + 1e-10)), "{value}");
+        }
+        assert_ne!(
+            posterior_seed(42, [0.3, 1.7]),
+            posterior_seed(42, [1.7, 0.3])
+        );
+        assert_ne!(posterior_seed(42, [0.3]), posterior_seed(43, [0.3]));
+        // The largest values round up to infinity rather than wrap around.
+        assert_eq!(key(f64::MAX), key(f64::INFINITY));
+        assert_eq!(key(f64::NAN), key(-f64::NAN));
+    }
 
     #[test]
     fn domains_separate_streams_for_one_seed() {

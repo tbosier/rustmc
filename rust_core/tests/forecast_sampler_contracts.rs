@@ -262,7 +262,7 @@ fn oversized_fits_are_refused_instead_of_aborting() {
     let mut config = seasonal_config();
     config.period = 4000;
     config.initial_seasonal_effects = vec![0.0; 4000];
-    // One chain's FFBS working state alone: 6 x 4000^2 x 3 values.
+    // One chain's filter alone: three 4000 x 4000 buffers.
     assert_size_refusal(fit_bayesian_seasonal_local_level(&observations, &config));
 
     let ar = BayesianArConfig {

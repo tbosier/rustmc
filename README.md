@@ -79,8 +79,8 @@ Independent fits do not share information. For related groups, build one
   size, Monte Carlo error, and ArviZ export.
 - Per-fit `warnings()` for R-hat, ESS, divergences, E-BFMI and tree depth, and
   `flagged()` to list the fits in a batch that fail them.
-- Exact Gaussian AR regression, Gaussian hierarchical models, and Kalman/FFBS
-  algorithms for state-space models.
+- Exact Gaussian AR regression, Gaussian hierarchical models, and Kalman
+  filtering, smoothing and state sampling for state-space models.
 - [Forecasting workflows](https://tbosier.github.io/rustmc/forecasting-workflows/) for structural, count,
   hurdle, and runoff models, with joint predictive paths and backtests.
 - Versioned model and fit artifacts. Compiled model artifacts omit training data;
@@ -92,13 +92,13 @@ Models you write with `ModelBuilder` compile to a differentiable graph and are f
 by NUTS or HMC. The forecasting models are different: structural, seasonal, AR,
 dynamic GLM, hurdle, runoff, and the Gaussian hierarchy are hand-written samplers that
 do not use that graph, its autodiff, or its samplers. Each exploits structure the
-general sampler cannot, and they are not all the same kind: Gibbs with FFBS for the
-Gaussian state-space models (the local linear trend without `exog` integrates its
-states out instead), exact independent conjugate draws for AR, block elliptical slice
+general sampler cannot, and they are not all the same kind: Gibbs over the
+variances with the states integrated out for the Gaussian state-space models, exact
+independent conjugate draws for AR, block elliptical slice
 sampling for dynamic GLMs, and for runoff either exact conjugate
 draws or slice sampling with the missing counts integrated out, depending on whether
 every ultimate total is known.
-`sampler_stats` on a fit reports which one ran, and whether warmup applied.
+`sampler_stats["sampler"]` on a fit names the one that ran.
 
 What they share is narrower than "one engine" suggests. `diagnostics` is genuinely
 common: R-hat, ESS and MCSE are computed by the same code for every fit. The batch

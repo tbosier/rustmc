@@ -16,6 +16,7 @@ use crate::forecast_common::{
     RUNOFF_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
 };
 use crate::numerics::softplus;
+use crate::seeding::data_seed;
 
 /// Why a runoff fit or query failed. The message is the whole explanation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +75,14 @@ pub struct PaymentTriangle {
     pub valuation: i64,
     /// None infers an uncertain ultimate under the Gamma-Poisson prior.
     pub known_totals: Vec<Option<u64>>,
+}
+
+impl PaymentTriangle {
+    /// `seed` keyed to the counts and known totals.
+    fn data_seed(&self, seed: u64) -> u64 {
+        let values = self.counts.iter().flatten().chain(&self.known_totals);
+        data_seed(seed, values.map(|n| n.map_or(f64::NAN, |n| n as f64)))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -576,7 +585,8 @@ pub fn fit_runoff(
         .collect::<Vec<_>>();
     // Each chain owns its stream, so how rayon schedules chains cannot change
     // a draw, and the first failing chain in chain order is the one reported.
-    let chains = run_chains(config.chains, config.seed, FIT_SEED_DOMAIN, |_, _, rng| {
+    let seed = triangle.data_seed(config.seed);
+    let chains = run_chains(config.chains, seed, FIT_SEED_DOMAIN, |_, _, rng| {
         let mut p = dirichlet(&config.alpha, rng)?;
         let mut log_p = match &lags {
             Some(lags) => lags.start(&config.alpha, rng)?,
@@ -915,7 +925,7 @@ mod tests {
         cfg.draws = 1;
         let fit = fit_runoff(&triangle, &cfg).unwrap();
         for (chain, draws) in fit.chains.iter().enumerate() {
-            let seed = chain_seed(cfg.seed, chain, FIT_SEED_DOMAIN);
+            let seed = chain_seed(triangle.data_seed(cfg.seed), chain, FIT_SEED_DOMAIN);
             assert_eq!(
                 draws[0].lag_probabilities,
                 first_exact_draw(&triangle, &cfg.alpha, seed)
