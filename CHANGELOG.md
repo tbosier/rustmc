@@ -19,11 +19,11 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
-- `StructuralFit.from_json()` refuses an artifact whose chains or draws differ in number
-  from what was saved. Before, one with a chain deleted loaded without an error and
-  forecast from the chains that were left. The counts are stored from version 3 of the
-  `rustmc.structural` format on, so a missing chain in an older artifact is still not
-  noticed.
+- A `StructuralFit` artifact stores its numbers of chains and draws, and `from_json()`
+  refuses one that holds different numbers. Before, an artifact with one of its chains
+  deleted loaded without an error and forecast from the chains that were left. The counts
+  are stored from version 3 of the `rustmc.structural` format on, so a missing chain in
+  an older artifact is still not noticed.
 
 ### Breaking changes
 

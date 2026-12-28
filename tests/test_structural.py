@@ -47,7 +47,7 @@ def test_composition_joint_paths_and_persistence():
         mc.StructuralFit.from_json(json.dumps(broken))
 
 
-def test_a_saved_fit_missing_a_chain_or_a_draw_is_refused():
+def test_a_saved_fit_missing_a_chain_or_the_last_draws_is_refused():
     V = mc.VarianceParameter
     model = mc.StructuralModel([mc.StructuralComponent.level("level", V.inverse_gamma(3., .1), 0., 1.)], V.fixed(.2))
     fit = model.fit([1., 2., 1.], chains=2, draws=6, warmup=2, seed=5)

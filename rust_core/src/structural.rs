@@ -286,18 +286,18 @@ pub struct StructuralPosterior {
     /// artifact, which did not record it.
     #[serde(
         default,
-        deserialize_with = "recorded_seed",
+        deserialize_with = "recorded",
         skip_serializing_if = "Option::is_none"
     )]
     pub seed: Option<u64>,
 }
-/// A stored seed is an integer when present. Without this, `"seed": null`
-/// would read as an absent seed and pass as a version 1 posterior, which
-/// has no `seed` field at all.
-fn recorded_seed<'de, D: serde::Deserializer<'de>>(
+/// A stored seed or count is an integer when present. Without this,
+/// `"seed": null` would read as an absent seed and pass as a version 1
+/// posterior, which has no `seed` field at all.
+fn recorded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> std::result::Result<Option<u64>, D::Error> {
-    u64::deserialize(deserializer).map(Some)
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 /// Not reachable from either structural loader today - it is a forecast/smoother
 /// result, not part of an artifact - but it derives `Deserialize`, so it is held
@@ -913,9 +913,17 @@ struct SavedPosterior {
     version: u32,
     /// The counts `posterior` was saved with. Nothing else in the artifact
     /// tells a posterior that lost a chain from one that never had it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
     chains: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
     draws: Option<usize>,
     posterior: StructuralPosterior,
 }
@@ -1576,7 +1584,12 @@ mod tests {
                 "{header}"
             );
         }
-        // A null seed is not an absent one.
+        // A null count is not an absent one, and neither is a null seed.
+        for field in ["chains", "draws"] {
+            let null =
+                uncounted.replace("\"version\":2", &format!("\"version\":2,\"{field}\":null"));
+            assert!(StructuralPosterior::from_json(&null).is_err(), "{field}");
+        }
         for version in ["\"version\":1", "\"version\":2", header] {
             let null = saved
                 .replace(header, version)
