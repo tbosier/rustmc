@@ -58,7 +58,21 @@ def reconcile(
     hierarchy, base = _base_draws(draws, hierarchy)
     residuals = _columns(residuals, hierarchy.node_names, "residuals")
     history = _columns(history, hierarchy.bottom_names, "history")
-    return _native._reconcile(base, hierarchy, method, residuals, history)
+    return _native._reconcile(base, hierarchy, method, residuals, history, _uncertainty_kind(draws))
+
+
+def _uncertainty_kind(draws: Any) -> str | None:
+    """The input's ``uncertainty_kind``, which reconciling its draws does not change."""
+    from .forecasting import ForecastDraws
+
+    if isinstance(draws, ForecastDraws):
+        kind = draws.metadata.get("uncertainty_kind")
+    elif isinstance(draws, _native.ForecastBatchForecast):
+        # The cells of a batch are forecasts of one model.
+        kind = draws[draws.ids[0]].uncertainty_kind
+    else:
+        kind = getattr(draws, "uncertainty_kind", None)
+    return kind if isinstance(kind, str) else None
 
 
 def _base_draws(draws: Any, hierarchy: Hierarchy | None) -> tuple[Hierarchy, Any]:

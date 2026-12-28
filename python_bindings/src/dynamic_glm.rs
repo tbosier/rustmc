@@ -417,7 +417,7 @@ impl PyDynamicGLMForecast {
         (!self.inner.positive_mean_paths.is_empty())
             .then(|| path_array(py, &self.inner.positive_mean_paths))
     }
-    /// Sum groups within each aligned posterior draw, preserving dependence.
+    /// Sum groups within each aligned draw, preserving dependence.
     #[getter]
     fn aggregate_observation_samples<'py>(
         &self,

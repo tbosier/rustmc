@@ -25,6 +25,12 @@ versioning while the public API is stabilized.
   for the dynamic GLMs. `ForecastDraws.from_result` copies the label into `metadata`,
   so archives saved from a prior predictive before this keep the posterior label.
   The draws are unchanged, and so are the labels of forecasts from a fit.
+- `reconcile()` keeps the `uncertainty_kind` of the forecast it is given, as a new
+  property of `ReconciledForecast`, and `ForecastDraws.from_result` copies it. Before,
+  the label was lost and `from_result` wrote `"posterior_predictive"`, also for a prior
+  predictive. A reconciled forecast from a fit now has the fit's own label, such as
+  `"parameter_integrated_posterior_predictive"`. For arrays the property is `None` and
+  `from_result` still writes `"posterior_predictive"`.
 
 ### Breaking changes
 
