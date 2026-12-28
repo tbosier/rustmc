@@ -7,11 +7,12 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rustmc_core::data::{DataBinding, DataInputs};
 use rustmc_core::distributions::Normal;
+use rustmc_core::forecast_batch::execute_batch;
 use rustmc_core::graph::Graph;
 use rustmc_core::model::{compile, GraphModel, ModelSpec};
 use rustmc_core::sampler::{
     sample, sample_batch_cells, BatchCell, BatchSampleConfig, BatchSeedPolicy, BoundBatchOptions,
-    SampleResult, SamplerConfig,
+    SampleResult, SamplerConfig, MAX_THREADS,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -131,6 +132,25 @@ fn oversized_fits_are_refused_before_sampling() {
         ..Default::default()
     });
     assert_refused(model.sample(binding, config, None));
+}
+
+#[test]
+fn too_many_threads_are_refused_before_any_start() {
+    let config = |num_threads| {
+        quiet(SamplerConfig {
+            num_chains: 1,
+            num_draws: 5,
+            num_warmup: 5,
+            num_threads,
+            ..Default::default()
+        })
+    };
+    assert_refused(sample(scalar_graph(), config(MAX_THREADS + 1)));
+    assert!(sample(scalar_graph(), config(2)).is_ok());
+    let cells = [("a".to_string(), 1)];
+    let run = |threads| execute_batch(&cells, 1, threads, 1, |cell, _| Ok::<_, String>(*cell));
+    assert_refused(run(MAX_THREADS + 1));
+    assert_eq!(run(2).unwrap(), [Ok(1)]);
 }
 
 #[test]

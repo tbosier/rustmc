@@ -226,7 +226,8 @@ impl FitResult {
     /// Parameters
     /// ----------
     /// n_samples : int or None
-    ///     How many posterior draws to use.  None = use all (chains × draws).
+    ///     How many posterior draws to use, chosen without replacement.
+    ///     None, or more than there are, uses all (chains × draws).
     /// seed : int
     ///     RNG seed for the noise draws.
     /// data, sizes : dict or None
@@ -237,8 +238,9 @@ impl FitResult {
     ///
     /// Returns
     /// -------
-    /// dict[str, ndarray(n_samples, n_obs)]
-    ///     One key per likelihood, named as it was declared.
+    /// dict[str, ndarray(rows, n_obs)]
+    ///     One key per likelihood, named as it was declared, with a row for
+    ///     each posterior draw used.
     #[pyo3(signature = (n_samples=None, seed=42, data=None, expected=false, sizes=None))]
     fn posterior_predictive<'py>(
         &self,

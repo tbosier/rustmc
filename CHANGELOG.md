@@ -8,6 +8,12 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- Asking for more than 4,096 `threads` raises, in graph-model fits, batches, Pathfinder
+  and forecasting `fit_batch` alike. `threads=10**6` never returned, because starting
+  the threads takes longer the more there are.
+- The reference no longer says that `FitResult.posterior_predictive(n_samples=n)` always
+  returns `n` rows. It uses each posterior draw at most once, so a request for more than
+  `chains * draws` returns one row per draw, as before.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
