@@ -19,6 +19,12 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- `StructuralModel.prior_predict()` and the dynamic GLMs' `prior_predictive()` no longer
+  report their `uncertainty_kind` as posterior. It is now
+  `"parameter_integrated_prior_predictive"`, with `_conditional_on_fixed_scales` added
+  for the dynamic GLMs. `ForecastDraws.from_result` copies the label into `metadata`,
+  so archives saved from a prior predictive before this keep the posterior label.
+  The draws are unchanged, and so are the labels of forecasts from a fit.
 
 ### Breaking changes
 

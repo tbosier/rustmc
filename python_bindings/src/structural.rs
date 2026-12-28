@@ -255,6 +255,7 @@ impl PyStructuralModel {
             .map_err(inference_error)?;
         Ok(PyStructuralForecast {
             inner,
+            uncertainty_kind: "parameter_integrated_prior_predictive",
             names: self.component_names(),
         })
     }
@@ -413,6 +414,7 @@ impl PyStructuralFit {
             .map_err(inference_error)?;
         Ok(PyStructuralForecast {
             inner,
+            uncertainty_kind: "parameter_integrated_posterior_predictive",
             names: self.component_names(),
         })
     }
@@ -437,6 +439,7 @@ fn array4<'py>(py: Python<'py>, v: &[Vec<Vec<Vec<f64>>>]) -> Bound<'py, PyArray4
 #[pyclass(name = "StructuralForecast", frozen, module = "rustmc")]
 pub(crate) struct PyStructuralForecast {
     inner: StructuralPaths,
+    uncertainty_kind: &'static str,
     names: Vec<String>,
 }
 #[pymethods]
@@ -467,7 +470,7 @@ impl PyStructuralForecast {
     }
     #[getter]
     fn uncertainty_kind(&self) -> &'static str {
-        "parameter_integrated_posterior_predictive"
+        self.uncertainty_kind
     }
     #[getter]
     fn component_names(&self) -> Vec<String> {
