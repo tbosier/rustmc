@@ -33,9 +33,9 @@
 
 use crate::diagnostics::DiagnosticsReport;
 use crate::forecast_common::{
-    check_forecast_size, checked_value_count, cholesky, dot, invalid_config, path_means,
-    path_quantiles, run_chains, sample_inverse_gamma, simulate_draws, solve_lower,
-    solve_lower_transpose, split_paths, standard_normal, BayesianForecastError, ForecastQuantile,
+    check_forecast_size, checked_value_count, cholesky, invalid_config, path_means, path_quantiles,
+    run_chains, sample_inverse_gamma, simulate_draws, solve_lower_transpose, split_paths,
+    standard_normal, BayesianForecastError, ForecastQuantile,
     AR_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN, AR_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
     MAX_MATERIALIZED_VALUES,
 };
@@ -277,53 +277,7 @@ pub fn fit_bayesian_ar(
     config: &BayesianArConfig,
 ) -> Result<BayesianArPosterior, BayesianForecastError> {
     let dimension = validate_inputs(observations, config)?;
-    let regression_rows = observations.len() - config.order;
-
-    let mut posterior_precision = flatten(&config.prior.coefficient_precision);
-    let mut posterior_rhs = matrix_vector_product(
-        &config.prior.coefficient_precision,
-        &config.prior.coefficient_mean,
-    )?;
-
-    for time in config.order..observations.len() {
-        let row = regression_row(observations, time, config.order);
-        let target = observations[time];
-        for column in 0..dimension {
-            posterior_rhs[column] += row[column] * target;
-            for other in 0..dimension {
-                posterior_precision[column * dimension + other] += row[column] * row[other];
-            }
-        }
-    }
-    ensure_finite_vector("posterior right-hand side", &posterior_rhs)?;
-    ensure_finite_vector("posterior precision", &posterior_precision)?;
-
-    let posterior_cholesky =
-        factor_positive_definite(&posterior_precision, dimension, "posterior precision")?;
-    let posterior_mean = solve_lower_transpose(
-        &posterior_cholesky,
-        dimension,
-        &solve_lower(&posterior_cholesky, dimension, &posterior_rhs),
-    );
-    ensure_finite_vector("posterior mean", &posterior_mean)?;
-
-    // Stable completion-of-squares form for the posterior scale.
-    let mut residual_sum_sq = 0.0;
-    for time in config.order..observations.len() {
-        let row = regression_row(observations, time, config.order);
-        let residual = observations[time] - dot(&row, &posterior_mean);
-        residual_sum_sq += residual * residual;
-    }
-    let mean_delta: Vec<f64> = posterior_mean
-        .iter()
-        .zip(&config.prior.coefficient_mean)
-        .map(|(posterior, prior)| posterior - prior)
-        .collect();
-    let prior_penalty = quadratic_form(&config.prior.coefficient_precision, &mean_delta)?;
-    let posterior_shape = config.prior.variance_shape + regression_rows as f64 / 2.0;
-    let posterior_scale = config.prior.variance_scale + 0.5 * (residual_sum_sq + prior_penalty);
-    validate_positive_finite("posterior variance shape", posterior_shape)?;
-    validate_positive_finite("posterior variance scale", posterior_scale)?;
+    let posterior = conjugate_posterior(observations, config.order, &config.prior)?;
 
     let chains = run_chains(
         config.num_chains,
@@ -333,18 +287,20 @@ pub fn fit_bayesian_ar(
             let mut chain = Vec::with_capacity(config.num_draws);
             for _ in 0..config.num_draws {
                 let innovation_variance =
-                    sample_inverse_gamma(posterior_shape, posterior_scale, rng)?;
+                    sample_inverse_gamma(posterior.shape, posterior.scale, rng)?;
                 let standard_draw: Vec<f64> =
                     (0..dimension).map(|_| standard_normal(rng)).collect();
                 let precision_scaled_draw =
-                    solve_lower_transpose(&posterior_cholesky, dimension, &standard_draw);
+                    solve_lower_transpose(&posterior.factor, dimension, &standard_draw);
                 ensure_finite_vector("linear solve", &precision_scaled_draw)?;
                 let innovation_sd = innovation_variance.sqrt();
-                let coefficients: Vec<f64> = posterior_mean
+                let centered: Vec<f64> = posterior
+                    .mean
                     .iter()
                     .zip(precision_scaled_draw)
                     .map(|(mean, draw)| mean + innovation_sd * draw)
                     .collect();
+                let coefficients = posterior.coefficients(&centered);
                 ensure_finite_vector("sampled coefficients", &coefficients)?;
                 chain.push(BayesianArPosteriorDraw {
                     coefficients,
@@ -359,6 +315,145 @@ pub fn fit_bayesian_ar(
         order: config.order,
         terminal_observations: observations[observations.len() - config.order..].to_vec(),
         chains,
+    })
+}
+
+/// The Normal-Inverse-Gamma posterior of an equivalent model for the series
+/// minus `center`. Its coefficients are the lag coefficients, which centering
+/// leaves alone, followed by the intercept of the centered series. Given the
+/// innovation variance `v` they are normal with this mean and precision
+/// `factor factor' / v`.
+struct ConjugatePosterior {
+    center: f64,
+    /// Row-major lower-triangular factor of the coefficient precision.
+    factor: Vec<f64>,
+    mean: Vec<f64>,
+    shape: f64,
+    scale: f64,
+}
+
+impl ConjugatePosterior {
+    /// The intercept and lag coefficients of the original series.
+    fn coefficients(&self, centered: &[f64]) -> Vec<f64> {
+        let (intercept, lags) = centered.split_last().expect("an intercept");
+        let mut coefficients = Vec::with_capacity(centered.len());
+        coefficients.push(intercept + self.center * (1.0 - lags.iter().sum::<f64>()));
+        coefficients.extend(lags);
+        coefficients
+    }
+}
+
+/// The triangular factor of a least-squares problem, built one row at a time by
+/// orthogonal rotations. Summing the rows' outer products instead would square
+/// the problem's condition number.
+struct RotatedRows {
+    dimension: usize,
+    /// Row-major and lower-triangular: the transpose of the usual `R`.
+    factor: Vec<f64>,
+    target: Vec<f64>,
+    sum_of_squares: f64,
+}
+
+impl RotatedRows {
+    fn new(dimension: usize) -> Self {
+        Self {
+            dimension,
+            factor: vec![0.0; dimension * dimension],
+            target: vec![0.0; dimension],
+            sum_of_squares: 0.0,
+        }
+    }
+
+    /// Adds one row and its target, overwriting `row`.
+    fn push(&mut self, row: &mut [f64], mut target: f64) {
+        for pivot in 0..self.dimension {
+            if row[pivot] == 0.0 {
+                continue;
+            }
+            let diagonal = self.factor[pivot * self.dimension + pivot];
+            let length = diagonal.hypot(row[pivot]);
+            let (cosine, sine) = (diagonal / length, row[pivot] / length);
+            let rotate = |stored: &mut f64, entry: &mut f64| {
+                let (a, b) = (*stored, *entry);
+                *stored = cosine * a + sine * b;
+                *entry = cosine * b - sine * a;
+            };
+            for (k, entry) in row.iter_mut().enumerate().skip(pivot) {
+                rotate(&mut self.factor[k * self.dimension + pivot], entry);
+            }
+            rotate(&mut self.target[pivot], &mut target);
+        }
+        self.sum_of_squares += target * target;
+    }
+}
+
+fn conjugate_posterior(
+    observations: &[f64],
+    order: usize,
+    prior: &NormalInverseGammaPrior,
+) -> Result<ConjugatePosterior, BayesianForecastError> {
+    let dimension = order + 1;
+    // Fit the series minus its median, so that a high level costs no precision:
+    // the lags of the original series are nearly multiples of the intercept's
+    // column of ones. The median is one of the observations and no outlier.
+    let mut sorted = observations.to_vec();
+    let center = *sorted
+        .select_nth_unstable_by(observations.len() / 2, f64::total_cmp)
+        .1;
+
+    // With `P = L L'` the prior is the rows `L' (coefficients - prior mean)`.
+    // Only the first has the intercept, which is the centered one plus
+    // `center * (1 - sum of the lag coefficients)`. That row can be far larger
+    // than the others, so it goes in first and the intercept's column last:
+    // then no later row takes on its size.
+    let prior_factor = factor_positive_definite(
+        &flatten(&prior.coefficient_precision),
+        dimension,
+        "coefficient prior precision",
+    )?;
+    let mut rows = RotatedRows::new(dimension);
+    let mut row = vec![0.0; dimension];
+    for k in 0..dimension {
+        let entry = |j: usize| prior_factor[j * dimension + k];
+        let shift = if k == 0 { center * entry(0) } else { 0.0 };
+        for lag in 1..dimension {
+            row[lag - 1] = entry(lag) - shift;
+        }
+        row[order] = if k == 0 { entry(0) } else { 0.0 };
+        let target = (0..dimension)
+            .map(|j| entry(j) * prior.coefficient_mean[j])
+            .sum::<f64>()
+            - shift;
+        rows.push(&mut row, target);
+    }
+    for time in order..observations.len() {
+        for lag in 1..dimension {
+            row[lag - 1] = observations[time - lag] - center;
+        }
+        row[order] = 1.0;
+        rows.push(&mut row, observations[time] - center);
+    }
+    let RotatedRows {
+        factor,
+        target,
+        sum_of_squares,
+        ..
+    } = rows;
+    ensure_finite_vector("posterior precision factor", &factor)?;
+    ensure_finite_vector("posterior right-hand side", &target)?;
+    let mean = solve_lower_transpose(&factor, dimension, &target);
+    ensure_finite_vector("posterior mean", &mean)?;
+
+    let shape = prior.variance_shape + (observations.len() - order) as f64 / 2.0;
+    let scale = prior.variance_scale + 0.5 * sum_of_squares;
+    validate_positive_finite("posterior variance shape", shape)?;
+    validate_positive_finite("posterior variance scale", scale)?;
+    Ok(ConjugatePosterior {
+        center,
+        factor,
+        mean,
+        shape,
+        scale,
     })
 }
 
@@ -443,23 +538,14 @@ fn validate_prior(
     validate_symmetric(&prior.coefficient_precision)?;
     validate_positive_finite("variance prior shape", prior.variance_shape)?;
     validate_positive_finite("variance prior scale", prior.variance_scale)?;
-    // The factor itself is not needed: the posterior precision is factored
-    // on its own. Factoring is how positive definiteness is established.
+    // Factoring is how positive definiteness is established. The fit factors
+    // the matrix again when it needs the result.
     factor_positive_definite(
         &flatten(&prior.coefficient_precision),
         dimension,
         "coefficient prior precision",
     )?;
     Ok(())
-}
-
-fn regression_row(observations: &[f64], time: usize, order: usize) -> Vec<f64> {
-    let mut row = Vec::with_capacity(order + 1);
-    row.push(1.0);
-    for lag in 1..=order {
-        row.push(observations[time - lag]);
-    }
-    row
 }
 
 fn validate_symmetric(matrix: &[Vec<f64>]) -> Result<(), BayesianForecastError> {
@@ -495,26 +581,6 @@ fn factor_positive_definite(
 ) -> Result<Vec<f64>, BayesianForecastError> {
     cholesky(matrix, dimension)
         .map_err(|()| invalid_config(format!("{name} must be positive definite")))
-}
-
-fn matrix_vector_product(
-    matrix: &[Vec<f64>],
-    vector: &[f64],
-) -> Result<Vec<f64>, BayesianForecastError> {
-    let result: Vec<f64> = matrix.iter().map(|row| dot(row, vector)).collect();
-    ensure_finite_vector("matrix-vector product", &result)?;
-    Ok(result)
-}
-
-fn quadratic_form(matrix: &[Vec<f64>], vector: &[f64]) -> Result<f64, BayesianForecastError> {
-    let product = matrix_vector_product(matrix, vector)?;
-    let value = dot(vector, &product);
-    if !value.is_finite() || value < -1e-10 {
-        return Err(BayesianForecastError::NumericalFailure(
-            "prior quadratic form is invalid".into(),
-        ));
-    }
-    Ok(value.max(0.0))
 }
 
 fn ensure_finite_vector(name: &str, values: &[f64]) -> Result<(), BayesianForecastError> {
@@ -713,6 +779,211 @@ mod tests {
             assert!(quantiles[0].values[step] <= quantiles[1].values[step]);
             assert!(quantiles[1].values[step] <= quantiles[2].values[step]);
         }
+    }
+
+    /// Largest error of a conjugate posterior against exact values: of a mean in
+    /// posterior standard deviations, of a covariance relative to those of its
+    /// two coefficients, and of the scale relative to itself. `covariance` lists
+    /// the lower triangle by rows.
+    fn posterior_error(
+        posterior: &ConjugatePosterior,
+        mean: &[f64],
+        scale: f64,
+        covariance: &[f64],
+    ) -> f64 {
+        let d = mean.len();
+        let whitened: Vec<Vec<f64>> = (0..d)
+            .map(|i| {
+                let unit: Vec<f64> = (0..d).map(|j| f64::from(i == j)).collect();
+                crate::forecast_common::solve_lower(&posterior.factor, d, &unit)
+            })
+            .collect();
+        let exact = |i: usize, j: usize| covariance[i * (i + 1) / 2 + j];
+        let mut worst = (posterior.scale / scale - 1.0).abs();
+        for i in 0..d {
+            worst = worst.max((posterior.mean[i] - mean[i]).abs() / exact(i, i).sqrt());
+            for j in 0..=i {
+                let got: f64 = whitened[i]
+                    .iter()
+                    .zip(&whitened[j])
+                    .map(|(a, b)| a * b)
+                    .sum();
+                worst = worst.max((got - exact(i, j)).abs() / (exact(i, i) * exact(j, j)).sqrt());
+            }
+        }
+        worst
+    }
+
+    /// The expected values are the closed form in exact rational arithmetic
+    /// (Python's `fractions`), and the integers keep every level exact in f64.
+    /// Normal equations, which this fit once used, fail from 1e8.
+    #[test]
+    fn a_high_level_costs_the_conjugate_posterior_no_precision() {
+        let shifts = [
+            3, -1, 4, 1, -5, 9, 2, -6, 5, 3, -5, 8, 9, -7, 9, 3, 2, -3, 8, 4, 6, -2, 6, 4,
+        ];
+        let unit = 1.0 / 4096.0;
+        let prior = NormalInverseGammaPrior::new(
+            vec![0.5, 0.25, -0.25],
+            vec![
+                vec![8.0 * unit, 2.0 * unit, 0.0],
+                vec![2.0 * unit, 4.0 * unit, -unit],
+                vec![0.0, -unit, 4.0 * unit],
+            ],
+            2.0,
+            1.5,
+        )
+        .unwrap();
+        for (level, mean, scale, covariance, step) in [
+            (
+                0.0,
+                [
+                    -0.6607965652780342,
+                    -0.5667877759106145,
+                    -1.4704759876341198,
+                ],
+                158.29458369037968,
+                [
+                    0.002198260678455934,
+                    0.000972947263409927,
+                    0.0022534442426978166,
+                    0.0024395869076803164,
+                    0.002654356459167417,
+                    0.049518095651653035,
+                ],
+                -4.831635880643997,
+            ),
+            (
+                1e4,
+                [0.44249587363575765, 0.5557085681337277, 0.30016423033118356],
+                545.791407322717,
+                [
+                    0.0006275972538946978,
+                    -0.0006250550850622727,
+                    0.00062762715001288,
+                    -8.11350863793296e-05,
+                    8.974614185240561e-05,
+                    0.045476657657522374,
+                ],
+                1.4097858083681243,
+            ),
+            (
+                1e8,
+                [0.4433883830002604, 0.5566116154971248, 0.30317415184314067],
+                546.1065868769872,
+                [
+                    0.0006263336104287296,
+                    -0.0006263336096916054,
+                    0.0006263336090056858,
+                    -8.540890274600736e-05,
+                    8.540935723515763e-05,
+                    0.045466192877452634,
+                ],
+                1.4163973813347754,
+            ),
+            (
+                1e11,
+                [0.44338838399192476, 0.5566116160065904, 0.3031743111142779],
+                546.1065873965618,
+                [
+                    0.0006263336097112509,
+                    -0.0006263336097105391,
+                    0.0006263336097098274,
+                    -8.540912837106184e-05,
+                    8.540912882551027e-05,
+                    0.045466192154623095,
+                ],
+                1.4163975431259739,
+            ),
+        ] {
+            let y: Vec<f64> = shifts.iter().map(|&s| level + f64::from(s)).collect();
+            let posterior = conjugate_posterior(&y, 2, &prior).unwrap();
+            assert_eq!(posterior.center, level + 3.0);
+            assert_eq!(posterior.shape, 13.0);
+            let error = posterior_error(&posterior, &mean, scale, &covariance);
+            assert!(error < 1e-11, "level {level}: {error:e}");
+
+            // The draws are for the original series. Rounding alone moves a sum
+            // of terms this large by a few units in its last place.
+            let mut sampling = config(2, 5);
+            (sampling.num_chains, sampling.num_draws) = (4, 5_000);
+            sampling.prior = prior.clone();
+            let changes: Vec<f64> = fit_bayesian_ar(&y, &sampling)
+                .unwrap()
+                .chains
+                .iter()
+                .flatten()
+                .map(|draw| {
+                    let c = &draw.coefficients;
+                    c[0] + c[1] * y[23] + c[2] * y[22] - y[23]
+                })
+                .collect();
+            let count = changes.len() as f64;
+            let average = changes.iter().sum::<f64>() / count;
+            let variance = changes.iter().map(|v| (v - average).powi(2)).sum::<f64>() / count;
+            let row = [y[23] - posterior.center, y[22] - posterior.center, 1.0];
+            let exact_variance = scale / 12.0
+                * (0..3)
+                    .flat_map(|i| (0..3).map(move |j| (i, j)))
+                    .map(|(i, j)| {
+                        row[i] * row[j] * covariance[i.max(j) * (i.max(j) + 1) / 2 + i.min(j)]
+                    })
+                    .sum::<f64>();
+            let error = 5.0 * (exact_variance / count).sqrt() + 8.0 * f64::EPSILON * level;
+            assert!((average - step).abs() < error, "level {level}: {average}");
+            assert!(
+                (variance / exact_variance - 1.0).abs() < 0.06,
+                "level {level}: {variance}"
+            );
+        }
+    }
+
+    /// Two lags that are identical in the data, so that only a vague prior tells
+    /// them apart, and a long series whose rounding errors could add up.
+    #[test]
+    fn collinear_lags_and_long_series_keep_the_conjugate_posterior_exact() {
+        let diagonal = |values: &[f64]| {
+            let row = |i| (0..values.len()).map(move |j| if i == j { values[i] } else { 0.0 });
+            let precision = (0..values.len()).map(|i| row(i).collect()).collect();
+            NormalInverseGammaPrior::new(vec![0.0; values.len()], precision, 2.0, 1.5).unwrap()
+        };
+        let level = 57e9;
+        let posterior = conjugate_posterior(
+            &[level, level, level, level + 10.0],
+            2,
+            &diagonal(&[1.0, 1e-12, 1e-12]),
+        )
+        .unwrap();
+        let error = posterior_error(
+            &posterior,
+            &[0.5000000000438597, 0.5000000000438597, 5.0],
+            26.50000000000025,
+            &[
+                5e11,
+                -5e11,
+                5e11,
+                4.3859649122807014e-12,
+                4.3859649122807014e-12,
+                0.5,
+            ],
+        );
+        assert!(error < 1e-11, "{error:e}");
+
+        let y: Vec<f64> = (0..20_001)
+            .map(|t| 1e11 + if t % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
+        let posterior = conjugate_posterior(&y, 1, &diagonal(&[1e-22, 1.0])).unwrap();
+        let error = posterior_error(
+            &posterior,
+            &[-0.9998500149985001, -1.9998500149985012],
+            3.9997750224977504,
+            &[
+                4.999500049995001e-05,
+                4.999500049995003e-05,
+                9.999500049995005e-05,
+            ],
+        );
+        assert!(error < 1e-10, "{error:e}");
     }
 
     #[test]

@@ -8,6 +8,14 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- `BayesianAutoRegression` stays accurate when the series is far from zero compared with
+  its own movement. It solved normal equations on the raw series, which loses about twice
+  as many digits as the data call for. On 120 points of an AR(2) series with unit noise
+  and a prior precision of 1e-6, the forecast mean was off by 0.18 posterior standard
+  deviations at a level of 1e7. At 1e8 the fit returned a forecast 700 million below the
+  series, without an error. It now fits the series minus its median, with the prior
+  mapped to match, by orthogonal rotations. That agrees with exact rational arithmetic
+  at levels up to 1e11. The posterior is the same, but seeded draws change.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
