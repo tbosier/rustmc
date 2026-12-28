@@ -8,6 +8,12 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- Negative binomial dynamic GLM forecasts and prior predictive draws no longer fail
+  with "positive Gamma intensity underflowed". At a small `dispersion`, such as 0.01 or
+  0.003, the Gamma intensity of some draws underflows to zero, and one such draw stopped
+  the whole request. It is now a count of zero. The counts come from the sampler that
+  graph models already use, and requests that succeeded before keep the same seeded
+  draws.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

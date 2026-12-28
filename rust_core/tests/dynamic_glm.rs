@@ -148,6 +148,39 @@ fn nb_predictive_mean_overdispersion_and_tail_match_reference() {
     assert!((tail - 0.0625).abs() < 0.004);
 }
 
+/// At a small dispersion the Gamma intensity of many draws underflows to
+/// zero. Those are zero counts, not a reason to fail the forecast.
+#[test]
+fn nb_forecasts_at_small_dispersion_match_exact_zeros_mean_and_tail() {
+    // The last column is P(Y >= 100) for size r and mean 2.
+    for (dispersion, tail) in [(0.01, 0.005671973953296626), (0.003, 0.004404659332145758)] {
+        let mut p = known_posterior(Family::NegativeBinomial, 60000);
+        p.config.dispersion = dispersion;
+        let f = p.forecast(4, None, None, 401).unwrap();
+        let samples: Vec<_> = f.observation_paths[0]
+            .iter()
+            .flatten()
+            .flatten()
+            .copied()
+            .collect();
+        let n = samples.len() as f64;
+        // P(Y = 0) = (r/(r+2))^r and Var(Y) = 2 + 4/r.
+        let zero = (dispersion / (dispersion + 2.)).powf(dispersion);
+        let zeros = samples.iter().filter(|x| **x == 0.).count() as f64 / n;
+        let over = samples.iter().filter(|x| **x >= 100.).count() as f64 / n;
+        for (observed, exact) in [(zeros, zero), (over, tail)] {
+            let error = (exact * (1. - exact) / n).sqrt();
+            assert!(
+                (observed - exact).abs() < 5. * error,
+                "{observed} vs {exact}"
+            );
+        }
+        let error = ((2. + 4. / dispersion) / n).sqrt();
+        let average = mean(&samples);
+        assert!((average - 2.).abs() < 5. * error, "{average}");
+    }
+}
+
 #[test]
 fn hurdle_forecast_zero_frequency_mean_and_tail_match_known_model() {
     let p = known_posterior(Family::HurdleLogNormal, 60000);

@@ -11,10 +11,10 @@ use crate::forecast_common::{
     DYNAMIC_GLM_PRIOR_FORECAST_SEED_DOMAIN as PRIOR_FORECAST_SEED_DOMAIN,
     DYNAMIC_GLM_PRIOR_SEED_DOMAIN as PRIOR_SEED_DOMAIN, MAX_MATERIALIZED_VALUES,
 };
+use crate::graph::ObsFamily;
 use crate::observation::sigmoid;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
-use rand_distr::{Distribution, Gamma};
 use serde::{Deserialize, Serialize};
 
 pub type Panel = Vec<Vec<f64>>;
@@ -924,24 +924,28 @@ impl DynamicGlmPosterior {
                                 eta + self.config.observation_sd * standard_normal(rng);
                         }
                         Family::Poisson | Family::NegativeBinomial => {
-                            let mu = if e == 0. { 0. } else { (eta + e.ln()).exp() };
+                            let log_mu = eta + e.ln();
+                            let mu = if e == 0. { 0. } else { log_mu.exp() };
                             if e > 0. && mu == 0. {
                                 return Err(numerical(
                                     "positive count mean underflowed; no draws clipped or removed",
                                 ));
                             }
                             mean[g][t] = mu;
-                            let rate = if mu == 0. || self.config.family == Family::Poisson {
-                                mu
+                            observation[g][t] = if mu == 0. || self.config.family == Family::Poisson
+                            {
+                                poisson(mu, rng)?
                             } else {
-                                Gamma::new(self.config.dispersion, mu / self.config.dispersion)
-                                    .map_err(|e| numerical(e.to_string()))?
-                                    .sample(rng)
+                                crate::observation::sample(
+                                    ObsFamily::NegativeBinomialLog,
+                                    log_mu,
+                                    Some(self.config.dispersion),
+                                    rng,
+                                )
+                                .map_err(|e| {
+                                    numerical(format!("{e}; no draws clipped or removed"))
+                                })?
                             };
-                            if mu > 0. && rate == 0. {
-                                return Err(numerical("positive Gamma intensity underflowed; no draws clipped or removed"));
-                            }
-                            observation[g][t] = poisson(rate, rng)?;
                         }
                         Family::HurdleLogNormal => {
                             let p = sigmoid(predictor(
