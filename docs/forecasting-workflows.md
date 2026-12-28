@@ -277,9 +277,11 @@ argument defaults to `"raise"`, so one failing fold aborts the run unless
 model in `ForecastSession(model, y, exog=named_design, fit_kwargs=...)`; subsequent
 forecast/update designs must have exactly those names in the same order. A pandas or
 polars DataFrame works as a `NamedDesign` whose features are its columns, except that
-columns labeled 0, 1, ... count as unnamed. A session trained on a plain array has no
-names to check against, so it refuses named designs; pass an array with its columns in
-training order. Unnamed native model inputs validate shape only.
+columns labeled 0, 1, ... count as unnamed. Its column names must be unique. For a panel,
+pass a list with one DataFrame per series, all with the same columns in the same order. A
+session trained on a plain array has no names to check against, so it refuses named
+designs; pass an array with its columns in training order. Unnamed native model inputs
+validate shape only.
 
 `forecast_scenarios(session, {"base": base_design, "promotion": promotion_design},
 probabilities={"base": .7, "promotion": .3})` retains each conditional forecast.

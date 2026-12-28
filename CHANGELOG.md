@@ -30,6 +30,10 @@ versioning while the public API is stabilized.
   - after training on a plain array, a `NamedDesign` or a DataFrame. Train on a named
     design instead, or pass an array with its columns in training order.
 
+  Training refuses a DataFrame with two columns of the same name, since a change in
+  their order would not show. For a panel, a list with one DataFrame per series is
+  checked too, and all of them must have the same columns in the same order.
+
   `forecast_scenarios()` with a fit in place of a session refuses DataFrames, as it
   already refused `NamedDesign`. A DataFrame whose columns are labeled 0, 1, ... counts
   as a plain array. A session trained on a `NamedDesign` now also takes a DataFrame

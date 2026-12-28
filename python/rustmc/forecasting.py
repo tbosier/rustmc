@@ -55,24 +55,36 @@ class NamedDesign:
         return self.values
 
 
-def _require_features(names: tuple[Any, ...], expected: Sequence[Any]) -> None:
+def _require_features(names: tuple[str, ...], expected: Sequence[str]) -> None:
     if tuple(expected) != names:
         raise ValueError(f"future features {names!r} must match training order {tuple(expected)!r}")
 
 
-def _feature_names(design: Any) -> tuple[Any, ...] | None:
+def _feature_names(design: Any) -> tuple[str, ...] | None:
     """The names a design carries, or None: a NamedDesign's features or a DataFrame's columns.
 
     ``columns`` with ``to_numpy`` identifies a pandas or polars DataFrame without importing either.
     Columns labeled 0, 1, ... only say their position, as in a frame made from an array, so they
-    count as no names.
+    count as no names. A panel can be a list with one DataFrame per series.
     """
     if isinstance(design, NamedDesign):
         return design.features
+    if isinstance(design, (list, tuple)):
+        panel = {None if isinstance(part, (list, tuple)) else _feature_names(part) for part in design}
+        if len(panel) > 1:
+            raise ValueError("every design of a panel must have the same column names in the same order")
+        return panel.pop() if panel else None
     if not (hasattr(design, "columns") and hasattr(design, "to_numpy")):
         return None
-    names = tuple(design.columns)
-    return None if names == tuple(range(len(names))) else names
+    labels = tuple(design.columns)
+    if all(isinstance(label, (int, np.integer)) and not isinstance(label, bool) and label == position
+           for position, label in enumerate(labels)):
+        return None
+    # As text, because a missing label (NaN) does not equal itself.
+    names = tuple(str(label) for label in labels)
+    if len(set(names)) != len(names):
+        raise ValueError(f"DataFrame column names must be unique to be checked; got {names!r}")
+    return names
 
 
 @dataclass(frozen=True)

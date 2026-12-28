@@ -213,6 +213,52 @@ def test_data_frame_names_need_a_named_session(frame):
         session.forecast(2, exog=frame({1: [0., 1.], 0: [7., 8.]}))
 
 
+def test_a_panel_of_data_frames_is_checked(frame):
+    class PanelModel:
+        def fit(self, y, exog, **kwargs):
+            return SimpleNamespace(forecast=lambda steps, exog, **kw: SimpleNamespace(
+                observation_samples=np.broadcast_to(exog[..., 0], (1, 5, len(y), steps))))
+    one, other = {"price": [7., 8.], "holiday": [0., 1.]}, {"holiday": [0., 1.], "price": [7., 8.]}
+    session = r.ForecastSession(PanelModel(), np.ones((2, 2)), exog=[frame(one), frame(one)])
+    assert session.features == ("price", "holiday")
+    np.testing.assert_array_equal(session.forecast(2, exog=[frame(one)] * 2).observation_mean, [[7., 8.]] * 2)
+    with pytest.raises(ValueError, match="training order"):
+        session.forecast(2, exog=[frame(other)] * 2)
+    for mixed in ([frame(one), frame(other)], (frame(one), np.ones((2, 2)))):
+        for call in (lambda: session.forecast(2, exog=mixed), lambda: session.update(np.ones((2, 2)), exog=mixed),
+                     lambda: r.forecast_scenarios(session, {"base": mixed}),
+                     lambda: r.forecast_scenarios(session.fit, {"base": mixed}),
+                     lambda: r.ForecastSession(PanelModel(), np.ones((2, 2)), exog=mixed)):
+            with pytest.raises(ValueError, match="every design of a panel"):
+                call()
+
+
+def test_repeated_data_frame_columns_are_refused():
+    pandas = pytest.importorskip("pandas")
+    repeated = pandas.DataFrame([[7., 0.], [8., 1.]], columns=["price", "price"])
+    with pytest.raises(ValueError, match="column names must be unique"):
+        r.ForecastSession(FirstColumnModel(), [1., 2.], exog=repeated)
+
+
+def test_data_frame_columns_need_not_be_strings():
+    pandas = pytest.importorskip("pandas")
+    # get_dummies labels its columns with the values it found: here numbers and NaN, then booleans.
+    def dummies(values):
+        return pandas.get_dummies(pandas.Series(values), dummy_na=None in values, dtype=float)
+    for values in ([1.5, 2.5, None], [False, True]):
+        session = r.ForecastSession(FirstColumnModel(), [1.] * len(values), exog=dummies(values))
+        design = dummies(values)
+        np.testing.assert_array_equal(
+            session.forecast(len(values), exog=design).observation_mean, [1.] + [0.] * (len(values) - 1))
+        with pytest.raises(ValueError, match="training order"):
+            session.forecast(len(values), exog=design.iloc[:, ::-1])
+        with pytest.raises(ValueError, match="NamedDesign or a DataFrame"):
+            session.forecast(len(values), exog=design.to_numpy())
+    missing = pandas.DataFrame([[7.], [8.]], columns=pandas.Index([pandas.NA], dtype=object))
+    session = r.ForecastSession(FirstColumnModel(), [1., 2.], exog=missing)
+    np.testing.assert_array_equal(session.forecast(2, exog=missing).observation_mean, [7., 8.])
+
+
 def test_session_without_a_design_still_takes_one_with_no_columns():
     fixed = r.VarianceParameter.fixed
     model = r.StructuralModel([r.StructuralComponent.level("level", fixed(.1), 0., 1.)], fixed(.2))
