@@ -57,8 +57,10 @@ Finite bounds ensure finite predictive amount moments over a finite horizon. Wit
 bounds, inverse-gamma log-variance mixtures have infinite positive raw moments even
 after finite data. The sampler gives variances above the bounds zero density. When the
 data favor a variance above its bound, the draws pile up just below it, so look at them
-before trusting a tight bound. The sampler never clips variance draws, discards
-inconvenient posterior draws, or converts an overflowing payment to zero. Very large log levels/horizons can still overflow machine
+before trusting a tight bound. A history without a positive amount is drawn from the
+priors, by rejection, and raises if they put almost no mass below the bounds. The sampler
+never clips variance draws, discards inconvenient posterior draws, or converts an
+overflowing payment to zero. Very large log levels/horizons can still overflow machine
 arithmetic and are reported as inference failures.
 
 Occurrence probability is static, with posterior

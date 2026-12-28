@@ -227,7 +227,7 @@ pub fn fit_regression(
             || (0..d)
                 .any(|j| j != i && config.structural_model.process_covariance()[i * d + j] != 0.0)
         {
-            return Err(invalid("inferred innovation indices must be unique and uncorrelated with all other innovations for inverse-gamma conjugacy"));
+            return Err(invalid("inferred innovation indices must be unique and uncorrelated with all other innovations"));
         }
     }
     for (prior, name) in config
@@ -630,10 +630,9 @@ mod tests {
             // Mean 0.6, six times the observation variance the recovery test
             // simulates, and 1.4% of its mass inside that test's acceptance
             // window: the fit cannot meet the window by echoing this prior back.
-            // The cost of moving it there is small and one-directional - the
-            // conjugate update adds `scale / (shape + n / 2 - 1)`, so raising
-            // the scale from 0.4 to 1.2 pushes the posterior mean up by about
-            // 0.006 at that test's 250 rows, an eighth of its window. See
+            // Moving it there costs little: given the residuals, a scale of 1.2
+            // instead of 0.4 raises the variance's mean by about 0.006 at that
+            // test's 250 rows, an eighth of its window. See
             // `seeded_recovery_and_pool_independence`.
             observation_variance_prior: InverseGammaPrior {
                 shape: 3.0,

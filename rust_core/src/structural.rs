@@ -6,8 +6,8 @@
 //! Initial state priors are independent of innovation variances.
 use crate::forecast_common::{
     checked_value_count, dot, overdispersed_positive, require_finite_observations,
-    run_gibbs_chains, simulate_draws, standard_normal, GibbsSchedule, InverseGammaPrior,
-    MAX_MATERIALIZED_VALUES, STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    run_gibbs_chains, sample_inverse_gamma, simulate_draws, standard_normal, GibbsSchedule,
+    InverseGammaPrior, MAX_MATERIALIZED_VALUES, STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     STRUCTURAL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN, STRUCTURAL_PRIOR_SEED_DOMAIN,
 };
 use crate::marginal_filter::{
@@ -63,10 +63,7 @@ impl VarianceParameter {
     fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> Result<f64> {
         match *self {
             Self::Fixed(v) => Ok(v),
-            // The enum keeps its own serde shape; the draw is the shared one.
-            Self::InverseGamma { shape, scale } => {
-                Ok(InverseGammaPrior { shape, scale }.conditional_draw(0, 0.0, rng)?)
-            }
+            Self::InverseGamma { shape, scale } => Ok(sample_inverse_gamma(shape, scale, rng)?),
         }
     }
     /// The prior a slice step updates this variance under, or `None` when it
@@ -1562,7 +1559,9 @@ mod tests {
         // back as version 1, so a reader that predates the seed still loads it.
         let old = saved
             .replace("\"version\":2", "\"version\":1")
-            .replace(",\"seed\":491", "");
+            .replace(",\"seed\":491", "")
+            .replace(",\"states_integrated_out\":true", "");
+        assert!(!old.contains("states_integrated_out"));
         let loaded = StructuralPosterior::from_json(&old).unwrap();
         assert_eq!(loaded.seed, None);
         assert_eq!(loaded.to_json().unwrap(), old);

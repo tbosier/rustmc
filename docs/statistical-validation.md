@@ -465,27 +465,29 @@ groups, and the seasonal test uses nonzero initial effects placed as documented,
 cycle in forecast order. The initial states' independence and variances are taken from
 the constructor rather than checked.
 
-`scripts/plant_gibbs_bugs.py` plants 16 bugs of those kinds and in the conjugate
-updates' counts and sums, and counts one as caught only when its test ran and missed a
-moment, not when it failed only on the ESS floor or a control. Every one is caught; the
-narrowest, reading the initial seasonal effects in reverse, misses by 5.9 MCSE.
+`scripts/plant_gibbs_bugs.py` plants 27 bugs of those kinds, in the filter's likelihood,
+in the slice steps and in the conjugate updates' counts and sums. It counts one as caught
+only when its test ran and missed a moment, not when it failed only on the ESS floor or a
+control. Every one is caught; the narrowest, reading the initial seasonal effects in
+reverse, misses by 5.9 MCSE.
 
 Each comparison's tolerance is the normal quantile that would hold the chance of any
-of a test's comparisons missing to 0.1% if their standardized errors were normal, and
+of one fit's comparisons missing to 0.1% if their standardized errors were normal, and
 never below 4 MCSE: 4.00, 4.19, 4.25 and 4.51 at those four counts. Estimated MCMC errors are
 only roughly normal, so 0.1% is a target. At a flat 4 MCSE the hierarchy failed 4 of
 100 seeds of the correct sampler, each by a single comparison at 4.1 to 4.3, which is
 how the rule was chosen. `scripts/plant_gibbs_bugs.py --seeds 100 101` reruns each test
-on seed offsets 101 to 200, which were not used to choose it: 1 of the 300 runs failed,
-the seasonal test at offset 161 (sampler seed 168), by one comparison at 4.42 MCSE.
-One failure in 300 neither confirms nor rules out the target. The committed tests use
-fixed seeds, so a chance failure can only appear when a change moves the samplers'
-draws.
+on seed offsets 101 to 200, which were not used to choose it: 1 of the 700 runs failed,
+the damped trend with a drifting coefficient at offset 159, by one comparison at 4.41
+MCSE. That test makes two fits, so the target predicts 0.8 failures in the 800 fits; one
+is consistent with it and too few to confirm it. The committed tests use fixed seeds, so a
+chance failure can only appear when a change moves the samplers' draws.
 
 These are small fixed datasets. They check that each sampler targets the right
 posterior, not how fast it mixes on long series. The hierarchy's test integrates about
-2.1 million grid points; the three tests together took 16 seconds in a release build on
-a 12-core Ryzen 9 5900X. CI runs them on Linux only.
+2.1 million grid points. The seven tests and the MA(1) seasonal model's, which works the
+same way, took about 80 seconds run one at a time in a release build on a busy 12-core
+Ryzen 9 5900X. CI runs them on Linux only.
 
 ## Forecasting samplers' mixing
 

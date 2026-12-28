@@ -115,23 +115,6 @@ impl InverseGammaPrior {
     pub(crate) fn log_density(self, variance: f64) -> f64 {
         -(self.shape + 1.0) * variance.ln() - self.scale / variance
     }
-
-    /// One draw of a variance from its conjugate full conditional under this
-    /// prior, given `count` Gaussian residuals with sum of squares
-    /// `sum_of_squares`: `InverseGamma(shape + count / 2, scale +
-    /// sum_of_squares / 2)`.
-    pub(crate) fn conditional_draw<R: Rng + ?Sized>(
-        self,
-        count: usize,
-        sum_of_squares: f64,
-        rng: &mut R,
-    ) -> Result<f64, BayesianForecastError> {
-        sample_inverse_gamma(
-            self.shape + count as f64 / 2.0,
-            self.scale + sum_of_squares / 2.0,
-            rng,
-        )
-    }
 }
 
 /// A Beta(`alpha`, `beta`) prior stretched from (0, 1) onto (-1, 1): the
@@ -700,7 +683,7 @@ impl GibbsSchedule {
     }
 
     /// Guard a fit's retained draws, `values_per_draw` multiplied together per
-    /// draw, and one chain's FFBS working state, `working_per_chain`
+    /// draw, and one chain's working state, `working_per_chain`
     /// multiplied together, before either is allocated. The working state is
     /// limited per chain: the retained-draw limit already bounds the chain
     /// count, and a cap on the total would refuse, say, a period-52 seasonal

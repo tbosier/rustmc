@@ -45,14 +45,14 @@ Learned scales for dynamic count and hurdle models can follow once the Gaussian 
 is dependable. Their current scales and pooling strengths are fixed inputs.
 
 The Gaussian state-space samplers integrate the states out and slice-sample one variance
-given the others, which ended the slow mixing measured in 0.16.0. An
-interweaving (ASIS) update of the old trend sampler was tried first; on the twelve
-series of its mixing test it raised the level variance's bulk ESS only to 13 to 181, and
-it was not kept. The trends are slowest, in the balanced regime at 1000 points and with a
-near-zero observation variance, where the level variance's smallest bulk ESS is 301 to
-388 out of 2000 draws; a joint update of the three variances may help there. Structural
-models with several harmonics take the longest per sweep, since each variance needs its
-own filter passes.
+given the others, which ended the slow mixing measured in 0.16.0. An interweaving (ASIS)
+update of the old trend sampler was tried first; on the twelve series of its mixing test
+it raised the level variance's bulk ESS only to 13 to 181, and it was not kept. The
+trends are slowest, in the balanced regime at 1000 points, where the level variance's
+smallest bulk ESS is 301 to 388 out of 2000 draws, and with a near-zero observation
+variance, where it is 397 to 503; a joint update of the three variances may help there.
+Structural models with several harmonics take the longest per sweep, since each variance
+needs its own filter passes.
 
 ## Scope
 

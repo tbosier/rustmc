@@ -202,7 +202,9 @@ use the fit's default when you pass no seed. A batch cell uses its own fit's def
 see [independent batches](forecast-batches.md).
 
 Through 0.16.0 every forecasting fit defaulted to `seed=43`. Pass `seed=43` to
-reproduce a forecast made then without a seed. A `DynamicGLMFit` artifact saved by
+reproduce a forecast made then without a seed, if the fit's own draws have not changed
+since; those of the models under [state-variance mixing](#state-variance-mixing) have,
+apart from the two marked "same". A `DynamicGLMFit` artifact saved by
 0.16.0 already records its fit seed, so once loaded its default forecast follows the
 new rule. A `StructuralFit` loaded from a version 1 artifact, which does not record
 its seed, still defaults to 43.
@@ -1268,10 +1270,22 @@ of 1.01 and an ESS of 400, and are flagged. The harmonics miss on R-hat, the pla
 `BayesianLocalLinearTrend` on ESS, and the other four trends on both. Give those more
 draws. The `warnings()` of a fit are still the check to read.
 
-Models outside the table can mix worse. Two components that explain the same variation,
-such as an autoregression with a coefficient near 0 beside the observation noise, can
-hold a chain at one way of dividing it when the priors are far from the data's scale;
-R-hat across chains shows this.
+The models with one state variance have no second one, so two of their ten settings
+repeat two others.
+
+R-hat compares chains, so it cannot show a region that no chain visits. Two cases are
+known:
+
+- An initial state far from the data. We fitted 20 points alternating between 200 and
+  201 with `InverseGamma(3, 1)` priors and the default `initial_mean=0` and
+  `initial_variance=100`. Almost all of the exact posterior has a process variance large
+  enough to jump from 0 to 200, with a mean of 1,446. Every chain instead stayed at small
+  variances, with a mean of 0.27 and an R-hat of 1.00. Set the initial mean to about the
+  first observation, or raise the initial variance to cover it.
+- Two components that explain the same variation, such as an autoregression with a
+  coefficient near 0 beside the observation noise, with priors far below the data's scale.
+  A chain stays at one way of dividing the variation. R-hat shows it unless all chains
+  choose the same way. Leave one of the two out.
 
 The code `known_limitation` marks a fit whose sampler has a documented problem. No current
 sampler has one, but a `StructuralFit` saved by an earlier version with an inferred

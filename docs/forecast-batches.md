@@ -116,9 +116,10 @@ include every coefficient, variance, and terminal structural state coordinate.
 
 Batch calls reject more than 25,000,000 retained scalar values (approximately 200 MB
 of raw float storage, excluding containers), using conservative component counts.
-Each cell also checks its sampler's workspace against this limit: two square matrices
-of the state dimension per chain, and for regressions one design row per time step. Oversized individual cells produce collected errors; a combined retained
-budget overflow is a batch-level error. Checked products reject counts/horizons
+Each cell also checks its sampler's workspace against this limit: for every chain, two
+square matrices of the state dimension (one with MA(1) noise), and for regressions one
+design row per time step. Oversized individual cells produce collected errors; a combined
+retained budget overflow is a batch-level error. Checked products reject counts/horizons
 that would otherwise overflow allocation sizes. These are allocation guards, not
 an exact peak-RSS guarantee. Use smaller caller-managed batches to retain larger
 workloads, and reduce draws or model dimension for a single oversized cell.
