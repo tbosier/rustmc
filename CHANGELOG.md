@@ -8,6 +8,24 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- `DirichletMultinomialRunoff` fits with an unknown ultimate no longer stop mixing as
+  counts grow. The old sampler alternated between drawing the missing counts and drawing
+  the lag probabilities. Its steps shrank as counts grew, so with more than a few dozen
+  events per cohort and a tail that is mostly unobserved, the tail and the reserve were
+  unreliable. On a simulated six-cohort triangle with about 2,000 events per cohort, the
+  exact reserve has mean 1,810 and standard deviation 1,019. Over ten seeds at the
+  default settings the old fits' means ran from 1,336 to 2,525, with R-hat up to 2.6 and
+  a bulk ESS as low as 5 of 4,000 draws. The new sampler integrates the missing counts
+  and the intensities out and slice-samples the lag probabilities. Its means run from
+  1,787 to 1,830, with R-hat at most 1.002 and bulk ESS at least 2,600. `warnings()`
+  flagged the bad fits. **Seeded draws change** for every fit with an unknown ultimate,
+  and `sampler` and `sampler_stats["sampler"]` report `collapsed_slice` instead of
+  `latent_count_gibbs`. Refit any such triangle with more than a few dozen events per
+  cohort. An `alpha` entry below about 0.01 at a lag with no observed events can still
+  give a poor reserve without a warning; see `docs/runoff.md`. These fits take longer
+  for the same number of draws: about 6 ms instead of 2 ms with three lag categories,
+  and 0.16 s instead of 0.04 s with 24. Fits whose ultimates are all known give the same
+  draws as before.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

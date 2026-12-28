@@ -514,7 +514,7 @@ where
 /// One slice-sampling step from `start` on an unbounded coordinate whose log
 /// density, up to a constant, is `log_target`. A `NaN` from `log_target`
 /// counts as `-inf`. Returns the new coordinate.
-fn slice_step<R, F>(
+pub(crate) fn slice_step<R, F>(
     start: f64,
     mut log_target: F,
     rng: &mut R,
