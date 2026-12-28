@@ -20,21 +20,28 @@ versioning while the public API is stabilized.
   `BayesianHurdleLogNormal` and `StructuralModel` with Gaussian or Student-t errors. **Only
   the trends and the seasonal model used to warn about this, so refit any model listed here
   whose fit reported a high R-hat or low ESS.** Consequences:
-  - Seeded draws change for all of these fits.
-  - No fit carries a `known_limitation` record any more. The code stays valid in
-    `flagged(ignore=...)`. A fit saved by an earlier version loads without the record too,
-    and its R-hat and ESS warnings still describe its draws.
+  - Seeded draws change for all of these fits, so `seed=43` does not reproduce their
+    forecasts from 0.16.0.
+  - No new fit carries a `known_limitation` record. A `StructuralFit` saved by an earlier
+    version with an inferred variance now always does, saying to refit it, and keeps its
+    old sampler name. New artifacts record which sampler ran, so builds before this one
+    refuse them. Rust struct literals of `StructuralPosterior` need the new
+    `states_integrated_out` field.
   - `sampler_stats["sampler"]` names the new samplers:
     `"Gibbs over variances with states integrated out (slice steps)"`, the same with
     `"states and coefficients"` for `exog` fits, `"gibbs_collapsed_structural"`,
     `"gibbs_collapsed_student_t"` and `"gibbs_collapsed_hurdle_lognormal"`.
-  - A structural fit with several inferred harmonic variances takes longer per draw, by
-    about TIMES in our timings. The other fits take SIMILAR.
+  - Time per draw changes. On series of 400 points, against the old samplers, a structural
+    fit with a level and two harmonics took about 6 times as long, a local level or hurdle
+    fit 4 to 5 times (still under 0.05 s), trends 1.7 to 3.2 times, a drifting coefficient
+    1.4 times, and a local level with `exog` 0.7 times. The smallest ESS per second rose at
+    least 16 times in every one.
   - A hurdle fit whose data push a variance against its cap no longer stops with a
     "rejection exhausted" error; its draws pile up below the cap.
 - `fit_batch` no longer refuses long or strongly seasonal series that `fit` accepts. Its
   size guard charged each cell for a state path that no sampler keeps, so a weekly
-  seasonal model with 300 observations was over the limit.
+  seasonal model with 300 observations was over the limit. `fit` itself also accepts
+  longer histories than it did, for the same reason.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
@@ -72,7 +79,7 @@ versioning while the public API is stabilized.
   same at `theta` and `-theta`. The filter loses precision when the variances are
   roughly 27 or more orders of magnitude below the initial ones and part of the state is
   never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
-  `observation_noise="iid"` gives the same seeded draws as before. In `benchmarks/state_variance_mixing.py`, simulated with
+  `observation_noise="iid"` is the model as it was. In `benchmarks/state_variance_mixing.py`, simulated with
   `theta` 0.4, the worst R-hat over the ten settings was 1.000 to 1.009 for every
   parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
   and the observation variance mixed slower (bulk ESS 148 to 497 of 2000 draws, R-hat

@@ -443,10 +443,11 @@ conjugate variance's closed form and the conditioning against a normal update, b
 1e-9 or better, and check that a grid too coarse or too narrow is refused.
 
 Each test fits 4 chains of 25,000 draws (12,000 where a fit stores its states) on a short
-series or ragged collection with missing values. It compares each quantity's mean and variance, the covariance of every
-pair, and each variance times each latent's squared deviation, where a hierarchy's
-dependence between a spread and the means it governs shows: 11, 47 and 152 comparisons
-in the three tests. Each estimate must lie within a tolerance, below, in Monte Carlo
+series or ragged collection with missing values. It compares each quantity's mean and
+variance, the covariance of every pair, and each variance times each latent's squared
+deviation, where a hierarchy's dependence between a spread and the means it governs
+shows. That is 11 comparisons for the local level and the hurdle, 36 for the trend and
+the structural models, 47 for the seasonal model and 152 for the hierarchy. Each estimate must lie within a tolerance, below, in Monte Carlo
 standard errors of its exact value and rest on a bulk ESS of at least 400, as in the
 NUTS gate, so draws that never move or chains stuck apart fail. A mean's MCSE uses the exact standard
 deviation, so an outlier cannot widen its own tolerance. The second-moment checks have
@@ -471,7 +472,7 @@ narrowest, reading the initial seasonal effects in reverse, misses by 5.9 MCSE.
 
 Each comparison's tolerance is the normal quantile that would hold the chance of any
 of a test's comparisons missing to 0.1% if their standardized errors were normal, and
-never below 4 MCSE: 4.00, 4.25 and 4.51 in the three tests. Estimated MCMC errors are
+never below 4 MCSE: 4.00, 4.19, 4.25 and 4.51 at those four counts. Estimated MCMC errors are
 only roughly normal, so 0.1% is a target. At a flat 4 MCSE the hierarchy failed 4 of
 100 seeds of the correct sampler, each by a single comparison at 4.1 to 4.3, which is
 how the rule was chosen. `scripts/plant_gibbs_bugs.py --seeds 100 101` reruns each test
@@ -488,10 +489,11 @@ a 12-core Ryzen 9 5900X. CI runs them on Linux only.
 
 ## Forecasting samplers' mixing
 
-`rust_core/tests/forecast_sampler_mixing.rs` fits every Gaussian state-space sampler to
-simulated series of 200 points in two signal-to-noise regimes, with 4 chains of 1,000
-draws, and requires an R-hat below 1.02 and a bulk and tail ESS of at least 400 for every
-variance. The samplers of 0.16.0, which drew each variance given sampled states, fail all
+`rust_core/tests/forecast_sampler_mixing.rs` fits every Gaussian state-space sampler that
+0.16.0 ran given sampled states to simulated series of 200 points in two signal-to-noise
+regimes, with 4 chains of 1,000 draws. It requires an R-hat below 1.02 and a bulk and
+tail ESS of at least 400 for every variance. It leaves out the plain local linear trend
+and the MA(1) seasonal model, whose samplers already integrated the states out. The samplers of 0.16.0, which drew each variance given sampled states, fail all
 eleven of its tests, with a smallest bulk ESS of 7 to 258 per fitted series.
 `benchmarks/state_variance_mixing.py` covers more regimes and longer series, and the
 reference's [state-variance mixing](reference.md#state-variance-mixing) section lists its

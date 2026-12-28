@@ -313,8 +313,7 @@ strongly sensitive to initial-state and variance priors. The regression extensio
 Pass `observation_noise="ma1"` when neighboring errors are correlated, for example
 when part of a measurement error or a one-off shock spills into the next period. Each error is then `e[t] = eps[t] + theta * eps[t-1]`, where `eps[t]` is
 independent `Normal(0, observation_variance)` and `theta` lies in (-1, 1). The default,
-`observation_noise="iid"`, is the model above, and its draws are the same as before
-this option existed.
+`observation_noise="iid"`, is the model above.
 
 ```python
 import numpy as np
@@ -372,26 +371,15 @@ plus the seasonal effect, plus `theta * eps[T-1]` at the first step only, becaus
 part of the first error is already known given the draw. Intervals, cumulative paths,
 `ForecastDraws`, backtests and batches use these paths unchanged.
 
-The `"ma1"` sampler is different from the default one. It integrates the states out
+The `"ma1"` sampler integrates the states out, as the default one does,
 with a square-root Kalman filter on the state augmented by `eps`, which keeps its
 precision when some variances are many orders of magnitude below others (within the
 limits under "Precision limits" below), and updates the three variances and `theta` one
 at a time with slice steps on that marginal likelihood. Each retained draw then samples the terminal state and `eps[T-1]` jointly.
-`sampler_stats["sampler"]` names which ran. Every slice step runs the filter over the
-whole series several times, while the default's sweep is one pass of FFBS, whose cost
-grows faster with the period. Which is faster depends on the priors and the data as
-well as the period, because they set how many filter passes each slice step takes. These
-timings are for one setting only: series simulated with `theta` 0.4, priors
-`InverseGamma(2, 0.01)`, `(2, 0.001)` and `(2, 0.1)` on the three variances, the default
-`theta` prior, `initial_level_variance=10`, and 4 chains of 300 warmup and 500 draws
-(median of three fits, wall clock on a heavily shared machine, so rough). The MA(1) fit
-against the default took:
-
-| Period | 200 points | 1000 points |
-|---|---|---|
-| 4 | 0.77 s against 0.21 s | 3.82 s against 0.98 s |
-| 12 | 2.45 s against 2.23 s | 12.87 s against 11.21 s |
-| 24 | 4.39 s against 11.04 s | 25.55 s against 54.36 s |
+`sampler_stats["sampler"]` names which ran. The default does the same for its three
+variances with a smaller state. On series simulated with `theta` 0.4, at periods 4 and
+12 with 200 and 1000 points and period 24 with 200, the MA(1) fit took 1.3 to 1.5 times
+as long (median of three fits, wall clock on a heavily shared machine, so rough).
 
 `benchmarks/seasonal_ma1_validation.py` fits 24 simulated series (`theta` of -0.6, 0,
 0.4 and 0.8, 200 and 1000 points, three seeds, each series from its own random
@@ -402,9 +390,7 @@ at 0.00033 against a true 0.005; the benchmark did not separate prior pull from 
 causes. Mixing was slowest at `theta` -0.6, where `theta` and `observation_variance`
 had bulk ESS of 148 to 497 of 2000 draws and R-hat up to 1.032 and 1.028, enough to
 raise the fit's R-hat warning. At the other three values every parameter's R-hat was
-at most 1.010 and its bulk ESS at least 466. The same series fitted with `"iid"` gave
-level variance R-hat of 1.023 to 1.592 and seasonal variance R-hat of 1.069 to 1.483.
-Treat an R-hat warning on `theta` as real and run longer chains.
+at most 1.010 and its bulk ESS at least 466. Treat an R-hat warning on `theta` as real and run longer chains.
 
 The same script checks forecasts. With every parameter and the initial state drawn
 from the model's own prior, 600 series of 120 points, the pointwise 90% interval
@@ -1231,45 +1217,71 @@ folding, and localization: an improved R-hat for assessing convergence of MCMC",
 disintegrations in Hamiltonian Monte Carlo", arXiv:1604.00695.
 
 
-### Slow state-variance mixing
+### State-variance mixing
 
-Most Gibbs/FFBS forecasting samplers draw their state variances given sampled states,
-and several mix those variances slowly. `benchmarks/state_variance_mixing.py` fits each
+A Gibbs sampler that draws a variance given sampled states mixes slowly, because each
+nearly determines the other. Through 0.16.0 most of the forecasting samplers for
+Gaussian state-space models did that. They now update each variance with the states
+integrated out by a Kalman filter. `benchmarks/state_variance_mixing.py` fits each
 sampler to series simulated from its own model in five regimes at 200 and 1000 points,
-three data seeds each, with 4 chains, 300 warmup and 500 draws, and takes the worst
-R-hat over the seeds in each of the ten settings. A fit's own R-hat can pass by chance,
-so a sampler whose worst R-hat was above 1.01 in all ten settings carries a
-`known_limitation` record with status `"fail"` in every fit, and `flagged()` lists its
-cells. Check those variances with longer chains, then leave the record out with
-`flagged(ignore=["known_limitation"])`.
+three data seeds each, with 4 chains, 300 warmup and 500 draws. Each row gives, over
+those ten settings, the range of the worst R-hat over seeds and the smallest bulk ESS
+of any fit, out of 2000 draws. "Before" is the same run with the samplers this change
+replaced, which are those of 0.16.0; "same" marks the two models that already integrated
+their states out, whose draws did not change. The full output is in
+`benchmarks/results/2026-12-28-state-variance-mixing-before.txt` and `-after.txt`:
 
-| Fit | Worst R-hat over the ten settings | Record |
-|-----|-----------------------------------|--------|
-| `BayesianLocalLinearTrend` | level 1.001 to 1.008, slope 1.001 to 1.007, with the states integrated out (the earlier sampler, which sampled the states: level 1.062 to 2.056, slope 1.051 to 1.421) | no |
-| `BayesianLocalLinearTrend` with `exog` (a `BayesianRegressionFit`) | level 1.109 to 2.621, slope 1.057 to 1.757 | yes |
-| `StructuralModel` trend component | damping 1: level 1.063 to 2.587, slope 1.063 to 1.415; damping 0.9: level 1.080 to 2.387, slope 1.082 to 1.882 | yes, in the configuration measured: both state variances and the observation variance inferred, Gaussian observations, and damping from 0.9 to 1 |
-| `BayesianSeasonalLocalLevel` | level 1.011 to 1.282, seasonal 1.031 to 1.595 | yes |
-| `BayesianSeasonalLocalLevel` with `exog` | level 1.012 to 1.221, seasonal 1.034 to 1.423 | yes |
-| `BayesianSeasonalLocalLevel` with `observation_noise="ma1"`, simulated with `theta` 0.4 | level 1.000 to 1.006, seasonal 1.002 to 1.004, observation 1.001 to 1.005, `ma_coefficient` 1.002 to 1.009, with the states integrated out | no |
-| `BayesianLocalLevel` | process 1.004 to 1.171, above 1.01 in seven of its eight distinct settings | no |
+| Fit | Variance | Worst R-hat over the ten settings | Smallest bulk ESS | Before |
+|---|---|---|---|---|
+| BayesianLocalLevel | `process_variance` | 1.002 to 1.006 | 1308 | 1.004 to 1.171, ESS 18 |
+| BayesianLocalLevel with exog | `process_variance` | 1.001 to 1.004 | 1312 | 1.007 to 1.250, ESS 13 |
+| BayesianLocalLinearTrend | `level_variance` | 1.001 to 1.008 | 388 | same |
+| BayesianLocalLinearTrend | `slope_variance` | 1.001 to 1.007 | 474 | same |
+| BayesianLocalLinearTrend with exog | `level_variance` | 1.001 to 1.013 | 340 | 1.109 to 2.621, ESS 5 |
+| BayesianLocalLinearTrend with exog | `slope_variance` | 1.001 to 1.010 | 414 | 1.057 to 1.757, ESS 6 |
+| BayesianSeasonalLocalLevel | `level_variance` | 1.001 to 1.006 | 1188 | 1.011 to 1.282, ESS 11 |
+| BayesianSeasonalLocalLevel | `seasonal_variance` | 1.000 to 1.005 | 1421 | 1.031 to 1.595, ESS 7 |
+| BayesianSeasonalLocalLevel with exog | `level_variance` | 1.002 to 1.008 | 1105 | 1.012 to 1.221, ESS 17 |
+| BayesianSeasonalLocalLevel with exog | `seasonal_variance` | 1.000 to 1.008 | 1461 | 1.034 to 1.423, ESS 8 |
+| BayesianSeasonalLocalLevel, ma1 noise | `level_variance` | 1.000 to 1.006 | 960 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `seasonal_variance` | 1.002 to 1.004 | 1299 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `observation_variance` | 1.001 to 1.005 | 985 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `ma_coefficient` | 1.002 to 1.009 | 1145 | same |
+| BayesianHurdleLogNormal | `process_variance` | 1.002 to 1.005 | 1221 | 1.019 to 1.294, ESS 11 |
+| StructuralModel dynamic regression | `level.innovation[0]` | 1.001 to 1.005 | 707 | 1.027 to 1.270, ESS 11 |
+| StructuralModel dynamic regression | `x.innovation[0]` | 1.001 to 1.007 | 1105 | 1.154 to 1.544, ESS 7 |
+| StructuralModel level | `level.innovation[0]` | 1.003 to 1.006 | 1322 | 1.016 to 1.201, ESS 15 |
+| StructuralModel level and harmonics | `level.innovation[0]` | 1.002 to 1.005 | 746 | 1.024 to 1.239, ESS 15 |
+| StructuralModel level and harmonics | `season.innovation[0]` | 1.001 to 1.014 | 593 | 1.240 to 2.308, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[1]` | 1.000 to 1.012 | 564 | 1.211 to 2.505, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[2]` | 1.001 to 1.011 | 628 | 1.116 to 2.296, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[3]` | 1.000 to 1.009 | 582 | 1.144 to 2.575, ESS 5 |
+| StructuralModel trend | `trend.innovation[0]` | 1.002 to 1.012 | 340 | 1.063 to 2.587, ESS 5 |
+| StructuralModel trend | `trend.innovation[1]` | 1.001 to 1.009 | 385 | 1.063 to 1.415, ESS 9 |
+| StructuralModel trend, Student-t | `trend.innovation[0]` | 1.002 to 1.017 | 301 | 1.052 to 1.872, ESS 6 |
+| StructuralModel trend, Student-t | `trend.innovation[1]` | 1.001 to 1.010 | 384 | 1.086 to 1.764, ESS 6 |
+| StructuralModel trend, damping 0.9 | `trend.innovation[0]` | 1.002 to 1.017 | 350 | 1.080 to 2.387, ESS 5 |
+| StructuralModel trend, damping 0.9 | `trend.innovation[1]` | 1.002 to 1.016 | 425 | 1.082 to 1.882, ESS 6 |
 
-The local level has one state variance, so its balanced and near-zero second variance
-regimes simulate the same series and it has eight distinct settings, not ten. Its one
-setting at or below 1.01 is the near-zero observation variance regime at 200 points,
-where the data pin down the states. Its R-hat was 1.022 to 1.171 in the other seven, so
-read its ordinary R-hat and ESS warnings with that in mind. Samplers
-not in the table were not measured and carry no record; that includes `StructuralModel`
-level, seasonal and regression components, a trend component with a state or the
-observation variance fixed or with damping below 0.9, the Student-t structural sampler
-and the local level fitted with `exog`.
+At these 500 draws per chain the worst fits still miss this library's thresholds, an R-hat
+of 1.01 and an ESS of 400, and are flagged. The harmonics miss on R-hat, the plain
+`BayesianLocalLinearTrend` on ESS, and the other four trends on both. Give those more
+draws. The `warnings()` of a fit are still the check to read.
+
+Models outside the table can mix worse. Two components that explain the same variation,
+such as an autoregression with a coefficient near 0 beside the observation noise, can
+hold a chain at one way of dividing it when the priors are far from the data's scale;
+R-hat across chains shows this.
+
+The code `known_limitation` marks a fit whose sampler has a documented problem. No current
+sampler has one, but a `StructuralFit` saved by an earlier version with an inferred
+variance carries it when loaded, because its draws came from the old sampler: refit it.
 
 ```bash
 ./scripts/dev_pytest.sh -q tests/test_smoke.py  # builds the extension into .pybuild
 PYTHONPATH=.pybuild python -m benchmarks.state_variance_mixing
 ```
 
-The local-linear-trend rows reproduce the figures of the earlier
-`llt_variance_mixing` benchmark (commit `e9039d8`) exactly.
 ## `ParamRef` and `Expr` operators
 
 ```python

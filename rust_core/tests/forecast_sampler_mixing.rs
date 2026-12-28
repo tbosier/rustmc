@@ -128,14 +128,12 @@ fn drifting_coefficient(variances: [f64; 3], rng: &mut ChaCha8Rng) -> Vec<f64> {
 
 fn check(name: &str, regime: &str, report: &DiagnosticsReport, variances: usize) -> Vec<String> {
     let mut failures = Vec::new();
-    let checked: Vec<_> = report.params.iter().take(variances).collect();
-    assert!(
-        checked.len() == variances
-            && checked
-                .iter()
-                .all(|p| p.name.contains("variance") || p.name.contains("innovation")),
-        "the report must list {variances} variances first"
-    );
+    let checked: Vec<_> = report
+        .params
+        .iter()
+        .filter(|p| p.name.contains("variance") || p.name.contains("innovation"))
+        .collect();
+    assert_eq!(checked.len(), variances, "{name}: variances in the report");
     for p in checked {
         // Shown with --nocapture.
         println!(
@@ -351,8 +349,7 @@ fn hurdle_severity() {
             thinning: 1,
             seed: 15,
         };
-        // The payment probability comes first, then the two variances.
-        (fit_hurdle_lognormal(&y, &config).unwrap().diagnostics(), 3)
+        (fit_hurdle_lognormal(&y, &config).unwrap().diagnostics(), 2)
     });
 }
 

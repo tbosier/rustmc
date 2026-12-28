@@ -97,7 +97,7 @@ variances with the states integrated out for the Gaussian state-space models, ex
 independent conjugate draws for AR, block elliptical slice
 sampling for dynamic GLMs, and for runoff either exact conjugate
 draws or latent-count Gibbs, depending on whether every ultimate total is known.
-`sampler_stats` on a fit reports which one ran, and whether warmup applied.
+`sampler_stats["sampler"]` on a fit names the one that ran.
 
 What they share is narrower than "one engine" suggests. `diagnostics` is genuinely
 common: R-hat, ESS and MCSE are computed by the same code for every fit. The batch

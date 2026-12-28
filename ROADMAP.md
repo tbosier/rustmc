@@ -44,8 +44,8 @@ Gibbs and noncentered sampling before extending the approach.
 Learned scales for dynamic count and hurdle models can follow once the Gaussian path
 is dependable. Their current scales and pooling strengths are fixed inputs.
 
-The Gaussian state-space samplers no longer mix slowly on their variances. Each
-integrates the states out and slice-samples one variance given the others. An
+The Gaussian state-space samplers integrate the states out and slice-sample one variance
+given the others, which ended the slow mixing measured in 0.16.0. An
 interweaving (ASIS) update of the old trend sampler was tried first; on the twelve
 series of its mixing test it raised the level variance's bulk ESS only to 13 to 181, and
 it was not kept. The trends are slowest, in the balanced regime at 1000 points and with a
