@@ -36,13 +36,15 @@ def _cumulative(values: np.ndarray) -> np.ndarray:
 
 def _saved_label(label: Any) -> Any:
     """A series label as JSON holds it: tuples as lists, NumPy numbers as the equal Python ones."""
-    if isinstance(label, tuple):
-        return [_saved_label(part) for part in label]
-    # Not every NumPy scalar: a nanosecond datetime64's item() is a bare integer.
-    plain = label.item() if isinstance(label, np.generic) and label.dtype.kind in "biuf" else label
-    if plain is not None and not isinstance(plain, (str, int, float)):
-        raise TypeError(f"cannot save {label!r} as a series label; use strings, numbers or tuples of them")
-    return plain
+    def plain(part: Any) -> Any:
+        if isinstance(part, tuple):
+            return [plain(inner) for inner in part]
+        # Not every NumPy scalar: a nanosecond datetime64's item() is a bare integer.
+        value = part.item() if isinstance(part, np.generic) and part.dtype.kind in "biuf" else part
+        if value is None or isinstance(value, (str, int)) or (isinstance(value, float) and np.isfinite(value)):
+            return value
+        raise TypeError(f"cannot save {label!r} as a series label; use strings, finite numbers, None or tuples of them")
+    return plain(label)
 
 
 def _loaded_label(label: Any) -> Any:
@@ -82,7 +84,7 @@ class ForecastDraws:
     observation_samples: np.ndarray
     mean_samples: np.ndarray | None = None
     dates: tuple[str, ...] | None = None
-    series: tuple[str, ...] | None = None
+    series: tuple[Any, ...] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -110,7 +112,7 @@ class ForecastDraws:
         object.__setattr__(self, "metadata", dict(self.metadata))
 
     @classmethod
-    def from_result(cls, result: Any, *, dates: Sequence[Any] | None = None, series: Sequence[str] | None = None) -> ForecastDraws:
+    def from_result(cls, result: Any, *, dates: Sequence[Any] | None = None, series: Sequence[Any] | None = None) -> ForecastDraws:
         if isinstance(result, ForecastDraws):
             return cls(result.observation_samples, result.mean_samples,
                 result.dates if dates is None else tuple(dates),

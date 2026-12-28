@@ -1,5 +1,6 @@
 """Forecast workflow contracts: proper scores, temporal splits, paths and artifacts."""
 import datetime
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -150,6 +151,7 @@ def test_forecast_arithmetic_checks_range():
     [("east", np.int64(1)), ("east", np.int64(2))],
     [np.float32(0.1), np.float32(0.2)],
     [True, np.bool_(False)],
+    [None, ("east", None)],
 ])
 def test_series_labels_survive_save_and_load(tmp_path, series):
     forecast = r.ForecastDraws(np.ones((1, 3, 2, 4)), series=series)
@@ -157,6 +159,8 @@ def test_series_labels_survive_save_and_load(tmp_path, series):
     loaded = r.ForecastDraws.load(tmp_path / "forecast.npz")
     assert loaded.series == forecast.series
     assert {label: i for i, label in enumerate(loaded.series)} == {label: i for i, label in enumerate(series)}
+    assert [type(label) for label in loaded.series] == [
+        type(label.item() if isinstance(label, np.generic) else label) for label in series]
 
 
 def test_multiindex_labels_survive_save_and_load(tmp_path):
@@ -176,9 +180,12 @@ def test_a_tuple_labeled_forecast_saved_by_0_16_loads(tmp_path):
     assert r.ForecastDraws.load(path).series == (("east", 1), ("east", 2))
 
 
-@pytest.mark.parametrize("label", [np.datetime64("2026-01-01T00", "ns"), np.timedelta64(1, "ns"), datetime.date(2026, 1, 1)])
-def test_a_label_that_would_not_load_equal_is_refused_by_save(tmp_path, label):
+@pytest.mark.parametrize("label", [
+    np.datetime64("2026-01-01T00", "ns"), np.timedelta64(1, "ns"), datetime.date(2026, 1, 1), 1 + 2j,
+    float("nan"), float("inf"), np.float32("nan"), ("east", float("nan")), ("east", ("a", datetime.date(2026, 1, 1))),
+])
+def test_save_refuses_and_names_any_other_label(tmp_path, label):
     path = tmp_path / "forecast.npz"
-    with pytest.raises(TypeError, match="cannot save .* as a series label"):
+    with pytest.raises(TypeError, match=re.escape(f"cannot save {label!r} as a series label")):
         r.ForecastDraws(np.ones((1, 3, 1, 4)), series=[label]).save(path)
     assert not path.exists()

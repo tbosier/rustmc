@@ -293,8 +293,8 @@ incremental fixed-parameter filtering operation. Retain data securely if saving 
 generic and dynamic fits include training observations, while the structural artifact
 retains state and system information needed for forecasting. `ForecastDraws` archives
 contain samples and metadata without executable pickle objects. Series labels in an
-archive can be strings, numbers, or tuples of them such as the keys of a pandas
-`MultiIndex`; `save()` raises `TypeError` for any other label.
+archive can be strings, finite numbers, `None`, or tuples of them such as the keys of a
+pandas `MultiIndex`; `save()` raises `TypeError` for any other label.
 
 ## Custom models and independent batches
 

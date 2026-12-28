@@ -23,8 +23,10 @@ versioning while the public API is stabilized.
   pandas `MultiIndex`, and NumPy numbers. Before, tuples saved without an error and
   `load()` raised `TypeError: unhashable type: 'list'`, and `np.int64` labels failed in
   `save()`. The file format is unchanged, so files already saved with tuple labels now
-  load. A NumPy number loads as the equal Python number. A label the archive cannot
-  hold, such as a date, still raises `TypeError` in `save()`, now naming the label.
+  load. A NumPy integer, boolean or float of up to 64 bits loads as the equal Python
+  value. Any other label the archive cannot hold, such as a date or a NaN from a missing
+  `MultiIndex` key, raises `TypeError` in `save()`, which names the label. A NaN used to
+  raise `ValueError` there. The type annotations of `series` no longer require strings.
 
 ### Breaking changes
 
