@@ -27,6 +27,7 @@ pub mod hierarchical;
 pub mod hmc;
 pub mod hurdle;
 pub mod kernels;
+mod marginal_filter;
 pub mod mass_matrix;
 pub mod model;
 pub mod modeling;

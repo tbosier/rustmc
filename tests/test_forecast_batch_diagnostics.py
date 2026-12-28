@@ -205,7 +205,7 @@ def test_regression_batches_ragged_designs_priors_diagnostics_and_paths(rustmc_m
         assert "terminal_state[0]" in names
         assert "observation_variance" in names
         assert batch[cell].sampler_stats["divergences"] is None
-        assert "joint conjugate Gibbs" in batch[cell].summary()
+        assert "coefficients integrated out" in batch[cell].summary()
     future = [np.array([[1.], [1.1], [1.2]]), np.array([[1., 1.], [1., 1.1], [1., 1.2]])]
     forecast = batch.forecast(3, exog=future, seed=87, threads=2)
     reversed_forecast = reordered.forecast(3, exog=future[::-1], seed=87, threads=1)

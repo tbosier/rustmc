@@ -418,7 +418,7 @@ impl SeasonalMa1Filter {
 /// when the sum of squares is a normal number, where it is within a few units
 /// in the last place and much faster than `hypot`; `hypot` when a square would
 /// overflow or fall below the normal range, which tiny variances reach.
-fn radius(a: f64, b: f64) -> f64 {
+pub(crate) fn radius(a: f64, b: f64) -> f64 {
     let squares = a * a + b * b;
     if squares.is_normal() {
         squares.sqrt()

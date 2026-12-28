@@ -167,14 +167,14 @@ impl ForecastFit for PyHurdleFit {
         if self.posterior.positive_count == 0 {
             "independent_prior_and_beta"
         } else {
-            "gibbs_ffbs_hurdle_lognormal"
+            "gibbs_collapsed_hurdle_lognormal"
         }
     }
     fn summary_line(&self) -> String {
         if self.posterior.positive_count == 0 {
             "Sampler: independent Beta and truncated-prior severity draws (no positive observations)"
         } else {
-            "Sampler: Beta occurrence and conjugate truncated-variance Gibbs/FFBS severity"
+            "Sampler: Beta occurrence; severity by Gibbs over truncated variances with the level integrated out (slice steps)"
         }
         .into()
     }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
+from zlib import crc32
 
 import numpy as np
 
@@ -153,7 +154,9 @@ def naive_forecast(observations: Any, steps: int, *, period: int = 1, draws: int
     if residuals.shape[-1] == 0:
         raise ValueError("no observed seasonal differences")
     residuals = residuals - residuals.mean(axis=-1, keepdims=True)
-    rng = np.random.default_rng(seed)
+    # Keyed to the series as well, so that baselines of separate series at one
+    # seed do not resample the same positions.
+    rng = np.random.default_rng([seed, crc32(residuals.tobytes())])
     paths = np.empty((draws,) + point.shape)
     for h in range(steps):
         innovation = np.moveaxis(np.take(residuals, rng.integers(residuals.shape[-1], size=draws), axis=-1), -1, 0)

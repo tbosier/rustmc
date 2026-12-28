@@ -8,6 +8,7 @@ use crate::autodiff::Evaluator;
 use crate::data::{DataBinding, DataInputs};
 use crate::graph::{Graph, ObservationHead, ParamTransform};
 use crate::sampler::{check_request_size, SampleResult, MAX_RETAINED_VALUES};
+use crate::seeding::{posterior_seed, stream_seed, POSTERIOR_PREDICT_SEED_DOMAIN};
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -116,6 +117,14 @@ impl ModelFit {
         self.model.structure.with_binding(&self.binding)
     }
 
+    /// The stream predictions at `seed` draw from, keyed to this posterior so
+    /// that separate fits predicted at one seed do not share their noise.
+    fn predictive_rng(&self, seed: u64) -> ChaCha8Rng {
+        let first = self.raw.samples.first().and_then(|chain| chain.first());
+        let seed = posterior_seed(seed, first.into_iter().flatten().copied());
+        ChaCha8Rng::seed_from_u64(stream_seed(seed, POSTERIOR_PREDICT_SEED_DOMAIN))
+    }
+
     /// The unconstrained sampler position of one posterior draw.
     ///
     /// The stored exact position is preferred: a constrained value may have
@@ -193,8 +202,8 @@ impl ModelFit {
     /// Draws are taken chain-major; when `n_samples` asks for fewer than were
     /// sampled, that many are chosen without replacement and kept in
     /// chain-major order. `expected` returns each observation's mean instead
-    /// of a simulated value. The stream is keyed by `seed` alone, so a seeded
-    /// call reproduces exactly.
+    /// of a simulated value. The stream is keyed by `seed` and this
+    /// posterior, so a seeded call reproduces exactly.
     pub fn posterior_predictive(
         &self,
         graph: &Graph,
@@ -202,7 +211,7 @@ impl ModelFit {
         seed: u64,
         expected: bool,
     ) -> ModelResult<PredictiveDraws> {
-        let mut rng = predictive_rng(seed);
+        let mut rng = self.predictive_rng(seed);
         let all_draws: Vec<(usize, usize)> = self
             .raw
             .samples
@@ -232,7 +241,7 @@ impl ModelFit {
         seed: u64,
     ) -> ModelResult<(PredictiveDraws, Vec<usize>)> {
         let graph = self.prediction_graph(None, None)?;
-        let mut rng = predictive_rng(seed);
+        let mut rng = self.predictive_rng(seed);
         let (n_chains, n_draws) = (self.num_chains(), self.num_draws());
         let per_chain = match n_samples {
             Some(requested) if n_chains > 0 => (requested / n_chains).max(1).min(n_draws),
@@ -436,13 +445,6 @@ fn pointwise_log_likelihood(
         );
     }
     Ok(())
-}
-
-fn predictive_rng(seed: u64) -> ChaCha8Rng {
-    ChaCha8Rng::seed_from_u64(crate::seeding::stream_seed(
-        seed,
-        crate::seeding::POSTERIOR_PREDICT_SEED_DOMAIN,
-    ))
 }
 
 /// `n_samples` of `total_draws` indices without replacement, sorted; all of
