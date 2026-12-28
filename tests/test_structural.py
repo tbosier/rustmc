@@ -47,6 +47,23 @@ def test_composition_joint_paths_and_persistence():
         mc.StructuralFit.from_json(json.dumps(broken))
 
 
+def test_a_saved_fit_missing_a_chain_or_a_draw_is_refused():
+    V = mc.VarianceParameter
+    model = mc.StructuralModel([mc.StructuralComponent.level("level", V.inverse_gamma(3., .1), 0., 1.)], V.fixed(.2))
+    fit = model.fit([1., 2., 1.], chains=2, draws=6, warmup=2, seed=5)
+    for edit in (lambda chains: chains.pop(), lambda chains: [chain.pop() for chain in chains]):
+        artifact = json.loads(fit.to_json())
+        edit(artifact["posterior"]["chains"])
+        with pytest.raises(mc.InferenceError, match="records 2 x 6 draws"):
+            mc.StructuralFit.from_json(json.dumps(artifact))
+    # Version 2 did not record the counts, so it still loads.
+    artifact = json.loads(fit.to_json())
+    del artifact["chains"], artifact["draws"]
+    artifact["version"] = 2
+    restored = mc.StructuralFit.from_json(json.dumps(artifact))
+    assert restored.to_json() == fit.to_json()
+
+
 def test_structural_validates_priors_dimensions_and_optional_history():
     V, C = mc.VarianceParameter, mc.StructuralComponent
     with pytest.raises(ValueError):

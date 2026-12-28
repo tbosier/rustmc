@@ -19,6 +19,11 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- `StructuralFit.from_json()` refuses an artifact whose chains or draws differ in number
+  from what was saved. Before, one with a chain deleted loaded without an error and
+  forecast from the chains that were left. The counts are stored from version 3 of the
+  `rustmc.structural` format on, so a missing chain in an older artifact is still not
+  noticed.
 
 ### Breaking changes
 
@@ -194,10 +199,12 @@ forecast noise unless the caller passed a seed.
 - `forecast_scenarios()` without a seed takes the fit's `default_forecast_seed` as
   the base for its per-scenario seeds instead of 43. `ForecastSession.forecast()`
   passes through to its fit, so it changes the same way.
-- A `StructuralFit` is saved as version 2 of the `rustmc.structural` artifact, which
-  records the fit seed and which 0.16.0 and earlier cannot load. Version 1 artifacts
-  still load. They have no seed, so their forecasts without a seed keep the old
-  default of 43, and they are saved again as version 1.
+- A `StructuralFit` is saved as version 3 of the `rustmc.structural` artifact, which
+  records the fit seed and the numbers of chains and draws, and which 0.16.0 and
+  earlier cannot load. Version 1 artifacts still load. They have no seed, so their
+  forecasts without a seed keep the old default of 43, and they are saved again as
+  version 1. Version 2, which records the seed alone, was written only by development
+  builds; it still loads and is saved again as version 3.
 - A `DynamicGLMFit` artifact saved by 0.16.0 already records its fit seed, so once
   loaded it forecasts without a seed under the new rule, not with 43.
 - Rust struct literals of `structural::StructuralPosterior` need the new `seed`
