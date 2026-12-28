@@ -8,7 +8,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from .evaluation import _quantiles
+from .evaluation import _floats, _quantiles
 
 
 def _conditional_mean_samples(result: Any) -> np.ndarray | None:
@@ -40,7 +40,7 @@ class NamedDesign:
     features: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        values = np.array(self.values, dtype=float, copy=True)
+        values = _floats(self.values, "design").copy()
         names = tuple(self.features)
         if values.ndim not in (2, 3) or values.shape[-1] != len(names) or not np.isfinite(values).all():
             raise ValueError("design must be finite (..., time, feature) data matching feature names")
@@ -70,13 +70,13 @@ class ForecastDraws:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        observations = np.array(self.observation_samples, dtype=float, copy=True)
+        observations = _floats(self.observation_samples, "observation_samples").copy()
         if observations.ndim not in (3, 4) or any(d == 0 for d in observations.shape) or not np.isfinite(observations).all():
             raise ValueError("draws must be finite (chain, draw, [series,] horizon) arrays")
         observations.setflags(write=False)
         object.__setattr__(self, "observation_samples", observations)
         if self.mean_samples is not None:
-            means = np.array(self.mean_samples, dtype=float, copy=True)
+            means = _floats(self.mean_samples, "mean_samples").copy()
             if means.shape != observations.shape or not np.isfinite(means).all():
                 raise ValueError("conditional mean draws must match observation draws and be finite")
             means.setflags(write=False)
@@ -140,7 +140,7 @@ class ForecastDraws:
             raise ValueError("these series are the nodes of a reconciled hierarchy, which already "
                 "include their totals, so summing them counts each bottom series once per level; "
                 "use the total node's draws, or pass weights")
-        weight = np.ones(self.observation_samples.shape[2]) if weights is None else np.asarray(weights, dtype=float)
+        weight = np.ones(self.observation_samples.shape[2]) if weights is None else _floats(weights, "weights")
         if weight.shape != (self.observation_samples.shape[2],) or not np.isfinite(weight).all():
             raise ValueError("weights must contain one finite value per series")
         mean = None if self.mean_samples is None else np.einsum("cdsh,s->cdh", self.mean_samples, weight)
@@ -240,7 +240,7 @@ def forecast_scenarios(fit: Any, scenarios: Mapping[str, Any], *, probabilities:
         raise ValueError("scenarios must have nonempty string names")
     outputs = {}
     for label, design in scenarios.items():
-        values = design.values if isinstance(design, NamedDesign) else np.asarray(design, dtype=float)
+        values = design.values if isinstance(design, NamedDesign) else _floats(design, "scenario exog")
         if values.ndim not in (2, 3):
             raise ValueError("scenario exog must have time and feature axes")
         if isinstance(design, NamedDesign) and not isinstance(fit, ForecastSession):
@@ -264,10 +264,10 @@ class ForecastSession:
     def __init__(self, model: Any, observations: Any, *, exog: NamedDesign | Any = None,
         exposure: Any = None, fit_kwargs: Mapping[str, Any] | None = None):
         self.model = model
-        self.observations = np.array(observations, dtype=float, copy=True)
+        self.observations = _floats(observations, "observations").copy()
         self.features = exog.features if isinstance(exog, NamedDesign) else None
-        self.exog = None if exog is None else np.array(exog.values if isinstance(exog, NamedDesign) else exog, dtype=float, copy=True)
-        self.exposure = None if exposure is None else np.array(exposure, dtype=float, copy=True)
+        self.exog = None if exog is None else _floats(exog.values if isinstance(exog, NamedDesign) else exog, "exog").copy()
+        self.exposure = None if exposure is None else _floats(exposure, "exposure").copy()
         self.fit_kwargs = dict(fit_kwargs or {})
         if any(key in self.fit_kwargs for key in ("exog", "exposure")):
             raise ValueError("pass exog/exposure directly so the session retains them for updates")
@@ -282,7 +282,7 @@ class ForecastSession:
         return self.model.fit(observations, **options)
 
     def update(self, observations: Any, *, exog: NamedDesign | Any = None, exposure: Any = None, **fit_kwargs: Any) -> Any:
-        new_y = np.asarray(observations, dtype=float)
+        new_y = _floats(observations, "observations")
         if new_y.ndim != self.observations.ndim or new_y.shape[:-1] != self.observations.shape[:-1] or not new_y.shape[-1]:
             raise ValueError("new observations must preserve series dimensions and add time points")
         if (exog is None) != (self.exog is None) or (exposure is None) != (self.exposure is None):
@@ -290,7 +290,7 @@ class ForecastSession:
         new_x = self._future_design(exog)
         if new_x is not None and (new_x.shape[:-2] != new_y.shape[:-1] or new_x.shape[-2] != new_y.shape[-1]):
             raise ValueError("update design must align with new observations")
-        new_e = None if exposure is None else np.asarray(exposure, dtype=float)
+        new_e = None if exposure is None else _floats(exposure, "exposure")
         if new_e is not None and new_e.shape != new_y.shape:
             raise ValueError("update exposure must align with new observations")
         y = np.concatenate((self.observations, new_y), axis=-1)
@@ -309,7 +309,7 @@ class ForecastSession:
             if not isinstance(exog, NamedDesign):
                 raise ValueError("future exog must be NamedDesign to verify training feature identities")
             return exog.require_features(self.features)
-        return np.asarray(exog.values if isinstance(exog, NamedDesign) else exog, dtype=float)
+        return _floats(exog.values if isinstance(exog, NamedDesign) else exog, "exog")
 
     def forecast(self, steps: int, *, exog: Any = None, dates: Sequence[Any] | None = None, **kwargs: Any) -> ForecastDraws:
         if exog is not None:

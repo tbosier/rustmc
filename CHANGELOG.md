@@ -19,6 +19,14 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- Masked NumPy entries raise `ValueError` in the Python forecasting layer, as they
+  already did in a model's own `fit()` and `forecast()`. Before, the mask was dropped
+  and the hidden values were used as data. This covers the observations, `exog` and
+  `exposure` of `ForecastSession` and `backtest()`, `NamedDesign`,
+  `forecast_scenarios()`, `naive_forecast()`, `ForecastDraws` and its `aggregate()`
+  weights, and the arguments of `interval_score()`, `crps()`,
+  `weighted_interval_score()` and `score_forecast()`. A masked array with no entry
+  masked is still accepted. Fill missing observations with `.filled(np.nan)`.
 
 ### Breaking changes
 

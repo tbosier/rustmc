@@ -1350,7 +1350,9 @@ Forecasting models accept any real numeric array-like for observations, `exog` a
 priors: float or integer NumPy arrays in any memory layout, or lists. They follow the
 same exact-conversion rule as `ModelBuilder` data above, so boolean, complex, string
 and object arrays, masked entries, values float64 would round, ragged lists and the
-wrong number of dimensions raise a `ValueError` naming the argument.
+wrong number of dimensions raise a `ValueError` naming the argument. The Python layer
+around them (`ForecastSession`, `NamedDesign`, `ForecastDraws`, `backtest()`,
+`naive_forecast()` and the scores) refuses masked entries too.
 
 ## Result types
 
