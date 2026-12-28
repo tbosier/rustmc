@@ -27,6 +27,13 @@ def local_level():
                                  initial_mean=10.0, initial_variance=4.0)
 
 
+def local_linear_trend():
+    return mc.BayesianLocalLinearTrend(
+        level_variance_prior=IG(3.0, 0.24), slope_variance_prior=IG(3.0, 0.04),
+        observation_variance_prior=IG(3.0, 0.70), initial_level=10.0, initial_slope=0.0,
+        initial_level_variance=4.0, initial_slope_variance=1.0, initial_level_slope_covariance=0.0)
+
+
 def autoregression():
     return mc.BayesianAutoRegression(order=2, prior=mc.NormalInverseGammaPrior(np.zeros(3), np.eye(3) * 0.05, 2.5, 0.2))
 
@@ -45,10 +52,6 @@ def fits(seed):
         period=4, level_variance_prior=IG(3.0, 0.16), seasonal_variance_prior=IG(3.0, 0.08),
         observation_variance_prior=IG(3.0, 0.36), initial_level=10.0, initial_seasonal_effects=[0.0] * 4,
         initial_level_variance=4.0, initial_seasonal_variance=2.0)
-    trend = mc.BayesianLocalLinearTrend(
-        level_variance_prior=IG(3.0, 0.24), slope_variance_prior=IG(3.0, 0.04),
-        observation_variance_prior=IG(3.0, 0.70), initial_level=10.0, initial_slope=0.0,
-        initial_level_variance=4.0, initial_slope_variance=1.0, initial_level_slope_covariance=0.0)
     hurdle = mc.BayesianHurdleLogNormal(IG(4.0, 0.03), IG(4.0, 0.3), initial_log_level=0.0, initial_variance=0.2)
     hierarchical = mc.BayesianHierarchicalMean(group_variance_prior=IG(3.0, 2.0),
                                                program_variance_prior=IG(3.0, 2.0),
@@ -59,7 +62,7 @@ def fits(seed):
     built = {
         "local_level": (local_level().fit(y, seed=seed, **SMALL), {}),
         "seasonal": (seasonal.fit(y, seed=seed, **SMALL), {}),
-        "trend": (trend.fit(y, seed=seed, **SMALL), {}),
+        "trend": (local_linear_trend().fit(y, seed=seed, **SMALL), {}),
         "ar": (autoregression().fit(y, chains=2, draws=20, seed=seed), {}),
         "hurdle": (hurdle.fit(amounts, seed=seed, **SMALL), {}),
         "hierarchical": (hierarchical.fit([y[:15], y[15:]], [0, 1], seed=seed, **SMALL), {}),
@@ -151,8 +154,9 @@ def test_explicit_seeds_reproduce_the_draws_of_0_16_0():
     # Generated on unmodified main (0.16.0) from fits with seed 7:
     # `forecast(5, seed=1234)` and `forecast(5)`, whose seed was then 43. Each
     # entry is the first and last path, and the sum and sum of squares of the
-    # whole (chain, draw, step) array. This is a tripwire for two models; the
-    # pull request compared every forecasting fit bit for bit against 0.16.0.
+    # whole (chain, draw, step) array. These two models' samplers have not
+    # changed since; the other state-space samplers have, and their posterior
+    # draws with them.
     y = series()
     pinned = {
         "ar": (autoregression().fit(y, chains=2, draws=20, seed=7), {
@@ -162,13 +166,13 @@ def test_explicit_seeds_reproduce_the_draws_of_0_16_0():
             43: ([6.892016211437379, 8.165381568399855, 8.459536077298674, 9.247011165760517, 9.294057887922019],
                  [6.7575401171742335, 6.443333863241226, 5.876775202097862, 5.480815958877119, 4.926419452304839],
                  1415.901066059164, 10656.754194058922)}),
-        "local_level": (local_level().fit(y, seed=7, **SMALL), {
-            1234: ([5.46145048656795, 4.764989043635614, 4.797819192207966, 5.053562510781275, 3.611268248810709],
-                   [8.703856076090986, 7.554915394016223, 7.832262632021574, 8.567090551574758, 8.428312954625172],
-                   1289.7708588736348, 8707.934225692861),
-            43: ([6.9783653784374655, 8.74612635517087, 6.464532377835929, 8.990723579311858, 9.812847960734416],
-                 [6.849451674399648, 5.645224085497065, 4.505001534017391, 5.085434407078898, 5.258969255565705],
-                 1266.3643139949163, 8406.764046929376)}),
+        "trend": (local_linear_trend().fit(y, seed=7, **SMALL), {
+            1234: ([4.977723416967556, 5.182318574955954, 5.528092349771971, 4.476277617228116, 4.076280156628227],
+                   [6.24752304011496, 5.6880094846871865, 4.418592332990955, 3.31334686318245, 4.01638547735882],
+                   1154.977645246584, 7249.784248300617),
+            43: ([5.241657596302985, 5.311714276429204, 4.718097097159583, 4.166579621175071, 3.834844232853778],
+                 [4.797947332636094, 4.306701779656284, 5.1426129321015335, 5.413546285807597, 5.614420202165787],
+                 1158.7441075467, 7555.124961420164)}),
     }
     for name, (fit, by_seed) in pinned.items():
         for seed, (first, last, total, squares) in by_seed.items():

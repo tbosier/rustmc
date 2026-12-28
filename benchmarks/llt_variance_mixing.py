@@ -11,9 +11,9 @@ Prints its configuration and seeds, then:
 2. posterior summaries from long runs on one short series, beside posterior means
    computed by quadrature with the general Kalman filter, for checking that a build
    samples the intended posterior; run the script under two builds to compare them;
-3. with ``--other-models``, the same mixing numbers for the forecasting samplers that
-   still update their state variances from sampled states: local level, seasonal
-   local level, a ``StructuralModel`` trend, and the trend fitted with ``exog``.
+3. with ``--other-models``, the same mixing numbers for four other samplers: local
+   level, seasonal local level, a ``StructuralModel`` trend, and the trend fitted with
+   ``exog``.
 
 To compare builds, run the script once against each: for example against a wheel of
 the previous revision on ``PYTHONPATH`` and against this one. Seconds depend on the

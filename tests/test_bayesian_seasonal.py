@@ -347,7 +347,8 @@ def test_ma1_fit_reports_the_coefficient_everywhere(rustmc_module):
     assert not any(w["code"] == "known_limitation" for w in fit.warnings())
     # The independent-noise fit keeps its own sampler name and limitation.
     iid = make_model(rmc).fit(y, chains=2, draws=60, warmup=40, seed=17)
-    assert iid.sampler_stats["sampler"] == "conjugate Gibbs/FFBS"
+    assert iid.sampler_stats["sampler"] == (
+        "Gibbs over variances with states integrated out (slice steps)")
     assert "ma_coefficient" not in iid.get_samples_2d()
 
 
@@ -397,10 +398,9 @@ def test_ma1_batch_cells_are_ma1_fits(rustmc_module):
         assert "ma_coefficient" in batch[cell].get_samples_2d()
         assert not any(w["code"] == "known_limitation" for w in warnings[cell])
 
-    # The batch size guard charges the MA(1) filter one square root of the
-    # augmented covariance per chain, not the dense smoother buffers over the
-    # history that FFBS needs. Those put this weekly cell over the limit
-    # although the single fit runs.
+    # The batch size guard charges a chain for its filter's square roots, not
+    # for dense smoother buffers over the history. Those would put this weekly
+    # cell over the limit although the single fit runs.
     rmc = rustmc_module
     y = np.sin(np.arange(300) * 2 * np.pi / 52)
     weekly = rmc.BayesianSeasonalLocalLevel(52, rmc.InverseGammaPrior(3.0, 0.1),
@@ -409,6 +409,15 @@ def test_ma1_batch_cells_are_ma1_fits(rustmc_module):
                                             observation_noise="ma1")
     batch = weekly.fit_batch([y], ids=["weekly"], chains=4, draws=1, warmup=1, seed=1)
     assert batch["weekly"].observation_noise == "ma1"
+    # With independent noise too, and with a covariate, up to 0.16.0 refused.
+    weekly = rmc.BayesianSeasonalLocalLevel(52, rmc.InverseGammaPrior(3.0, 0.1),
+                                            rmc.InverseGammaPrior(3.0, 0.01),
+                                            rmc.InverseGammaPrior(3.0, 0.3))
+    batch = weekly.fit_batch(
+        [y, y], ids=["plain", "exog"], exog=[None, np.ones((300, 1))],
+        coefficient_priors=[None, rmc.GaussianCoefficientPrior([0.0], [[1.0]])],
+        chains=4, draws=1, warmup=1, seed=1)
+    assert list(batch.ids) == ["plain", "exog"] and not batch.errors
 
     # Nor eight such square roots: at period 900, four chains hold four
     # 902 by 902 factors, 3,254,416 values, and eight per chain would be

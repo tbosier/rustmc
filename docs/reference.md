@@ -227,10 +227,10 @@ x[t] = x[t-1] + Normal(0, process_variance)
 y[t] = x[t] + Normal(0, observation_variance)
 ```
 
-It uses joint forward-filtering/backward-sampling state draws and conjugate Gibbs
-updates for the variances, following the FFBS/data-augmentation approach described by
-[Frühwirth-Schnatter (1994)](https://doi.org/10.1111/j.1467-9892.1994.tb00184.x)
-and [Carter and Kohn (1994)](https://doi.org/10.1093/biomet/81.3.541).
+Each sweep updates the two variances one at a time with a slice step
+([Neal, 2003](https://doi.org/10.1214/aos/1056562461)) on that variance's conditional
+given the other, with the level integrated out by a Kalman filter. A retained draw then
+samples the terminal level from its filtered distribution.
 
 Priors are deliberately explicit because variance scales depend on the units of the
 series:
@@ -274,8 +274,9 @@ than treating it as an analytic posterior.
 ## Bayesian seasonal local-level forecasting
 
 `BayesianSeasonalLocalLevel` adds one stochastic sum-to-zero dummy-seasonal component
-to a stochastic local level. It jointly samples latent states with multivariate FFBS and
-updates level, seasonal, and observation variances from explicit inverse-gamma priors.
+to a stochastic local level. The level, seasonal, and observation variances have explicit
+inverse-gamma priors. Each takes one slice step per sweep with the latent states
+integrated out, and a retained draw then samples the terminal state jointly.
 
 ```python
 model = rmc.BayesianSeasonalLocalLevel(
@@ -534,11 +535,10 @@ in each setting, over the three variances, is 388 to 1538. A fit takes about twi
 mixes least well in the balanced regime at 1000 points and when the observation
 variance is near zero, where its smallest bulk ESS is 388 to 479.
 
-`fit(..., exog=X)` does not use this sampler. It uses the joint regression sampler,
-which still draws the variances given sampled states and mixes as slowly as the old
-one, so its fits carry a `known_limitation` record (see
-[slow state-variance mixing](#slow-state-variance-mixing)). `benchmarks/llt_variance_mixing.py` reproduces these
-numbers.
+`fit(..., exog=X)` uses the joint regression sampler, which updates the variances the
+same way with the coefficients integrated out as well (see
+[state-variance mixing](#state-variance-mixing)). `benchmarks/llt_variance_mixing.py`
+reproduces these numbers.
 
 ## Bayesian autoregression AR(p)
 
@@ -1159,7 +1159,7 @@ list means every check ran and passed.
 | `divergences` | any draw transition diverged (more than 0) | Stan's divergence check |
 | `e_bfmi` | a chain's E-BFMI is below 0.3 | Betancourt (2016); 0.3 is where Stan and ArviZ warn |
 | `tree_depth_saturation` | any draw transition's NUTS tree reached `max_tree_depth` (more than 0) | Stan's tree-depth check |
-| `known_limitation` | always, for a sampler listed under [slow state-variance mixing](#slow-state-variance-mixing) | R-hat 1.01, which those samplers exceed in every setting measured |
+| `known_limitation` | a sampler with a documented problem that its diagnostics may not show; no current sampler reports it (see [state-variance mixing](#state-variance-mixing)) | none |
 
 A parameter whose draws are finite but do not vary has no R-hat or ESS. A model
 declares the quantities it can hold constant: a `StructuralModel` variance set with
@@ -1208,8 +1208,8 @@ name. HMC fits, and fits restored from an artifact older than version 4, report
 `BatchFit.flagged(ignore=None)` and `ForecastBatchFit.flagged(ignore=None)` return the
 IDs of the successful cells with at least one `"fail"` record, in batch order. Failed
 cells are not listed: they have no fit, and their errors are in `errors`. `ignore`
-takes codes to leave out, for example `ignore=["known_limitation"]` once
-local-linear-trend cells have been checked; an unknown code raises `ValueError`.
+takes codes to leave out, for example `ignore=["ess_tail"]`; an unknown code raises
+`ValueError`.
 `ForecastBatchFit.warnings()` maps each ID to its list of records, or to `None` for a
 failed cell, as `diagnostics()` does.
 

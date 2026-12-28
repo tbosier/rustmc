@@ -418,13 +418,16 @@ The Gaussian partial-pooling case uses noncentered effects. Centered funnel and
 centered eight-schools cases remain negative controls: poor recovery must produce a
 diagnostic signal. None of these checks establishes calibration under misspecification.
 
-## Exact posteriors for three Gibbs samplers
+## Exact posteriors for the Gaussian forecasting samplers
 
-The local level, the seasonal local level and the Gaussian hierarchical mean are each
+The local level, the seasonal local level, the local linear trend with a covariate, two
+structural models, the hurdle's severity and the Gaussian hierarchical mean are each
 checked against moments of their exact joint posterior, by a unit test in each
-sampler's module using `rust_core/src/exact_reference.rs`. Given its variances, each
-model is a sum of independent normal terms, so the observations' covariance is written
-from the model's definition, without the filter, FFBS or Gibbs conditionals the
+sampler's module using `rust_core/src/exact_reference.rs`. The structural models are a
+damped trend beside a drifting coefficient, fitted with and without stored states, and a
+level beside a harmonic whose two variances have different priors. Given its variances,
+each model is a sum of independent normal terms, so the observations' covariance is
+written from the model's definition, without the filter or Gibbs conditionals the
 samplers use. A trapezoid rule over a grid of log variances, weighted by the
 inverse-gamma priors, gives the moments of the variances and, by Gaussian
 conditioning, of the latent means: the terminal level or state, and the hierarchy's
@@ -439,8 +442,8 @@ not a bound on its error. Separate unit tests check the integration against a
 conjugate variance's closed form and the conditioning against a normal update, both to
 1e-9 or better, and check that a grid too coarse or too narrow is refused.
 
-Each test fits 4 chains of 25,000 draws on a short series or ragged collection with
-missing values. It compares each quantity's mean and variance, the covariance of every
+Each test fits 4 chains of 25,000 draws (12,000 where a fit stores its states) on a short
+series or ragged collection with missing values. It compares each quantity's mean and variance, the covariance of every
 pair, and each variance times each latent's squared deviation, where a hierarchy's
 dependence between a spread and the means it governs shows: 11, 47 and 152 comparisons
 in the three tests. Each estimate must lie within a tolerance, below, in Monte Carlo
@@ -483,11 +486,13 @@ posterior, not how fast it mixes on long series. The hierarchy's test integrates
 2.1 million grid points; the three tests together took 16 seconds in a release build on
 a 12-core Ryzen 9 5900X. CI runs them on Linux only.
 
-## Known limitation: forecasting samplers' mixing
+## Forecasting samplers' mixing
 
-None of these gates covers the forecasting samplers' mixing. Several Gibbs/FFBS
-samplers mix their state variances slowly, including the local linear trend fitted
-with `exog`; the plain local linear trend integrates its states out and does not.
-`benchmarks/state_variance_mixing.py` measures them, and the reference's
-[slow state-variance mixing](reference.md#slow-state-variance-mixing) section lists
-which fits carry a `known_limitation` record.
+`rust_core/tests/forecast_sampler_mixing.rs` fits every Gaussian state-space sampler to
+simulated series of 200 points in two signal-to-noise regimes, with 4 chains of 1,000
+draws, and requires an R-hat below 1.02 and a bulk and tail ESS of at least 400 for every
+variance. The samplers of 0.16.0, which drew each variance given sampled states, fail all
+eleven of its tests, with a smallest bulk ESS of 7 to 258 per fitted series.
+`benchmarks/state_variance_mixing.py` covers more regimes and longer series, and the
+reference's [state-variance mixing](reference.md#state-variance-mixing) section lists its
+results.

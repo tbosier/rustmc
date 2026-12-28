@@ -225,7 +225,7 @@ def main():
             print(f"{description}: failed only on the ESS floor or a control, not a moment:\n"
                   f"{output[-3000:]}")
             return 1
-        print(f"{'ESCAPED' if passed else 'caught '}  {description}: {worst_miss(output)}")
+        print(f"{'ESCAPED' if passed else 'caught '}  {description}: {worst_miss(output)}", flush=True)
         if passed:
             escaped.append(description)
     if escaped:

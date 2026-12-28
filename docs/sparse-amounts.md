@@ -55,16 +55,17 @@ all variance settings are on the natural-log scale.
 
 Finite bounds ensure finite predictive amount moments over a finite horizon. Without
 bounds, inverse-gamma log-variance mixtures have infinite positive raw moments even
-after finite data. The exact conditional sampler rejects variance proposals above
-the bounds and reports an error if too little conditional mass falls below a bound.
-It never clips variance draws, discards inconvenient posterior draws, or converts an
-overflowing payment to zero. Very large log levels/horizons can still overflow machine
+after finite data. The sampler gives variances above the bounds zero density. When the
+data favor a variance above its bound, the draws pile up just below it, so look at them
+before trusting a tight bound. The sampler never clips variance draws, discards
+inconvenient posterior draws, or converts an overflowing payment to zero. Very large log levels/horizons can still overflow machine
 arithmetic and are reported as inference failures.
 
 Occurrence probability is static, with posterior
 `Beta(alpha + positive_count, beta + observed_zero_count)`. Occurrence and positive
-severity have independent priors and factorized likelihoods. Severity is sampled by
-Gaussian FFBS and truncated inverse-gamma Gibbs updates. On zero months severity
+severity have independent priors and factorized likelihoods. The two severity variances
+are updated by slice steps under their truncated priors with the log level integrated
+out, and a retained draw then samples the terminal log level. On zero months severity
 continues to evolve, but receives no amount observation. Missing months also give
 no occurrence observation. All-zero histories use independent prior severity draws;
 `fit.severity_informed_by_data` and sampler metadata make that distinction explicit.
@@ -97,7 +98,7 @@ term, so it differs from a normal density evaluated at `log(y)`. Probabilities o
 exactly 0 or 1 are accepted and return `-inf` for the contradicted outcome rather than
 raising. This release exposes a specialized
 dynamic fitted model; it does not add a new generic graph-builder likelihood or claim
-that arbitrary non-Gaussian observations can use the Gaussian FFBS kernel.
+that arbitrary non-Gaussian observations can use the Gaussian state-space kernel.
 
 The occurrence process has no calendar covariates or time dependence in this model.
 The positive severity component has a local level, without exogenous features or

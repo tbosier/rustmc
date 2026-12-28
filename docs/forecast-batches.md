@@ -95,7 +95,7 @@ reports cover learned variances and retained terminal states. Seasonal reports i
 **every** terminal seasonal state coordinate; AR reports cover all coefficients and
 innovation variance. Historical latent states are not retained by these models.
 
-Gibbs/FFBS and exact conjugate sampling have no Hamiltonian divergences or Metropolis
+Slice-within-Gibbs and exact conjugate sampling have no Hamiltonian divergences or Metropolis
 acceptance rate: both statistics are `None`. `numerical_failures=0` describes a successful
 fit; numerical failures terminate the affected cell and appear separately in batch
 errors. Nonfinite traces, parameters whose draws never move, and chains of fewer than
@@ -118,8 +118,8 @@ include every coefficient, variance, and terminal structural state coordinate.
 
 Batch calls reject more than 25,000,000 retained scalar values (approximately 200 MB
 of raw float storage, excluding containers), using conservative component counts.
-Each cell also checks a conservative dense FFBS workspace estimate against this
-limit. Oversized individual cells produce collected errors; a combined retained
+Each cell also checks its sampler's workspace against this limit: two square matrices
+of the state dimension per chain, and for regressions one design row per time step. Oversized individual cells produce collected errors; a combined retained
 budget overflow is a batch-level error. Checked products reject counts/horizons
 that would otherwise overflow allocation sizes. These are allocation guards, not
 an exact peak-RSS guarantee. Use smaller caller-managed batches to retain larger

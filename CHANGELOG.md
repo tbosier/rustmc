@@ -8,6 +8,33 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- The forecasting samplers for Gaussian state-space models mix their variances. Every one
+  but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
+  variance given a sampled state path, which nearly determines it, so chains barely moved
+  and variance estimates and forecast intervals depended on the seed. They now update each
+  variance by a slice step with the states integrated out by a Kalman filter. In
+  `benchmarks/state_variance_mixing.py` (ten settings per model, 4 chains of 500 draws)
+  the worst R-hat of a state variance fell from 2.62 to 1.017, and the smallest bulk ESS
+  rose from 5 to 301 of 2000 draws. This covers `BayesianLocalLevel`,
+  `BayesianSeasonalLocalLevel`, any of the three models with `exog`,
+  `BayesianHurdleLogNormal` and `StructuralModel` with Gaussian or Student-t errors. **Only
+  the trends and the seasonal model used to warn about this, so refit any model listed here
+  whose fit reported a high R-hat or low ESS.** Consequences:
+  - Seeded draws change for all of these fits.
+  - No fit carries a `known_limitation` record any more. The code stays valid in
+    `flagged(ignore=...)`. A fit saved by an earlier version loads without the record too,
+    and its R-hat and ESS warnings still describe its draws.
+  - `sampler_stats["sampler"]` names the new samplers:
+    `"Gibbs over variances with states integrated out (slice steps)"`, the same with
+    `"states and coefficients"` for `exog` fits, `"gibbs_collapsed_structural"`,
+    `"gibbs_collapsed_student_t"` and `"gibbs_collapsed_hurdle_lognormal"`.
+  - A structural fit with several inferred harmonic variances takes longer per draw, by
+    about TIMES in our timings. The other fits take SIMILAR.
+  - A hurdle fit whose data push a variance against its cap no longer stops with a
+    "rejection exhausted" error; its draws pile up below the cap.
+- `fit_batch` no longer refuses long or strongly seasonal series that `fit` accepts. Its
+  size guard charged each cell for a state path that no sampler keeps, so a weekly
+  seasonal model with 300 observations was over the limit.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
