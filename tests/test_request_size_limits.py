@@ -49,14 +49,16 @@ def test_oversized_prediction_raises():
 
 
 # Without its guard each call below aborts, panics, never returns, or fills
-# memory first, so it runs in a child with a time limit and a memory cap.
+# memory first, so it runs in a child with a time limit and, where the system
+# can set one, a memory cap. A call that could fill memory is skipped without it.
 CHILD = """
 import numpy as np, rustmc as r
 try:
     import resource
     resource.setrlimit(resource.RLIMIT_AS, (2**33, 2**33))
 except (ImportError, OSError, ValueError):
-    pass
+    if FILLS_MEMORY:
+        raise SystemExit("no memory cap")
 ig = r.InverseGammaPrior(3.0, 1.0)
 y = [1.0, 2.0, 3.0, 2.0, 1.0, 2.5, 3.0, 2.0]
 V = r.VarianceParameter
@@ -76,19 +78,21 @@ except ValueError as error:
 """
 
 
-def refusal(call):
+def refusal(call, fills_memory=False):
     """The type and message of the ValueError that `call` raises in a child."""
-    done = subprocess.run([sys.executable, "-c", CHILD.replace("CALL", call)],
-                          capture_output=True, text=True, timeout=60)
+    script = CHILD.replace("CALL", call).replace("FILLS_MEMORY", str(fills_memory))
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    if done.stderr.strip() == "no memory cap":
+        pytest.skip("this system cannot cap the memory of the child process")
     assert done.returncode == 0, done.stderr[-2000:]
     return done.stdout
 
 
 @pytest.mark.parametrize("period", ["10**13", "2**62", "2**63"])
 def test_oversized_seasonal_periods_raise(period):
-    message = refusal(f"r.BayesianSeasonalLocalLevel({period}, ig, ig, ig)")
+    message = refusal(f"r.BayesianSeasonalLocalLevel({period}, ig, ig, ig)", fills_memory=True)
     assert message.startswith("InferenceError") and "safety limit" in message
-    message = refusal(f"r.LinearGaussianStateSpace.seasonal_local_level({period}, 1.0, 1.0, 1.0)")
+    message = refusal(f"r.LinearGaussianStateSpace.seasonal_local_level({period}, 1.0, 1.0, 1.0)", fills_memory=True)
     assert message.startswith("StateSpaceError") and "safety limit" in message
 
 
@@ -98,7 +102,7 @@ def test_oversized_seasonal_periods_raise(period):
     "r.sample_prior_predictive(vector_model(10**13).build(), {'x': np.ones((8, 1)), 'y': y}, 3)",
 ])
 def test_oversized_vector_priors_raise(use):
-    assert "safety limit" in refusal(use)
+    assert "safety limit" in refusal(use, fills_memory=True)
 
 
 SCHEDULED = {
@@ -126,10 +130,38 @@ def test_schedules_that_cannot_finish_raise(sampler, option):
     assert "safety limit" in refusal(SCHEDULED[sampler].format(option))
 
 
-def test_the_schedule_limit_counts_only_a_warmup_that_runs():
-    # Known totals are sampled exactly, and docs/runoff.md says warmup is ignored.
-    assert refusal("fit(r.DirichletMultinomialRunoff([1.0, 1.0]), np.array([[1.0, np.nan]]), "
-                   "[0], 0, [3], warmup=10**13)") == ""
+@pytest.mark.parametrize("sampler", ["local_level", "dynamic_poisson", "runoff"])
+def test_the_schedule_limit_is_over_all_chains(sampler):
+    # Each chain alone is under the limit of 25 million.
+    assert "safety limit" in refusal(SCHEDULED[sampler].format("chains=5, warmup=5_000_000"))
+
+
+RUNOFF_KNOWN = ("fit(r.DirichletMultinomialRunoff([1.0, 1.0]), np.array([[1.0, np.nan]]), [0], 0, [3], {})")
+ALL_ZERO = "fit(r.BayesianHurdleLogNormal(ig, ig), [0.0, np.nan, 0.0], {})"
+
+
+@pytest.mark.parametrize("call", [
+    # Both are sampled exactly, one iteration per draw. docs/runoff.md says warmup is ignored.
+    RUNOFF_KNOWN.format("warmup=10**13"),
+    ALL_ZERO.format("warmup=10**13"),
+    ALL_ZERO.format("thin=10**13"),
+    "r.BayesianHurdleLogNormal(ig, ig).fit_batch([[0.0, 0.0]], ['a'], chains=1, draws=5, warmup=10**13)",
+])
+def test_the_schedule_limit_counts_only_iterations_that_run(call):
+    assert refusal(call) == ""
+
+
+def test_the_schedule_limit_is_a_cell_error_when_a_batch_collects():
+    prior = r.InverseGammaPrior(3.0, 1.0)
+    batch = r.BayesianLocalLevel(prior, prior).fit_batch(
+        [[1.0, 2.0, 3.0]], ["a"], chains=1, draws=5, warmup=10**13, errors="collect")
+    assert "safety limit" in str(batch.errors["a"])
+
+
+def test_oversized_leapfrog_counts_raise():
+    message = refusal("vector_model(1).compile().sample({'x': np.ones((8, 1)), 'y': y}, chains=1, draws=1, warmup=1, "
+                      "sampler='hmc', step_size=1e-9, num_leapfrog_steps=10**13, show_progress=False)")
+    assert "num_leapfrog_steps must be between 1 and 25 million" in message
 
 
 def test_the_schedule_limit_does_not_apply_to_saved_fits():

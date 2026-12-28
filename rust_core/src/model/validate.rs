@@ -10,26 +10,30 @@ use super::*;
 
 /// Refuse a definition that declares more than [`MAX_MATERIALIZED_VALUES`]
 /// parameters. Compiling allocates a name for each and the template data a
-/// column for each, so this runs before both.
-pub(super) fn validate_parameter_count(spec: &ModelSpec) -> ModelResult<()> {
+/// column for each, so this runs before both. `widths` holds the scalar priors
+/// a matrix widens to one parameter per column, once the matrices are known.
+pub(super) fn validate_parameter_count(
+    spec: &ModelSpec,
+    widths: &HashMap<String, usize>,
+) -> ModelResult<()> {
     let count = spec.priors.iter().fold(0usize, |total, prior| {
         total.saturating_add(match prior {
             PriorSpec::VectorNormal { n, .. } => *n,
-            _ => 1,
+            _ => widths.get(prior_name(prior)).copied().unwrap_or(1),
         })
     });
     check_request_size(
         "the model's parameters",
         &[count],
         MAX_MATERIALIZED_VALUES,
-        "reduce the length of its vector priors",
+        "shorten its vector priors or narrow the matrices they multiply",
     )
     .map_err(ModelError::invalid)?;
     Ok(())
 }
 
 pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)> {
-    validate_parameter_count(spec)?;
+    validate_parameter_count(spec, &HashMap::new())?;
     let mut one_d = spec.bound_data_1d.clone();
     let mut two_d = spec.bound_data_2d.clone();
     let vector_sizes: HashMap<&str, usize> = spec

@@ -177,9 +177,15 @@ variance priors can materially influence singleton programs and weakly populated
 
 A forecasting fit is limited to 25 million iterations over all of its chains, where each
 chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
-sampling starts. `sample()`, `CompiledModel.sample()` and the graph-model batch calls
-have the same limit on `chains * (warmup + draws)` and raise `ValueError`. A model may
-declare at most 25 million parameters, counting each element of a vector prior.
+sampling starts. `fit_batch` applies the limit to each cell; with `errors="collect"` the
+error is in the batch's `.errors` instead of being raised. A fit that is sampled exactly
+runs neither its warmup nor its thinned iterations, so they do not count: this is the
+case for a runoff fit with every total known and a hurdle fit with no positive amount.
+
+`sample()`, `CompiledModel.sample()` and the graph-model batch calls have the same limit
+on `chains * (warmup + draws)` and raise `ValueError`. An HMC transition can take at most
+25 million leapfrog steps. A model may have at most 25 million parameters, counting each
+element of a vector prior and each column of a matrix that multiplies a scalar one.
 
 ## Forecast seeds
 

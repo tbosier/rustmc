@@ -380,6 +380,7 @@ pub fn compile(
     validate_model_references(&model_spec.priors, &model_spec.likelihoods)?;
 
     let auto_vector_params = collect_matvec_params(model_spec, matrix_map)?;
+    validate_parameter_count(model_spec, &auto_vector_params)?;
 
     for prior in &model_spec.priors {
         build_prior_into_graph(
@@ -876,7 +877,7 @@ fn build_mu_expr(
 }
 
 pub(super) fn validate_definition(spec: &ModelSpec) -> ModelResult<()> {
-    validate_parameter_count(spec)?;
+    validate_parameter_count(spec, &HashMap::new())?;
     let positive_hyper = |hp: &HyperParam| -> ModelResult<()> {
         if let HyperParam::Const(v) = hp {
             validate_positive_finite("prior scale/rate", *v)?;

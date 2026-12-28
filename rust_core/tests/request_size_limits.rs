@@ -162,3 +162,24 @@ fn oversized_predictions_are_refused() {
     let prediction = fit.predict(DataInputs::default(), sizes, 1, false).unwrap();
     assert_eq!(prediction["obs"][1][19].len(), 5);
 }
+
+/// `beta @ "x"` turns a scalar normal prior into one parameter per column, so
+/// the model's size is only known once the matrix is.
+#[test]
+fn priors_widened_by_a_matrix_count_toward_the_parameter_limit() {
+    let product = |k: usize| serde_json::json!({"MatVec": {"param_name": format!("b{k}"), "data_key": format!("x{k}")}});
+    let prior = |k: usize| serde_json::json!({"Normal": {"name": format!("b{k}"), "mu": {"Const": 0.0}, "sigma": {"Const": 1.0}}});
+    let definition: ModelSpec = serde_json::from_value(serde_json::json!({
+        "dimensions": {}, "potentials": [], "likelihoods": [],
+        "priors": [prior(0), prior(1)],
+        "deterministics": [["m0", product(0)], ["m1", product(1)]]
+    }))
+    .unwrap();
+    let matrices = |columns: usize| {
+        HashMap::from([0, 1].map(|k| (format!("x{k}"), (vec![1.0; columns], 1, columns))))
+    };
+    let compiled = compile(&definition, &HashMap::new(), &matrices(3)).unwrap();
+    assert_eq!(compiled.graph.param_count, 6);
+    // Two of these fit under the limit of 25 million one at a time.
+    assert_refused(compile(&definition, &HashMap::new(), &matrices(12_500_001)).map(|_| ()));
+}
