@@ -19,6 +19,12 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- `ForecastDraws.save()` and `load()` keep tuple series labels, such as the keys of a
+  pandas `MultiIndex`, and NumPy numbers. Before, tuples saved without an error and
+  `load()` raised `TypeError: unhashable type: 'list'`, and `np.int64` labels failed in
+  `save()`. The file format is unchanged, so files already saved with tuple labels now
+  load. A NumPy number loads as the equal Python number. A label the archive cannot
+  hold, such as a date, still raises `TypeError` in `save()`, now naming the label.
 
 ### Breaking changes
 
