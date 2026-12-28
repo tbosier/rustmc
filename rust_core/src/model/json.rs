@@ -63,6 +63,18 @@ fn with_stack_for<T: Send>(
     })
 }
 
+/// Parse text nested past serde_json's own limit. It is read as a stream
+/// because the reader for text in memory scans the text from its start to give
+/// an error its line and column, and does so again for every list and object the
+/// error passes on its way out.
+fn parse_deep<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    let mut deserializer = serde_json::Deserializer::from_reader(text.as_bytes());
+    deserializer.disable_recursion_limit();
+    let value = T::deserialize(&mut deserializer)?;
+    deserializer.end()?;
+    Ok(value)
+}
+
 /// Parse an artifact and `check` it, refusing nesting no artifact can need.
 /// What `check` refuses is dropped on the stack that parsed it.
 pub(super) fn read<T: serde::de::DeserializeOwned + Send>(
@@ -76,11 +88,12 @@ pub(super) fn read<T: serde::de::DeserializeOwned + Send>(
         )));
     }
     with_stack_for(levels, || {
-        let mut deserializer = serde_json::Deserializer::from_str(text);
-        deserializer.disable_recursion_limit();
-        let value = T::deserialize(&mut deserializer)
-            .and_then(|value| deserializer.end().map(|()| value))
-            .map_err(|error| ModelError::invalid(error.to_string()))?;
+        let value = if levels <= DEFAULT_JSON_DEPTH {
+            serde_json::from_str(text)
+        } else {
+            parse_deep(text)
+        }
+        .map_err(|error| ModelError::invalid(error.to_string()))?;
         check(&value)?;
         Ok(value)
     })

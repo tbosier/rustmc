@@ -19,6 +19,9 @@ versioning while the public API is stabilized.
   past 12,000 it now raises, as does loading its file, which never loaded.
 - `to_json()` raises for a model that `from_json()` would refuse, such as one with a
   matrix of more than 1,000,000 columns, instead of writing a file that cannot be loaded.
+  `FitResult.to_json()` also raises for a fit without parameters.
+- The Rust example `load_model` works for a model with 61 or more added terms. Its
+  `artifact` output is now the model's JSON as a string, where it was an object.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

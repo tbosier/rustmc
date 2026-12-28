@@ -1,5 +1,5 @@
 //! Expressions that nest deeply, as `mu = mu + b * "x"` in a loop builds them:
-//! what can be saved can be loaded, untrusted text cannot exhaust the stack,
+//! a model at the depth limit saves and loads, untrusted text cannot exhaust the stack,
 //! and the depth limit is an error on the 2 MiB stack a spawned thread gets.
 use rustmc_core::graph::ElementwiseOp;
 use rustmc_core::model::{
@@ -219,6 +219,41 @@ fn hostile_nesting_in_an_artifact_is_an_error() {
             assert!(error.contains("nested"), "{error}");
         }
     });
+}
+
+/// Refusing deep text costs about what reading it does. serde_json's reader for
+/// text in memory finds the line and column of an error by scanning the text
+/// from its start, once for every list the error passes on its way out.
+#[test]
+fn malformed_nesting_is_refused_without_rescanning_the_text() {
+    let mut fit: serde_json::Value = serde_json::from_str(FIT).unwrap();
+    fit["posterior"]["transitions"][0][0]["energy_error"] = "@".into();
+    let text = fit.to_string();
+    let (before, after) = text.split_once("\"@\"").unwrap();
+    // A long line in front of the field, all of it legal JSON.
+    let before = format!("{before}{}", " ".repeat(10_000_000));
+    let levels = 2 * MAX_EXPRESSION_DEPTH;
+    let (open, close) = ("[".repeat(levels), "]".repeat(levels));
+    let seconds = |text: String, expected: &str| {
+        let refuse = || {
+            let start = std::time::Instant::now();
+            let error = ModelFit::from_json(&text).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+            start.elapsed().as_secs_f64()
+        };
+        (0..3).map(|_| refuse()).fold(f64::INFINITY, f64::min)
+    };
+    let well_formed = seconds(format!("{before}{open}1{close}{after}"), "EnergyError");
+    for (malformed, expected) in [
+        (format!("{before}{open}"), "EOF"),
+        (format!("{before}{open}@{close}{after}"), "expected value"),
+    ] {
+        let time = seconds(malformed, expected);
+        assert!(
+            time < 10.0 * well_formed,
+            "{expected}: {time} s to refuse, {well_formed} s when well formed"
+        );
+    }
 }
 
 /// The energy error is read through a buffer, which nests as the text does.

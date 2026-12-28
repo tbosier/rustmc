@@ -295,6 +295,11 @@ impl ModelFit {
         // Refuses a model that could not be loaded with the fit.
         self.model().to_json()?;
         let raw = self.raw_samples();
+        if raw.param_names.is_empty() || raw.samples.iter().all(Vec::is_empty) {
+            return Err(invalid(
+                "this fit cannot be saved: it has no parameters or no draws",
+            ));
+        }
         if raw
             .samples
             .iter()

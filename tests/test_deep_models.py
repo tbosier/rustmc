@@ -20,13 +20,16 @@ def _loop_model(terms):
     data = {f"x{i}": rng.normal(size=20) for i in range(terms)}
     data["y"] = rng.normal(size=20)
     builder = rustmc.ModelBuilder()
-    mu = builder.normal_prior("a", 0.0, 1.0)
+    mu = curved = builder.normal_prior("a", 0.0, 1.0)
     for i in range(terms):
-        mu = mu + builder.normal_prior(f"b{i}", 0.0, 1.0) * f"x{i}"
+        term = builder.normal_prior(f"b{i}", 0.0, 1.0) * f"x{i}"
+        mu = mu + term
+        curved = curved + term.tanh()
     scale = builder.half_normal_prior("s", 1.0)
+    # A sum of plain products compiles to one operation, however many it has.
     builder.normal_likelihood("obs", mu, scale, "y")
-    # Not a plain sum, so it compiles to one operation per term.
-    builder.deterministic("scaled", mu.tanh() * scale)
+    # A function of each product keeps every addition an operation of its own.
+    builder.deterministic("curved", curved)
     return builder.compile(), data
 
 
@@ -45,6 +48,11 @@ def test_a_model_with_many_added_terms_round_trips_exactly(terms):
 
     options = dict(chains=2, draws=5, warmup=5, seed=3, show_progress=False)
     fit = compiled.sample(data, **options)
+    draws = fit.get_samples_2d()
+    curved = draws["a"][..., None] + sum(
+        np.tanh(draws[f"b{i}"][..., None] * data[f"x{i}"]) for i in range(terms)
+    )
+    np.testing.assert_allclose(fit.deterministics()["curved"], curved, rtol=1e-12, atol=1e-12)
     saved = fit.to_json()
     restored = rustmc.FitResult.from_json(saved)
     assert restored.to_json() == saved
@@ -111,8 +119,23 @@ thread.join()
 @pytest.mark.parametrize("loader", ["CompiledModel", "FitResult"])
 def test_hostile_nesting_is_an_error(loader):
     output = _run(f"""
+import json
 import rustmc
-for text in ("[" * 2_000_000, '{{"model":' * 2_000_000, "[" * 20_000):
+
+builder = rustmc.ModelBuilder()
+b = builder.normal_prior("b", 0.0, 1.0)
+builder.normal_likelihood("obs", b, 1.0, "y")
+saved = builder.compile()
+if "{loader}" == "FitResult":
+    saved = saved.sample({{"y": [0.5]}}, chains=1, draws=2, warmup=2, show_progress=False)
+document = json.loads(saved.to_json())
+model = document["model"] if "{loader}" == "FitResult" else document
+model["definition"]["likelihoods"][0]["mu_expr"] = "@"
+# Within the nesting an artifact may have, so it is parsed, and past the
+# nesting an expression may have.
+deep = json.dumps(document).replace(
+    '"@"', '{{"Sum":' * 20_000 + '{{"Const":1.0}}' + "}}" * 20_000)
+for text in ("[" * 2_000_000, '{{"model":' * 2_000_000, deep):
     try:
         rustmc.{loader}.from_json(text)
     except ValueError as error:
@@ -121,5 +144,15 @@ for text in ("[" * 2_000_000, '{{"model":' * 2_000_000, "[" * 20_000):
     messages = output.splitlines()
     assert len(messages) == 3
     assert all("JSON is nested 2000000 levels deep" in m for m in messages[:2])
-    # Within the nesting an artifact may have, so it reaches the parser.
-    assert "invalid type: sequence" in messages[2]
+    assert f"nested 20000 operations deep; the limit is {LIMIT}" in messages[2]
+
+
+def test_a_fit_that_would_not_load_is_not_saved():
+    """A model may have no parameters, but a saved posterior must have some."""
+    builder = rustmc.ModelBuilder()
+    builder.normal_likelihood("obs", builder.data("x"), 1.0, "y")
+    fit = builder.compile().sample(
+        {"x": [1.0, 2.0], "y": [0.5, 1.5]}, chains=1, draws=2, warmup=2, show_progress=False
+    )
+    with pytest.raises(ValueError, match="cannot be saved: .* no parameters"):
+        fit.to_json()

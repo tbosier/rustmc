@@ -97,7 +97,7 @@ artifact format: the older data-owning Rust `CompiledModelArtifact` and the
 An expression may nest at most 12,000 operations, and one more raises `ValueError`.
 A sum built in a loop, `mu = mu + b * "x"`, nests one operation per term. For more
 terms than that, put the coefficients in a vector parameter and use a matrix product,
-`beta @ "X"`, which is one operation at any width, or add the terms in groups and then
+`beta @ "X"`, which nests nothing at any width, or add the terms in groups and then
 add the groups. `to_json()` refuses a model that `from_json()` would not load.
 
 ## Saving a fitted graph model
