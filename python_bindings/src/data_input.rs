@@ -346,37 +346,37 @@ pub(crate) fn validate_expr_keys(
     data_1d: &HashMap<String, Vec<f64>>,
     data_2d: &HashMap<String, (Vec<f64>, usize, usize)>,
 ) -> PyResult<()> {
-    match expr {
-        MuExpr::Const(_) => Ok(()),
-        MuExpr::Unary(_, a) | MuExpr::Sum(a) => validate_expr_keys(a, data_1d, data_2d),
-        MuExpr::ParamTimesData { data_key, .. }
-        | MuExpr::Data(data_key)
-        | MuExpr::Gather { data_key, .. } => {
-            if !data_1d.contains_key(data_key) {
-                let available: Vec<&str> = data_1d.keys().map(String::as_str).collect();
-                return Err(PyValueError::new_err(format!(
-                    "data key '{}' not found in bound data. Available 1-D keys: [{}]",
-                    data_key,
-                    available.join(", ")
-                )));
+    for node in expr.nodes() {
+        match node {
+            MuExpr::ParamTimesData { data_key, .. }
+            | MuExpr::Data(data_key)
+            | MuExpr::Gather { data_key, .. } => {
+                if !data_1d.contains_key(data_key) {
+                    let available: Vec<&str> = data_1d.keys().map(String::as_str).collect();
+                    return Err(PyValueError::new_err(format!(
+                        "data key '{}' not found in bound data. Available 1-D keys: [{}]",
+                        data_key,
+                        available.join(", ")
+                    )));
+                }
             }
-            Ok(())
-        }
-        MuExpr::MatVec { data_key, .. } => {
-            if !data_2d.contains_key(data_key) {
-                let available: Vec<&str> = data_2d.keys().map(String::as_str).collect();
-                return Err(PyValueError::new_err(format!(
-                    "matrix key '{}' not found in bound data. Available 2-D keys: [{}]",
-                    data_key,
-                    available.join(", ")
-                )));
+            MuExpr::MatVec { data_key, .. } => {
+                if !data_2d.contains_key(data_key) {
+                    let available: Vec<&str> = data_2d.keys().map(String::as_str).collect();
+                    return Err(PyValueError::new_err(format!(
+                        "matrix key '{}' not found in bound data. Available 2-D keys: [{}]",
+                        data_key,
+                        available.join(", ")
+                    )));
+                }
             }
-            Ok(())
-        }
-        MuExpr::Param(_) => Ok(()),
-        MuExpr::Add(a, b) | MuExpr::Binary(_, a, b) => {
-            validate_expr_keys(a, data_1d, data_2d)?;
-            validate_expr_keys(b, data_1d, data_2d)
+            MuExpr::Const(_)
+            | MuExpr::Param(_)
+            | MuExpr::Unary(..)
+            | MuExpr::Sum(_)
+            | MuExpr::Add(..)
+            | MuExpr::Binary(..) => {}
         }
     }
+    Ok(())
 }

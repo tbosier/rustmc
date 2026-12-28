@@ -28,8 +28,10 @@ pub struct GraphModel {
 }
 impl GraphModel {
     pub fn from_json(text: &str) -> ModelResult<Self> {
-        let artifact: ModelArtifact = serde_json::from_str(text)
-            .map_err(|e| ModelError::invalid(format!("invalid graph model artifact: {e}")))?;
+        let artifact: ModelArtifact = json::read(text, |artifact: &ModelArtifact| {
+            artifact.definition.validate_depth()
+        })
+        .map_err(|e| ModelError::invalid(format!("invalid graph model artifact: {e}")))?;
         Self::from_artifact(artifact)
     }
     pub fn from_artifact(artifact: ModelArtifact) -> ModelResult<Self> {
@@ -90,8 +92,12 @@ impl GraphModel {
             display_params: compiled.display_params,
         })
     }
+    /// The model as a `rustmc.graph-model` artifact, once [`Self::from_json`]
+    /// has accepted it: a model that could not be loaded is not saved.
     pub fn to_json(&self) -> ModelResult<String> {
-        serde_json::to_string(&self.artifact()).map_err(|e| ModelError::invalid(e.to_string()))
+        json::write(&self.artifact(), &self.definition)
+            .and_then(|text| Self::from_json(&text).map(|_| text))
+            .map_err(|e| ModelError::invalid(format!("this model cannot be saved: {e}")))
     }
     pub fn artifact(&self) -> ModelArtifact {
         ModelArtifact {
