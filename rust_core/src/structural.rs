@@ -1826,7 +1826,7 @@ mod tests {
         };
         let (mut a, mut b) = (Linear::term(1, count), Linear::term(2, count));
         let mut observed = Vec::new();
-        for t in 0..steps {
+        for (t, &value) in y.iter().enumerate() {
             let term = |kind: usize| Linear::term(3 + kind * steps + t, count);
             let still = Linear {
                 constant: 0.0,
@@ -1843,8 +1843,8 @@ mod tests {
                     .scaled_plus(-sine, &a)
                     .plus(&term(2)),
             );
-            if y[t].is_finite() {
-                observed.push((level.plus(&a).plus(&term(3)), y[t]));
+            if value.is_finite() {
+                observed.push((level.plus(&a).plus(&term(3)), value));
             }
         }
         let model = LinearGaussianModel {
