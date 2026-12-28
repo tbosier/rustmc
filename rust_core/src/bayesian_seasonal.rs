@@ -5,22 +5,22 @@
 //! one seasonal innovation; their variances and the observation variance have
 //! inverse-gamma priors. Missing observations retain their calendar positions.
 //!
-//! With independent observation noise ([`ObservationNoise::Iid`], the
-//! default), latent states are updated jointly with multivariate FFBS and each
-//! variance from its conjugate conditional given them.
+//! Every fit integrates the states out: each inferred parameter in turn takes
+//! one slice-sampling step on its conditional given the others, whose
+//! likelihood is an exact Kalman filter likelihood. With independent
+//! observation noise ([`ObservationNoise::Iid`], the default) the parameters
+//! are the three variances, and a retained draw adds the terminal state from
+//! its filtered distribution.
 //!
 //! With MA(1) observation noise ([`ObservationNoise::Ma1`]) the error is
 //! `e[t] = eps[t] + coefficient * eps[t - 1]`, with `eps[t]` independent of
 //! variance `observation_variance` and the coefficient strictly between -1
-//! and 1 under a [`ShiftedBetaPrior`]. Those fits integrate the states out:
-//! each of the three variances and the coefficient in turn takes one
-//! slice-sampling step on its conditional given the others, whose likelihood
-//! is the exact Kalman filter likelihood of [`crate::seasonal_ma1`]. A
+//! and 1 under a [`ShiftedBetaPrior`]. The coefficient takes a slice step of
+//! its own, and the likelihood is that of [`crate::seasonal_ma1`]. A
 //! retained draw adds the terminal state and the terminal noise innovation
 //! `eps[T - 1]`, drawn jointly from their filtered distribution, which the
 //! forecast needs: the first future error is `eps[T] + coefficient eps[T - 1]`.
 
-use crate::diagnostics::warnings::slow_state_variance_mixing;
 use crate::diagnostics::{fit_warnings, DiagnosticsReport, FitWarning, SamplerTelemetry};
 use crate::forecast_common::{
     check_forecast_size, in_open_unit_interval, invalid_config, numerical, overdispersed_positive,
@@ -32,11 +32,12 @@ use crate::forecast_common::{
     SEASONAL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
+use crate::marginal_filter::{slice_sweep, state_stream, MarginalFilter};
 use crate::seasonal_ma1::{Ma1Parameters, SeasonalMa1Filter};
 use crate::state_space::LinearGaussianStateSpace;
 
 /// How fit warnings name the independent-noise sampler.
-pub const SAMPLER_NAME: &str = "conjugate Gibbs/FFBS";
+pub const SAMPLER_NAME: &str = "Gibbs over variances with states integrated out (slice steps)";
 
 /// How fit warnings name the MA(1)-noise sampler.
 pub const MA1_SAMPLER_NAME: &str =
@@ -240,30 +241,15 @@ impl SeasonalLocalLevelPosterior {
     }
 
     /// Every failed or unavailable check of this fit (see
-    /// [`fit_warnings`]). An independent-noise fit adds a `known_limitation`
-    /// record for the slow mixing of the level and seasonal variances, which
-    /// every such fit carries whatever its diagnostics show. An MA(1) fit,
-    /// whose sampler integrates the states out, carries none: its worst R-hat
-    /// in benchmarks/state_variance_mixing.py was 1.009, at or below 1.01 in
-    /// all ten settings.
+    /// [`fit_warnings`]).
     pub fn warnings(&self) -> Vec<FitWarning> {
-        let mut warnings = fit_warnings(
+        fit_warnings(
             &self.diagnostics(),
             SamplerTelemetry::NonHamiltonian {
                 sampler: self.sampler_name(),
                 constant: &[],
             },
-        );
-        if self.is_ma1() {
-            return warnings;
-        }
-        // Range measured by benchmarks/state_variance_mixing.py.
-        warnings.push(slow_state_variance_mixing(
-            "the seasonal local-level Gibbs sampler's level and seasonal variances",
-            1.011,
-            1.595,
-        ));
-        warnings
+        )
     }
 
     pub fn forecast(
@@ -475,20 +461,18 @@ pub fn fit_bayesian_seasonal_local_level(
 ) -> Result<SeasonalLocalLevelPosterior, BayesianForecastError> {
     let schedule = config.validate()?;
     // Level, seasonal and observation variances.
-    let observed_count = require_finite_observations(observations, 3, "seasonal local-level")?;
+    require_finite_observations(observations, 3, "seasonal local-level")?;
     if let ObservationNoise::Ma1 { coefficient_prior } = config.observation_noise {
         return fit_ma1(observations, config, coefficient_prior, &schedule);
     }
-    // Each backward conditional holds a d x d gain and a d x 2d root.
+    // A chain's filter holds two square roots of the state covariance and a
+    // few vectors, whatever the length of the series.
     schedule.check_fit_size(
         "seasonal fit",
         &[config.period + 3],
-        &[observations.len() + 1, config.period, config.period, 3],
+        &[config.period, config.period, 3],
     )?;
-    let transitions = observations.len();
-    // Built and validated once; each sweep overwrites only the level (0) and
-    // seasonal (1) innovation variances and the observation variance.
-    let template = LinearGaussianStateSpace::seasonal_local_level(
+    let model = LinearGaussianStateSpace::seasonal_local_level(
         config.period,
         config.level_variance_prior.mode(),
         config.seasonal_variance_prior.mode(),
@@ -499,68 +483,45 @@ pub fn fit_bayesian_seasonal_local_level(
         config.initial_seasonal_variance,
     )
     .map_err(|error| numerical(format!("could not build seasonal state model: {error}")))?;
+    // The level (0) and newest seasonal (1) innovation variances are inferred.
+    let filter = MarginalFilter::new(&model, &[0, 1])
+        .map_err(|error| numerical(format!("could not build seasonal filter: {error}")))?;
+    let priors = [
+        config.level_variance_prior,
+        config.seasonal_variance_prior,
+        config.observation_variance_prior,
+    ];
+    let slice_priors = priors.map(|prior| Some(prior.into()));
     let chains = run_gibbs_chains(
         &schedule,
         config.seed,
         FIT_SEED_DOMAIN,
         |rng| {
             Ok::<_, BayesianForecastError>((
-                template.clone(),
-                [
-                    overdispersed_positive(config.level_variance_prior.mode(), rng),
-                    overdispersed_positive(config.seasonal_variance_prior.mode(), rng),
-                    overdispersed_positive(config.observation_variance_prior.mode(), rng),
-                ],
+                filter.clone(),
+                priors.map(|prior| overdispersed_positive(prior.mode(), rng)),
             ))
         },
-        |(model, [level_variance, seasonal_variance, observation_variance]), rng, retain| {
-            model.set_variances(
-                &[0, 1],
-                &[*level_variance, *seasonal_variance],
-                *observation_variance,
-            );
-            // states[0] is x[-1], followed by x[0]..x[T-1].
-            let states = model
-                .sample_states_ffbs(observations, rng)
-                .map_err(|error| numerical(format!("seasonal FFBS failed: {error}")))?;
-
-            let mut level_sum_sq = 0.0;
-            let mut seasonal_sum_sq = 0.0;
-            for pair in states.windows(2) {
-                let level_residual = pair[1][0] - pair[0][0];
-                let seasonal_residual = pair[1][1] + pair[0][1..].iter().sum::<f64>();
-                level_sum_sq += level_residual * level_residual;
-                seasonal_sum_sq += seasonal_residual * seasonal_residual;
+        |(filter, variances), rng, retain| {
+            let mut log_likelihood = |variances: &[f64]| {
+                filter.log_likelihood(observations, &variances[..2], variances[2], None)
+            };
+            slice_sweep(variances, &slice_priors, &mut log_likelihood, rng)?;
+            let mut state_rng = state_stream(rng);
+            if !retain {
+                return Ok(None);
             }
-            *level_variance =
-                config
-                    .level_variance_prior
-                    .conditional_draw(transitions, level_sum_sq, rng)?;
-            *seasonal_variance = config.seasonal_variance_prior.conditional_draw(
-                transitions,
-                seasonal_sum_sq,
-                rng,
-            )?;
-            let observation_sum_sq: f64 = observations
-                .iter()
-                .zip(&states[1..])
-                .filter(|(observation, _)| !observation.is_nan())
-                .map(|(observation, state)| {
-                    let residual = observation - state[0] - state[1];
-                    residual * residual
-                })
-                .sum();
-            *observation_variance = config.observation_variance_prior.conditional_draw(
-                observed_count,
-                observation_sum_sq,
-                rng,
-            )?;
-
-            Ok(retain.then(|| SeasonalLocalLevelPosteriorDraw {
-                level_variance: *level_variance,
-                seasonal_variance: *seasonal_variance,
-                observation_variance: *observation_variance,
-                terminal_state: states.last().expect("observations are non-empty").clone(),
+            // Leaves the filter at its terminal distribution.
+            log_likelihood(variances);
+            let terminal_state = filter
+                .sample_terminal(&mut state_rng)
+                .map_err(|error| numerical(format!("seasonal terminal draw failed: {error}")))?;
+            let [level_variance, seasonal_variance, observation_variance] = *variances;
+            Ok(Some(SeasonalLocalLevelPosteriorDraw {
+                level_variance,
+                seasonal_variance,
+                observation_variance,
+                terminal_state,
                 ma1: None,
             }))
         },

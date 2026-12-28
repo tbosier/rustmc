@@ -12,6 +12,7 @@ run refuses to start until someone restores or deletes it by hand, so a later
 edit to the file is never overwritten.
 
     python3 scripts/plant_gibbs_bugs.py            # the planted bugs
+    python3 scripts/plant_gibbs_bugs.py --only seasonal  # those of matching samplers
     python3 scripts/plant_gibbs_bugs.py --seeds 100 [FIRST]  # false alarms
 
 `--seeds N` plants nothing: it reruns each test with `RUSTMC_EXACT_SEED_OFFSET`
@@ -27,39 +28,72 @@ import sys
 LOCAL_LEVEL = ("rust_core/src/bayesian_forecast.rs",
                "draws_match_the_exact_posterior_of_both_variances_and_the_terminal_level")
 SEASONAL = ("rust_core/src/bayesian_seasonal.rs",
-            "draws_match_the_exact_posterior_of_every_variance_and_the_terminal_state")
+            "::draws_match_the_exact_posterior_of_every_variance_and_the_terminal_state")
+REGRESSION = ("rust_core/src/bayesian_regression.rs",
+              "draws_match_the_exact_posterior_of_every_variance_state_and_coefficient")
+TREND = ("rust_core/src/structural.rs",
+         "draws_match_the_exact_posterior_of_a_trend_with_a_drifting_coefficient")
+HARMONIC = ("rust_core/src/structural.rs", "draws_match_the_exact_posterior_of_a_harmonic")
+HURDLE = ("rust_core/src/hurdle.rs", "severity_draws_match_the_exact_posterior")
 HIERARCHY = ("rust_core/src/hierarchical.rs",
              "draws_match_the_exact_posterior_of_every_variance_and_mean")
+TESTS = (LOCAL_LEVEL, SEASONAL, REGRESSION, TREND, HARMONIC, HURDLE, HIERARCHY)
+
+FILTER = "rust_core/src/marginal_filter.rs"
+COMMON = "rust_core/src/forecast_common.rs"
 
 # (description, test, file or None for the test's own, old text, new text)
 MUTATIONS = [
-    ("process variance counts one transition too few", LOCAL_LEVEL, None,
-     "                observations.len(),\n                process_sum_sq,",
-     "                observations.len() - 1,\n                process_sum_sq,"),
-    ("observation variance counts missing steps", LOCAL_LEVEL, None,
-     "                observed_count,\n                observation_sum_sq,",
-     "                observations.len(),\n                observation_sum_sq,"),
-    ("observation variance updated from the process variance's prior", LOCAL_LEVEL, None,
-     "*observation_variance = config.observation_variance_prior.conditional_draw(",
-     "*observation_variance = config.process_variance_prior.conditional_draw("),
-    ("process sum of squares 15% low", LOCAL_LEVEL, None,
-     "                process_sum_sq,\n                rng,",
-     "                0.85 * process_sum_sq,\n                rng,"),
-    ("seasonal residual uses 90% of the previous effects", SEASONAL, None,
-     "let seasonal_residual = pair[1][1] + pair[0][1..].iter().sum::<f64>();",
-     "let seasonal_residual = pair[1][1] + 0.9 * pair[0][1..].iter().sum::<f64>();"),
-    ("seasonal variance updated from the level variance's prior", SEASONAL, None,
-     "*seasonal_variance = config.seasonal_variance_prior.conditional_draw(",
-     "*seasonal_variance = config.level_variance_prior.conditional_draw("),
-    ("seasonal variance counts one transition too few", SEASONAL, None,
-     "                transitions,\n                seasonal_sum_sq,",
-     "                transitions - 1,\n                seasonal_sum_sq,"),
-    ("level variance counts only observed steps", SEASONAL, None,
-     ".conditional_draw(transitions, level_sum_sq, rng)?;",
-     ".conditional_draw(observed_count, level_sum_sq, rng)?;"),
+    ("level's process variance not added at missing steps", LOCAL_LEVEL, None,
+     "            variance = predicted;\n            continue;",
+     "            continue;"),
+    ("level's likelihood without its log determinant", LOCAL_LEVEL, None,
+     "0.5 * (LOG_2_PI + total.ln())", "0.5 * LOG_2_PI"),
+    ("both variances updated under the process variance's prior", LOCAL_LEVEL, None,
+     "        config.process_variance_prior,\n        config.observation_variance_prior,\n    ];",
+     "        config.process_variance_prior,\n        config.process_variance_prior,\n    ];"),
+    ("terminal level drawn at its mean", LOCAL_LEVEL, None,
+     "sample_normal(self.terminal_mean, self.terminal_variance, rng)",
+     "sample_normal(self.terminal_mean, 1e-12 * self.terminal_variance, rng)"),
+    ("slice step on the log scale without its Jacobian", LOCAL_LEVEL, COMMON,
+     "log_density(value) + log_value", "log_density(value)"),
+    ("level and seasonal innovations exchanged", SEASONAL, None,
+     "MarginalFilter::new(&model, &[0, 1])", "MarginalFilter::new(&model, &[1, 0])"),
+    ("filter's likelihood without its log determinant", SEASONAL, FILTER,
+     "-(HALF_LOG_2_PI + scale.ln() + halved * halved)", "-(HALF_LOG_2_PI + halved * halved)"),
+    ("missing steps skip the transition", SEASONAL, FILTER,
+     "            self.predict(variances);\n            if observation.is_nan() {",
+     "            if !observation.is_nan() {\n                self.predict(variances);\n            }\n"
+     "            if observation.is_nan() {"),
     ("initial seasonal effects read in reverse", SEASONAL, "rust_core/src/state_space.rs",
      "initial_mean[state_index] = initial_seasonal_effects[period - state_index];",
      "initial_mean[state_index] = initial_seasonal_effects[state_index];"),
+    ("terminal state drawn given twice the variances", REGRESSION, None,
+     "            log_likelihood(variances);\n",
+     "            log_likelihood(&variances.iter().map(|v| 2.0 * v).collect::<Vec<_>>());\n"),
+    ("slope variance updated under the level variance's prior", REGRESSION, None,
+     "        priors.iter().map(|&prior| Some(prior.into())).collect();",
+     "        (0..priors.len()).map(|i| Some(priors[if i == 1 { 0 } else { i }].into())).collect();"),
+    ("terminal draw without the covariance between states", REGRESSION, FILTER,
+     "for (value, root) in draw[column..].iter_mut().zip(root) {",
+     "for (value, root) in draw[column..].iter_mut().zip(root).take(1) {"),
+    ("fixed innovation variances left out", TREND, FILTER,
+     "for index in 0..self.fixed_noise.len() {", "for index in 0..0 * self.fixed_noise.len() {"),
+    ("stored paths drawn with the starting variances", TREND, None,
+     "            with_variances(model, &q, r);\n", ""),
+    ("innovation variances reported one place late", TREND, None,
+     "                q[i] = variance;", "                q[i - 1] = variance;"),
+    ("split step without its Jacobian", HARMONIC, FILTER,
+     "                + share.ln()\n                + rest.ln()\n", ""),
+    ("split step reads one prior for both variances", HARMONIC, FILTER,
+     "priors.1.log_density(variances[second])", "priors.0.log_density(variances[second])"),
+    ("split step ignores the data", HARMONIC, FILTER,
+     "                + log_likelihood(variances)\n        },", "        },"),
+    ("zeros enter the severity as unit amounts", HURDLE, None,
+     "if *y > 0.0 { y.ln() } else { f64::NAN }", "if *y > 0.0 { y.ln() } else { *y }"),
+    ("severity starts at a level of zero", HURDLE, None,
+     "                        config.initial_log_level,\n                        config.initial_variance,",
+     "                        0.0 * config.initial_log_level,\n                        config.initial_variance,"),
     ("program variance counts one program too few", HIERARCHY, None,
      "config.program_variance_prior.shape + program_count as f64 / 2.0",
      "config.program_variance_prior.shape + (program_count as f64 - 1.0) / 2.0"),
@@ -130,7 +164,7 @@ def seed_study(first, last):
     """Rerun each test on other seeds; report failures and the worst margin."""
     failing = 0
     seeds = last - first + 1
-    for _, test in (LOCAL_LEVEL, SEASONAL, HIERARCHY):
+    for _, test in TESTS:
         failures, margins, tolerance = [], [], None
         for offset in range(first, last + 1):
             environment = {"RUSTMC_EXACT_SEED_OFFSET": str(offset), "RUSTMC_EXACT_REPORT": "1"}
@@ -157,16 +191,23 @@ def main():
         for backup in leftovers:
             print(f"  {backup}")
         return 1
+    mutations = MUTATIONS
+    if len(sys.argv) == 3 and sys.argv[1] == "--only":
+        mutations = [m for m in MUTATIONS if sys.argv[2] in Path(m[1][0]).stem or sys.argv[2] in m[1][1]]
+        if not mutations:
+            print(f"no planted bug's sampler matches {sys.argv[2]!r}")
+            return 1
+    tests = [test for test in TESTS if any(m[1] == test for m in mutations)]
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--seeds":
         first = int(sys.argv[3]) if len(sys.argv) == 4 else 1
         return seed_study(first, first + int(sys.argv[2]) - 1)
-    for _, test in (LOCAL_LEVEL, SEASONAL, HIERARCHY):
+    for _, test in tests:
         passed, output = run(test)
         if not passed:
             print(f"{test} fails without any bug planted:\n{output[-2000:]}")
             return 1
     escaped = []
-    for description, (test_file, test), target, old, new in MUTATIONS:
+    for description, (test_file, test), target, old, new in mutations:
         path = Path(target or test_file)
         original = path.read_text()
         if original.count(old) != 1:
@@ -188,9 +229,9 @@ def main():
         if passed:
             escaped.append(description)
     if escaped:
-        print(f"{len(escaped)} of {len(MUTATIONS)} planted bugs passed the tests")
+        print(f"{len(escaped)} of {len(mutations)} planted bugs passed the tests")
         return 1
-    print(f"all {len(MUTATIONS)} planted bugs failed the tests")
+    print(f"all {len(mutations)} planted bugs failed the tests")
     return 0
 
 

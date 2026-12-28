@@ -306,19 +306,15 @@ impl PyStructuralFit {
     fn summary(&self) -> String {
         self.inner.diagnostics().to_table_with_sampler(Some(
             if self.inner.config.student_df.is_some() {
-                "Sampler: Gibbs/FFBS with Student-t Gamma precision updates"
+                "Sampler: Gibbs over variances with states integrated out (slice steps), and Student-t Gamma precisions given states"
             } else {
-                "Sampler: conjugate Gibbs/FFBS"
+                "Sampler: Gibbs over variances with states integrated out (slice steps)"
             },
         ))
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let name = if self.inner.config.student_df.is_some() {
-            "gibbs_ffbs_student_t"
-        } else {
-            "gibbs_ffbs_structural"
-        };
+        let name = self.inner.sampler_name();
         let stats = forecast_diagnostics::sampler_stats(py, name, self.chains(), self.draws(), "innovation/noise variances and terminal states; not every historical state or Student-t precision")?;
         stats.set_item("student_df", self.inner.config.student_df)?;
         Ok(stats)
