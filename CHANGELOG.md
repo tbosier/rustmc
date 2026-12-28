@@ -18,6 +18,11 @@ versioning while the public API is stabilized.
   columns the model reads. The suggestion, here and in `CompiledModel`, now prefers
   a key that differs only in case: for `"Y"` it used to name `"x"` when the model read
   both `"x"` and `"y"`.
+- `sample_batch(datasets, shared=...)` and `sample_iter` no longer ignore `shared` for a
+  dataset given as a `BoundModel`. That dataset was fitted to the data it was bound with,
+  beside dict datasets fitted to the shared data. A `BoundModel` already holds every
+  key, so any `shared` key is now an error for that dataset: it raises, or is collected
+  with `errors="collect"`. Bind the shared data into it, or pass the dataset as a dict.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

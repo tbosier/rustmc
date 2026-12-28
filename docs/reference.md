@@ -605,7 +605,8 @@ closest key the model reads when there is a near one. That includes a column the
 has bound but the model does not use, since replacing it could not change the result.
 Select the columns before passing a dict that holds more. A `CompiledModel` checks the
 columns bound in the builder as well, so there a spare one raises at the first `sample()`
-or `bind()`.
+or `bind()`. Only `bind(data, strict=False)` skips the check: it ignores every key the
+model does not read, a misspelled one included.
 
 Data values must be 1-D or 2-D arrays (or lists) of real numbers. Integer arrays are
 accepted when every value is exactly representable as a float64. Scalars, arrays
@@ -718,8 +719,9 @@ the observation row count belongs to each binding.
 
 `BoundModel` exposes `id` and `n_obs` and can be reused only with the `CompiledModel`
 that created it. In `sample_batch()`, keys supplied through `shared` are converted once
-and cannot be shadowed by a per-dataset dictionary. Dataset IDs must be unique and match
-the number of datasets.
+and cannot be shadowed by a per-dataset dictionary. A dataset given as a `BoundModel`
+already holds every key, so any `shared` key is an error for that dataset. Dataset IDs
+must be unique and match the number of datasets.
 
 `BatchFit.ids` preserves caller order; `len(batch_fit)` returns the dataset count and
 `batch_fit[i]` returns a `BatchResult`. `batch_fit.flagged()` lists the successful

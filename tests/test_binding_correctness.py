@@ -321,13 +321,14 @@ def test_bound_columns_the_model_does_not_use(rustmc_module, entrypoint):
 
 
 def test_every_way_a_model_reads_a_key_is_accepted_at_the_call(rustmc_module):
-    """Observed, index, matrix, potential, and deterministic columns."""
+    """Observed, index, matrix, bare, potential, and deterministic columns."""
     data = {
         "x": np.arange(4.0),
         "group": np.array([0, 1, 1, 0]),
         "Z": np.eye(4)[:, :2],
         "w": np.ones(4),
         "d": np.ones(4),
+        "offset": np.ones(4),
         "y": np.zeros(4),
     }
     builder = rustmc_module.ModelBuilder()
@@ -336,7 +337,8 @@ def test_every_way_a_model_reads_a_key_is_accepted_at_the_call(rustmc_module):
     c = builder.normal_prior("c", 0.0, 1.0)
     builder.potential("p", -((c * "w") ** 2).sum())
     builder.deterministic("doubled", c * "d" * 2.0)
-    builder.normal_likelihood("obs", a["group"] + b @ "Z" + (c * "x").tanh(), 1.0, "y")
+    mean = a["group"] + b @ "Z" + (c * "x").tanh() + "offset"
+    builder.normal_likelihood("obs", mean, 1.0, "y")
     spec = builder.build()
     assert set(builder.compile().required_keys) == set(data)
     for entrypoint in ("sample", "batch"):

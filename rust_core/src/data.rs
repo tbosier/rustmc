@@ -218,7 +218,7 @@ impl std::error::Error for BindError {}
 impl BindError {
     /// An unexpected `key`, suggesting the `required` key that differs only in
     /// case, or else the nearest one: by edits alone, `Y` is as near `x` as `y`.
-    pub(crate) fn unexpected_key(key: &str, required: &BTreeSet<&str>) -> Self {
+    pub fn unexpected_key(key: &str, required: &BTreeSet<&str>) -> Self {
         let lowercase = key.to_lowercase();
         let suggestion = required
             .iter()
