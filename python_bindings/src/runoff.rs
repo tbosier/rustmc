@@ -135,33 +135,15 @@ impl PyRunoffFit {
     /// Every failed or unavailable check of this fit, one dict per check;
     /// see the fit warnings section of the reference.
     fn warnings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
-        let sampler = self.sampler();
-        let warnings = py.allow_threads(|| {
-            let report = self.inner.diagnostics();
-            // An ultimate is a count: known exactly for a closed cohort, and
-            // its posterior can sit on one value, so constant draws are not
-            // a failure. Lag probabilities and intensities are continuous.
-            let constant: Vec<String> = report
-                .params
-                .iter()
-                .map(|p| p.name.clone())
-                .filter(|name| name.starts_with("ultimate["))
-                .collect();
-            rustmc_core::diagnostics::fit_warnings(
-                &report,
-                rustmc_core::diagnostics::SamplerTelemetry::NonHamiltonian {
-                    sampler,
-                    constant: &constant,
-                },
-            )
-        });
+        let warnings = py.allow_threads(|| self.checks());
         crate::forecast_diagnostics::warnings_list(py, &warnings)
     }
 
     fn summary(&self) -> String {
-        self.inner
-            .diagnostics()
-            .to_table_with_sampler(Some(&format!("Sampler: {}", self.sampler())))
+        self.inner.diagnostics().to_table_with_warnings(
+            Some(&format!("Sampler: {}", self.sampler())),
+            &self.checks(),
+        )
     }
 
     #[getter]
@@ -290,6 +272,29 @@ impl PyRunoffFit {
         } else {
             "latent_count_gibbs"
         }
+    }
+}
+
+impl PyRunoffFit {
+    /// Every failed or unavailable check of this fit, by the core rule.
+    fn checks(&self) -> Vec<rustmc_core::diagnostics::FitWarning> {
+        let report = self.inner.diagnostics();
+        // An ultimate is a count: known exactly for a closed cohort, and
+        // its posterior can sit on one value, so constant draws are not
+        // a failure. Lag probabilities and intensities are continuous.
+        let constant: Vec<String> = report
+            .params
+            .iter()
+            .map(|p| p.name.clone())
+            .filter(|name| name.starts_with("ultimate["))
+            .collect();
+        rustmc_core::diagnostics::fit_warnings(
+            &report,
+            rustmc_core::diagnostics::SamplerTelemetry::NonHamiltonian {
+                sampler: self.sampler(),
+                constant: &constant,
+            },
+        )
     }
 }
 

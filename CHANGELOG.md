@@ -19,6 +19,16 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- `summary()` now prints every check that `warnings()` reports as failed. It had its own
+  shorter list, so a fit whose only failure was tree-depth saturation, a low E-BFMI or a
+  known limitation of its sampler printed no warning. There is one `WARNING:` line per
+  code, with the message `warnings()` gives and, when several records share the code, the
+  worst of them and their number. The old wording (`Some R-hat values > 1.01`) is gone.
+  Every `BayesianSeasonalLocalLevel` summary without MA(1) noise, and the other fits that
+  carry `known_limitation`, now end with that warning. A quantity the model holds
+  constant, such as a fixed variance, no longer prints an R-hat warning. In Rust,
+  `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
+  `to_table()` still prints only the checks its report can make.
 
 ### Breaking changes
 

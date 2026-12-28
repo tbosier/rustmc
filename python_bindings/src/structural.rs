@@ -304,13 +304,14 @@ impl PyStructuralFit {
         forecast_diagnostics::warnings_list(py, &warnings)
     }
     fn summary(&self) -> String {
-        self.inner.diagnostics().to_table_with_sampler(Some(
-            if self.inner.config.student_df.is_some() {
-                "Sampler: Gibbs/FFBS with Student-t Gamma precision updates"
-            } else {
-                "Sampler: conjugate Gibbs/FFBS"
-            },
-        ))
+        let sampler = if self.inner.config.student_df.is_some() {
+            "Sampler: Gibbs/FFBS with Student-t Gamma precision updates"
+        } else {
+            "Sampler: conjugate Gibbs/FFBS"
+        };
+        self.inner
+            .diagnostics()
+            .to_table_with_warnings(Some(sampler), &self.inner.warnings())
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

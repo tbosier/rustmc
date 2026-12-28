@@ -415,7 +415,7 @@ pub(crate) trait ForecastFit {
 
 pub(crate) fn fit_summary(fit: &impl ForecastFit) -> String {
     fit.report()
-        .to_table_with_sampler(Some(&fit.summary_line()))
+        .to_table_with_warnings(Some(&fit.summary_line()), &fit.warnings())
 }
 
 pub(crate) fn fit_diagnostics<'py>(
