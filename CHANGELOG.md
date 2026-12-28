@@ -19,6 +19,14 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- `warnings()` of a fit with one chain now holds a record with the new code
+  `single_chain` and status `"unavailable"`, for every engine. One chain that stayed in
+  one mode of a two-mode posterior used to return an empty list, which the reference says
+  means that every check ran and passed. The record does not count for `flagged()`, but
+  code that tests `warnings() == []` on one-chain fits, including those of `sample_batch`
+  and `batch_sample` at their defaults, will no longer see an empty list. In Rust,
+  `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
+  another arm.
 
 ### Breaking changes
 

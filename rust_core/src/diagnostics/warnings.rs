@@ -25,6 +25,10 @@
 //!   model declares it can hold that quantity constant (see
 //!   [`SamplerTelemetry::NonHamiltonian`]); then the check is only
 //!   unavailable and does not flag the fit.
+//! - Agreement between chains needs [`MIN_CHAINS_TO_COMPARE`] of them. The
+//!   R-hat of a fit with one chain compares the halves of that chain, so it
+//!   cannot show a mode the chain never visited; such a fit reports the
+//!   check as unavailable.
 use super::{DiagnosticsReport, TransitionDiagnosticsReport, MIN_DIAGNOSTIC_DRAWS_PER_CHAIN};
 
 /// Rank-normalized split R-hat above this fails.
@@ -33,6 +37,8 @@ pub const R_HAT_THRESHOLD: f64 = 1.01;
 pub const ESS_THRESHOLD: f64 = 400.0;
 /// A chain's E-BFMI below this fails.
 pub const E_BFMI_THRESHOLD: f64 = 0.3;
+/// The fewest chains that can be compared with each other.
+pub const MIN_CHAINS_TO_COMPARE: usize = 2;
 /// Divergences and saturated trees above this count fail.
 const COUNT_THRESHOLD: f64 = 0.0;
 
@@ -47,6 +53,8 @@ pub enum WarningCode {
     TreeDepthSaturation,
     /// R-hat and ESS could not be computed for a parameter.
     DiagnosticsUnavailable,
+    /// The fit has one chain, so no chains could be compared.
+    SingleChain,
     /// A documented problem of the model's sampler that its diagnostics may
     /// not show on a given fit.
     KnownLimitation,
@@ -54,11 +62,12 @@ pub enum WarningCode {
 
 impl WarningCode {
     /// Every code, in the order [`fit_warnings`] reports them.
-    pub const ALL: [WarningCode; 8] = [
+    pub const ALL: [WarningCode; 9] = [
         WarningCode::RHat,
         WarningCode::EssBulk,
         WarningCode::EssTail,
         WarningCode::DiagnosticsUnavailable,
+        WarningCode::SingleChain,
         WarningCode::Divergences,
         WarningCode::EBfmi,
         WarningCode::TreeDepthSaturation,
@@ -75,6 +84,7 @@ impl WarningCode {
             WarningCode::EBfmi => "e_bfmi",
             WarningCode::TreeDepthSaturation => "tree_depth_saturation",
             WarningCode::DiagnosticsUnavailable => "diagnostics_unavailable",
+            WarningCode::SingleChain => "single_chain",
             WarningCode::KnownLimitation => "known_limitation",
         }
     }
@@ -169,8 +179,9 @@ pub enum SamplerTelemetry<'a> {
 }
 
 /// Every failed or unavailable check of one fit, in a fixed order: each
-/// parameter's R-hat, bulk ESS, tail ESS and availability records, then
-/// divergences, E-BFMI per chain and tree-depth saturation.
+/// parameter's R-hat, bulk ESS, tail ESS and availability records, then the
+/// record of a single chain, divergences, E-BFMI per chain and tree-depth
+/// saturation.
 pub fn fit_warnings(
     report: &DiagnosticsReport,
     telemetry: SamplerTelemetry<'_>,
@@ -190,6 +201,7 @@ pub fn fit_warnings(
             &mut warnings,
         );
     }
+    warnings.extend(single_chain_warning(report.num_chains));
     match telemetry {
         SamplerTelemetry::Hamiltonian(transitions) => {
             hamiltonian_warnings(transitions, &mut warnings);
@@ -199,6 +211,23 @@ pub fn fit_warnings(
         }
     }
     warnings
+}
+
+/// The record of a fit whose only chain could not be compared with another.
+pub(crate) fn single_chain_warning(num_chains: usize) -> Option<FitWarning> {
+    (num_chains == 1).then(|| {
+        FitWarning::new(
+            WarningCode::SingleChain,
+            WarningStatus::Unavailable,
+            num_chains as f64,
+            MIN_CHAINS_TO_COMPARE as f64,
+        )
+        .message(format!(
+            "agreement between chains is not checked: the fit has 1 chain, and comparing \
+             chains needs at least {MIN_CHAINS_TO_COMPARE} of them; its R-hat compares the \
+             halves of that chain, so a mode it never visited would not show"
+        ))
+    })
 }
 
 pub(crate) fn parameter_warnings(

@@ -148,6 +148,49 @@ def test_independent_normals_raise_nothing(seed):
     assert fit.warnings() == []
 
 
+def two_modes():
+    """One parameter with equal modes at -6 and 6, six standard deviations out."""
+    m = rustmc.ModelBuilder()
+    a = m.normal_prior("a", 0.0, 100.0)
+    m.potential("modes", ((-(a - 6.0) ** 2 / 2).exp() + (-(a + 6.0) ** 2 / 2).exp()).log())
+    return m.compile()
+
+
+def test_one_chain_is_reported_as_compared_with_no_other():
+    compiled = two_modes()
+    options = dict(draws=3000, warmup=500, show_progress=False)
+    fit = compiled.sample({}, chains=1, seed=1, **options)
+    # The chain never saw half of the posterior, and nothing it can measure
+    # about itself shows that.
+    assert len(set(np.sign(fit.get_samples()["a"]))) == 1
+    (warning,) = fit.warnings()
+    assert_messages_state_thresholds([warning])
+    assert warning.pop("message").startswith("agreement between chains is not checked")
+    assert warning == dict(code="single_chain", status="unavailable", parameter=None,
+                           chain=None, value=1.0, threshold=2.0)
+    assert "single_chain" not in codes(
+        compiled.sample({}, chains=2, seed=1, **options).warnings(), "unavailable"
+    )
+
+    # An unavailable check flags no cell, or every one-chain batch would be.
+    batch = compiled.sample_batch([{}] * 3, ids=["a", "b", "c"], chains=1, seed=1, **options)
+    for id in ["a", "b", "c"]:
+        assert codes(batch.get(id).warnings(), "unavailable") == {"single_chain"}
+    assert batch.flagged() == batch.flagged(ignore=["single_chain"]) == []
+
+
+def test_one_chain_forecasting_fits_report_it_too():
+    schedule = dict(draws=50, warmup=50, seed=1)
+    batch = local_level().fit_batch([series(1)], ids=["cell"], chains=1, **schedule)
+    for warnings in [local_level().fit(series(1), chains=1, **schedule).warnings(),
+                     batch.warnings()["cell"]]:
+        assert [w["status"] for w in warnings if w["code"] == "single_chain"] == ["unavailable"]
+        assert_messages_state_thresholds(warnings)
+    assert batch.flagged(ignore=["r_hat", "ess_bulk", "ess_tail"]) == []
+    two = local_level().fit(series(1), chains=2, **schedule).warnings()
+    assert all(w["code"] != "single_chain" for w in two)
+
+
 def test_batch_flagged_returns_exactly_the_injected_bad_cells():
     compiled = centred_eight_schools()
     broken = {"school": np.arange(8.0), "inv_sigma": np.ones(8)}  # no response
