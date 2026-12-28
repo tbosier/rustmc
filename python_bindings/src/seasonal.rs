@@ -102,7 +102,7 @@ impl PyBayesianSeasonalLocalLevel {
         };
         let effects = match initial_seasonal_effects {
             Some(effects) => real_vector(effects, "initial_seasonal_effects")?,
-            None => vec![0.0; period],
+            None => zero_seasonal_effects(period).map_err(inference_error)?,
         };
         // Reuse the fixed structural constructor for immediate shape,
         // sum-to-zero, and covariance validation.

@@ -323,6 +323,25 @@ pub fn checked_value_count(
     }
 }
 
+/// Refuse a schedule of more than [`MAX_MATERIALIZED_VALUES`] iterations over
+/// all chains, counting warmup and thinned iterations.
+///
+/// `SamplerConfig::validate` puts the same limit on a graph fit, which keeps a
+/// record of every iteration. These samplers keep nothing for a warmup or
+/// thinned iteration, so no allocation limit covers them: without this check
+/// `warmup=2**63` is accepted and never returns.
+pub(crate) fn check_iterations(chains: usize, per_chain: usize) -> Result<(), String> {
+    match chains.checked_mul(per_chain) {
+        Some(total) if total <= MAX_MATERIALIZED_VALUES => Ok(()),
+        _ => Err(format!(
+            "{chains} chain(s) of {per_chain} iterations, counting warmup and thinning, exceed \
+             the safety limit of {} million iterations in all; reduce chains, warmup, draws or \
+             thinning",
+            MAX_MATERIALIZED_VALUES / 1_000_000
+        )),
+    }
+}
+
 /// Guard a forecast that stores `arrays` values per step for every retained
 /// draw of possibly ragged `chains`.
 pub(crate) fn check_forecast_size<D>(
@@ -691,6 +710,8 @@ impl GibbsSchedule {
             .checked_mul(thinning)
             .and_then(|retained| warmup.checked_add(retained))
             .ok_or_else(|| invalid("warmup, draws, and thinning imply too many iterations"))?;
+        check_iterations(chains, iterations)
+            .map_err(BayesianForecastError::InvalidConfiguration)?;
         Ok(Self {
             chains,
             warmup,
@@ -1106,6 +1127,22 @@ mod tests {
         assert!(GibbsSchedule::new(1, 1, 0, 1).is_err());
         assert!(GibbsSchedule::new(1, 1, 1, 0).is_err());
         assert!(GibbsSchedule::new(1, 1, usize::MAX, 2).is_err());
+    }
+
+    #[test]
+    fn schedules_are_limited_by_iterations_over_all_chains() {
+        let limit = MAX_MATERIALIZED_VALUES;
+        assert!(GibbsSchedule::new(5, limit / 5 - 4, 2, 2).is_ok());
+        assert!(GibbsSchedule::new(1, 0, 1, limit).is_ok());
+        for (chains, warmup, draws, thinning) in [
+            (5, limit / 5 - 3, 2, 2),
+            (1, 0, 1, limit + 1),
+            (1, usize::MAX - 1, 1, 1),
+            (usize::MAX, 1, 1, 1),
+        ] {
+            let error = GibbsSchedule::new(chains, warmup, draws, thinning).unwrap_err();
+            assert!(error.to_string().contains("safety limit"), "{error}");
+        }
     }
 
     #[test]

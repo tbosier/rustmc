@@ -876,6 +876,7 @@ fn build_mu_expr(
 }
 
 pub(super) fn validate_definition(spec: &ModelSpec) -> ModelResult<()> {
+    validate_parameter_count(spec)?;
     let positive_hyper = |hp: &HyperParam| -> ModelResult<()> {
         if let HyperParam::Const(v) = hp {
             validate_positive_finite("prior scale/rate", *v)?;

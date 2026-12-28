@@ -1,8 +1,13 @@
 """Requests too large to hold raise instead of aborting the interpreter.
 
 A failed Rust allocation aborts the process, so each of these calls used to
-take Python down with "memory allocation ... failed".
+take Python down with "memory allocation ... failed", or ran a warmup that
+could not finish.
 """
+
+import json
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -41,3 +46,94 @@ def test_oversized_prediction_raises():
     with pytest.raises(ValueError, match="safety limit"):
         fit.predict(sizes={"obs": HUGE})
     assert fit.predict(sizes={"obs": 4})["obs"].shape == (2, 20, 4)
+
+
+# Without its guard each call below aborts, panics, never returns, or fills
+# memory first, so it runs in a child with a time limit and a memory cap.
+CHILD = """
+import numpy as np, rustmc as r
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (2**33, 2**33))
+except (ImportError, OSError, ValueError):
+    pass
+ig = r.InverseGammaPrior(3.0, 1.0)
+y = [1.0, 2.0, 3.0, 2.0, 1.0, 2.5, 3.0, 2.0]
+V = r.VarianceParameter
+level = r.StructuralComponent.level("l", V.inverse_gamma(3.0, 1.0), initial_mean=0.0,
+                                    initial_variance=4.0)
+def vector_model(n):
+    b = r.ModelBuilder()
+    beta = b.vector_normal_prior("beta", n)
+    b.normal_likelihood("obs", beta @ "x", 1.0, "y")
+    return b
+def fit(model, *data, **options):
+    return model.fit(*data, **{**dict(chains=2, draws=5, warmup=5), **options})
+try:
+    CALL
+except ValueError as error:
+    print(type(error).__name__, error)
+"""
+
+
+def refusal(call):
+    """The type and message of the ValueError that `call` raises in a child."""
+    done = subprocess.run([sys.executable, "-c", CHILD.replace("CALL", call)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    return done.stdout
+
+
+@pytest.mark.parametrize("period", ["10**13", "2**62", "2**63"])
+def test_oversized_seasonal_periods_raise(period):
+    message = refusal(f"r.BayesianSeasonalLocalLevel({period}, ig, ig, ig)")
+    assert message.startswith("InferenceError") and "safety limit" in message
+    message = refusal(f"r.LinearGaussianStateSpace.seasonal_local_level({period}, 1.0, 1.0, 1.0)")
+    assert message.startswith("StateSpaceError") and "safety limit" in message
+
+
+@pytest.mark.parametrize("use", [
+    "vector_model(10**13).compile()",
+    "r.sample(vector_model(10**13).build(), data={'x': np.ones((8, 1)), 'y': y})",
+    "r.sample_prior_predictive(vector_model(10**13).build(), {'x': np.ones((8, 1)), 'y': y}, 3)",
+])
+def test_oversized_vector_priors_raise(use):
+    assert "safety limit" in refusal(use)
+
+
+SCHEDULED = {
+    "local_level": "fit(r.BayesianLocalLevel(ig, ig), y, {})",
+    "trend": "fit(r.BayesianLocalLinearTrend(ig, ig, ig), y, {})",
+    "seasonal": "fit(r.BayesianSeasonalLocalLevel(3, ig, ig, ig), y, {})",
+    "seasonal_ma1": "fit(r.BayesianSeasonalLocalLevel(3, ig, ig, ig, observation_noise='ma1'), y, {})",
+    "regression": "fit(r.BayesianLocalLevel(ig, ig), y, exog=np.arange(8.0).reshape(-1, 1), "
+                  "coefficient_prior=r.GaussianCoefficientPrior([0.0], [[1.0]]), {})",
+    "hurdle": "fit(r.BayesianHurdleLogNormal(ig, ig), y, {})",
+    "hierarchical": "fit(r.BayesianHierarchicalMean(ig, ig, ig), [y, y], [0, 1], {})",
+    "structural": "fit(r.StructuralModel([level], observation_variance=V.inverse_gamma(3.0, 1.0)), y, {})",
+    "dynamic_poisson": "fit(r.BayesianDynamicPoisson(), [[1.0, 2.0]], {})",
+    "dynamic_hurdle": "fit(r.BayesianDynamicHurdleLogNormal(), [[1.0, 2.0]], {})",
+    "forecast_batch": "r.BayesianLocalLevel(ig, ig).fit_batch([y], ['a'], {})",
+    "runoff": "fit(r.DirichletMultinomialRunoff([1.0, 1.0]), np.array([[1.0, np.nan]]), [0], 0, {})",
+}
+
+
+@pytest.mark.parametrize("sampler,option", [
+    (sampler, option) for option in ("warmup=2**63", "thin=10**13") for sampler in SCHEDULED
+    if (sampler, option) != ("runoff", "thin=10**13")  # it has no thinning
+])
+def test_schedules_that_cannot_finish_raise(sampler, option):
+    assert "safety limit" in refusal(SCHEDULED[sampler].format(option))
+
+
+def test_the_schedule_limit_counts_only_a_warmup_that_runs():
+    # Known totals are sampled exactly, and docs/runoff.md says warmup is ignored.
+    assert refusal("fit(r.DirichletMultinomialRunoff([1.0, 1.0]), np.array([[1.0, np.nan]]), "
+                   "[0], 0, [3], warmup=10**13)") == ""
+
+
+def test_the_schedule_limit_does_not_apply_to_saved_fits():
+    fit = r.BayesianDynamicPoisson().fit([[1.0, 2.0]], chains=1, draws=2, warmup=5)
+    saved = json.loads(fit.to_json())
+    saved["posterior"]["config"]["warmup"] = 10**9
+    assert r.DynamicGLMFit.from_json(json.dumps(saved)).draws == 2

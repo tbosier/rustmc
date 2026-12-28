@@ -1,12 +1,35 @@
 //! Checks a definition must pass before it is compiled: names, references,
 //! hyperparameters and observed values.
+use crate::forecast_common::MAX_MATERIALIZED_VALUES;
 use crate::graph::{Graph, NodeId};
 use crate::param_ref::{validate_param_references, ParamReference};
+use crate::sampler::check_request_size;
 use std::collections::HashMap;
 
 use super::*;
 
+/// Refuse a definition that declares more than [`MAX_MATERIALIZED_VALUES`]
+/// parameters. Compiling allocates a name for each and the template data a
+/// column for each, so this runs before both.
+pub(super) fn validate_parameter_count(spec: &ModelSpec) -> ModelResult<()> {
+    let count = spec.priors.iter().fold(0usize, |total, prior| {
+        total.saturating_add(match prior {
+            PriorSpec::VectorNormal { n, .. } => *n,
+            _ => 1,
+        })
+    });
+    check_request_size(
+        "the model's parameters",
+        &[count],
+        MAX_MATERIALIZED_VALUES,
+        "reduce the length of its vector priors",
+    )
+    .map_err(ModelError::invalid)?;
+    Ok(())
+}
+
 pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)> {
+    validate_parameter_count(spec)?;
     let mut one_d = spec.bound_data_1d.clone();
     let mut two_d = spec.bound_data_2d.clone();
     let vector_sizes: HashMap<&str, usize> = spec

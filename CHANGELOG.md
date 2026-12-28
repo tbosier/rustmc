@@ -19,6 +19,19 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- Three calls that took the Python interpreter down now raise.
+  `BayesianSeasonalLocalLevel` and `LinearGaussianStateSpace.seasonal_local_level`
+  allocated a zero for each step of `period` before checking it, so a period of `10**13`
+  aborted the process and one of `2**62` raised a `PanicException`. Compiling a model
+  with an oversized `vector_normal_prior` allocated a name or a column per element
+  first. A model may now declare at most 25 million parameters.
+- Every forecasting fit that iterates is limited to 25 million iterations over all of its
+  chains, counting `warmup + draws * thin` for each, and raises above that. Before,
+  `warmup=2**63` or `thin=10**13` was accepted and never returned. This covers the
+  local-level, trend, seasonal, regression, hurdle, hierarchical-mean, structural and
+  dynamic GLM fits, `fit_batch`, and runoff fits with an unknown total. Graph models
+  already had the limit on `chains * (warmup + draws)`. A longer schedule that would
+  have finished is refused too; saved fits load whatever schedule they record.
 
 ### Breaking changes
 

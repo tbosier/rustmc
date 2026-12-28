@@ -173,6 +173,14 @@ pool trends or seasonal shapes and is not a stochastic local-level model. A comm
 within-program observation variance and shared group/program variances are assumed;
 variance priors can materially influence singleton programs and weakly populated groups.
 
+## Limits on the sampling schedule
+
+A forecasting fit is limited to 25 million iterations over all of its chains, where each
+chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
+sampling starts. `sample()`, `CompiledModel.sample()` and the graph-model batch calls
+have the same limit on `chains * (warmup + draws)` and raise `ValueError`. A model may
+declare at most 25 million parameters, counting each element of a vector prior.
+
 ## Forecast seeds
 
 Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix the

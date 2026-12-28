@@ -5,8 +5,8 @@
 use crate::autodiff::softplus;
 use crate::forecast_common::BayesianForecastError as Error;
 use crate::forecast_common::{
-    checked_value_count, invalid_config, numerical, retains, run_chains, standard_normal,
-    DYNAMIC_GLM_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    check_iterations, checked_value_count, invalid_config, numerical, retains, run_chains,
+    standard_normal, DYNAMIC_GLM_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     DYNAMIC_GLM_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
     DYNAMIC_GLM_PRIOR_FORECAST_SEED_DOMAIN as PRIOR_FORECAST_SEED_DOMAIN,
     DYNAMIC_GLM_PRIOR_SEED_DOMAIN as PRIOR_SEED_DOMAIN, MAX_MATERIALIZED_VALUES,
@@ -272,6 +272,9 @@ pub fn fit_dynamic_glm(
     config: &DynamicGlmConfig,
 ) -> Result<DynamicGlmPosterior, Error> {
     config.validate()?;
+    // Not in `validate`, which loading a saved fit also runs.
+    check_iterations(config.chains, config.warmup + config.draws * config.thin)
+        .map_err(invalid_config)?;
     let groups = y.len();
     let times = y.first().map_or(0, Vec::len);
     if groups == 0 || times == 0 || y.iter().any(|row| row.len() != times) {
