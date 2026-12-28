@@ -177,7 +177,27 @@ variance priors can materially influence singleton programs and weakly populated
 
 Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix the
 draws: the same fit, horizon, inputs and seed give the same draws on one build and
-platform, and an explicit seed draws what it drew in 0.16.0.
+platform.
+
+One seed is safe for a whole run. A fit's random stream is keyed to its observations as
+well as its seed, and a forecast's or graph prediction's to the posterior it is made
+from, so series fitted separately get unrelated draws whether you pass one seed for all
+of them or none. You can add their draws up for a total, or subtract them for a
+comparison, and the spread is what independent forecasts give. Three things to know:
+
+- Series with identical observations, such as two products that never sold, still share
+  a stream at one seed. Give them different seeds, or fit them with `fit_batch`, which
+  derives a seed from each cell's ID.
+- Forecasts of one fit at one seed share their noise whatever the future inputs, so two
+  scenarios can be compared draw by draw. `forecast_scenarios()` instead gives each
+  scenario label its own seed.
+- Independent draws are not a claim that the series are independent. If their errors
+  move together, model them together.
+
+Through 0.16.0 the seed alone keyed these streams, and every fit defaults to
+`seed=42`, so separately fitted series moved together: the forecasts of two
+unrelated series could correlate at 0.99. Fits and forecasts from this version do not
+reproduce the draws of earlier ones at any seed.
 
 Without a seed, a fit forecasts with `fit.default_forecast_seed`, an integer derived
 from the seed the fit was sampled with:
@@ -201,8 +221,7 @@ covers `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
 use the fit's default when you pass no seed. A batch cell uses its own fit's default;
 see [independent batches](forecast-batches.md).
 
-Through 0.16.0 every forecasting fit defaulted to `seed=43`. Pass `seed=43` to
-reproduce a forecast made then without a seed. A `DynamicGLMFit` artifact saved by
+Through 0.16.0 every forecast defaulted to `seed=43`. A `DynamicGLMFit` artifact saved by
 0.16.0 already records its fit seed, so once loaded its default forecast follows the
 new rule. A `StructuralFit` loaded from a version 1 artifact, which does not record
 its seed, still defaults to 43.
@@ -214,8 +233,8 @@ seeds derived from its own `seed` argument and the origin, unless `fit_kwargs` o
 `naive_forecast()` and `ScenarioForecast.mixture()` have no fit seed to derive from
 and keep their fixed defaults. Graph-model prediction is not
 covered: `FitResult.predict()`, `posterior_predictive()` and `to_arviz(include_ppc=True)`
-still default to `seed=42` whatever seed the fit was sampled with, so pass a seed to
-them when you compare fits.
+still default to `seed=42` whatever seed the fit was sampled with. Their noise is keyed to
+the posterior too, so separate fits do not share it.
 
 ## Bayesian local-level forecasting
 

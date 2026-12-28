@@ -8,6 +8,23 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- Separately fitted series no longer share random numbers. Every fit defaults to
+  `seed=42`, and streams were keyed by the seed alone, so two unrelated series fitted
+  with default or equal seeds got nearly the same random draws: in
+  `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
+  forecasting models, and predictions from separate graph models at 0.93. **Any total, difference or
+  probability computed across separately fitted series was affected**: a total's interval was
+  too wide and a difference's too narrow. Forecasts of one series on its own were not
+  affected, nor were cells of `fit_batch` with different IDs, which already had their
+  own seeds. A fit's stream is now keyed to its observations too, and a forecast's or
+  prediction's to the posterior it is made from. This covers every forecasting model,
+  `DirichletMultinomialRunoff`, `FitResult.predict()`, `posterior_predictive()`,
+  `to_arviz(include_ppc=True)`, `sample_batch` predictions and `naive_forecast()`.
+  Consequences:
+  - **Every seeded draw of a forecasting fit, a forecast, a graph prediction and
+    `naive_forecast()` changes.** The posterior draws of graph models do not.
+  - Series with identical observations still share a stream at one seed.
+  - `rustmc_core::seeding` gains `data_seed` and `posterior_seed`.
 - The forecasting samplers for Gaussian state-space models mix their variances. Every one
   but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
   variance given a sampled state path, which nearly determines it, so chains barely moved
@@ -218,8 +235,7 @@ forecast noise unless the caller passed a seed.
   `DynamicGLMFit` now defaults to `seed=None`, which uses the new
   `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
   by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
-  gives identical draws. An explicit seed draws exactly what it drew in 0.16.0, so
-  pass `seed=43` to reproduce a forecast made then without one.
+  gives identical draws.
 - `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
   own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
   `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
