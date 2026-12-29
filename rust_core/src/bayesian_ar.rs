@@ -400,13 +400,14 @@ fn conjugate_posterior(
     prior: &NormalInverseGammaPrior,
 ) -> Result<ConjugatePosterior, BayesianForecastError> {
     let dimension = order + 1;
-    // Fit the series minus its median, so that a high level costs no precision:
-    // the lags of the original series are nearly multiples of the intercept's
-    // column of ones. The median is one of the observations and no outlier.
-    let mut sorted = observations.to_vec();
-    let center = *sorted
-        .select_nth_unstable_by(observations.len() / 2, f64::total_cmp)
-        .1;
+    // Fit the series minus a typical value, so that a high level costs no
+    // precision: the lags of the original series are nearly multiples of the
+    // intercept's column of ones. The median of up to 101 evenly spaced
+    // observations is one of them, resists outliers and needs little memory.
+    let stride = observations.len().div_ceil(101);
+    let mut sample: Vec<f64> = observations.iter().copied().step_by(stride).collect();
+    sample.sort_unstable_by(f64::total_cmp);
+    let center = sample[sample.len() / 2];
 
     // With `P = L L'` the prior is the rows `L' (coefficients - prior mean)`.
     // Only the first has the intercept, which is the centered one plus
@@ -789,7 +790,7 @@ mod tests {
     }
 
     /// Largest error of a conjugate posterior against exact values: of a mean in
-    /// posterior standard deviations, of a covariance relative to those of its
+    /// units of its standard deviation at unit innovation variance, of a covariance relative to those of its
     /// two coefficients, and of the scale relative to itself. `covariance` lists
     /// the lower triangle by rows.
     fn posterior_error(
@@ -823,7 +824,8 @@ mod tests {
 
     /// The expected values are the closed form in exact rational arithmetic
     /// (Python's `fractions`), and the integers keep every level exact in f64.
-    /// Normal equations, which this fit once used, fail from 1e8.
+    /// Normal equations, which this fit once used, lose digits as the square of
+    /// the level.
     #[test]
     fn a_high_level_costs_the_conjugate_posterior_no_precision() {
         let shifts = [

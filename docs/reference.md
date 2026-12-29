@@ -179,25 +179,37 @@ Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix t
 draws: the same fit, horizon, inputs and seed give the same draws on one build and
 platform.
 
-One seed is safe for a whole run. A fit's random stream is keyed to its observations as
-well as its seed, and a forecast's or graph prediction's to the posterior it is made
-from, so series fitted separately get unrelated draws whether you pass one seed for all
-of them or none. You can add their draws up for a total, or subtract them for a
-comparison, and the spread is what independent forecasts give. Three things to know:
+You can use one seed for a whole run of forecasting models. A fit's random stream is
+keyed to its observations as well as its seed, and a forecast's or graph prediction's to
+the posterior it is made from, so series fitted separately get unrelated draws whether
+you pass one seed for all of them or none. You can add their forecast draws up for a
+total, or subtract them for a comparison, and the spread is what independent forecasts
+give. Five things to know:
 
 - Series with identical observations, such as two products that never sold, still share
-  a stream at one seed. Give them different seeds, or fit them with `fit_batch`, which
-  derives a seed from each cell's ID.
-- Forecasts of one fit at one seed share their noise whatever the future inputs, so two
-  scenarios can be compared draw by draw. `forecast_scenarios()` instead gives each
-  scenario label its own seed.
+  a stream at one seed, even when their predictors or exposure differ. Give them
+  different seeds, or fit them with `fit_batch`, which derives a seed from each cell's
+  ID.
+- **The posterior draws of graph models are keyed by the seed alone.** Two models with
+  different data can then get draws that move together, most of all with Pathfinder or
+  `init="pathfinder"`. Give separate graph fits different seeds before comparing their
+  parameters.
+- Forecasts of one fit at one seed and horizon draw from one stream, so two sets of
+  future inputs to a Gaussian model can be compared draw by draw. Count and hurdle
+  models use up random numbers at a rate that depends on the inputs, so their draws do
+  not stay paired. `forecast_scenarios()` instead gives each scenario label its own
+  seed.
+- `ScenarioForecast.mixture()` picks scenarios by its own seed alone. Mixtures of
+  separate series with the same probabilities pick the same scenario in each draw,
+  which is right when the scenarios are the same event. Pass different seeds when they
+  are not.
 - Independent draws are not a claim that the series are independent. If their errors
   move together, model them together.
 
 Through 0.16.0 the seed alone keyed these streams, and every fit defaults to
 `seed=42`, so separately fitted series moved together: the forecasts of two
-unrelated series could correlate at 0.99. Fits and forecasts from this version do not
-reproduce the draws of earlier ones at any seed.
+unrelated series could correlate at 0.99. The same seed does not reproduce the draws
+of those versions.
 
 Without a seed, a fit forecasts with `fit.default_forecast_seed`, an integer derived
 from the seed the fit was sampled with:
@@ -1247,7 +1259,7 @@ three data seeds each, with 4 chains, 300 warmup and 500 draws. Each row gives, 
 those ten settings, the range of the worst R-hat over seeds and the smallest bulk ESS
 of any fit, out of 2000 draws. "Before" is the same run with the samplers this change
 replaced, which are those of 0.16.0; "same" marks the two models that already integrated
-their states out, whose draws did not change. The full output is in
+their states out. The full output is in
 `benchmarks/results/2026-12-28-state-variance-mixing-before.txt` and `-after.txt`:
 
 | Fit | Variance | Worst R-hat over the ten settings | Smallest bulk ESS | Before |
