@@ -112,7 +112,8 @@ impl<'a> CompoundSampler<'a> {
     /// `c`, the streams a whole-vector fit with the same seed uses (one for
     /// a random start, one for the transitions), so draws are identical for
     /// any `num_threads` as long as every kernel takes its randomness from
-    /// the generator it is passed. A compound fit with one
+    /// the generator it is passed. The seed is not keyed to the target's data, so
+    /// give separate fits different seeds. A compound fit with one
     /// [`super::Nuts`] block over every coordinate, in order, reproduces
     /// `sample_target`'s NUTS draws exactly.
     ///

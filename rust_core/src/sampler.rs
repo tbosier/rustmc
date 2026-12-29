@@ -882,15 +882,16 @@ pub fn sample_nuts_experimental(
     }
     let initial = checked_initial(&graph, &binding, &config, initial)?;
     let nuts_config = config.nuts_config();
+    let seed = binding.fit_seed(config.seed);
     with_thread_pool(config.num_threads, || {
         let chains: Vec<(ChainResult, MassMatrix)> = (0..config.num_chains)
             .into_par_iter()
             .map(|chain| {
                 let position = match &initial {
                     Some(positions) => positions[chain].clone(),
-                    None => random_graph_initial_position(&graph, &binding, config.seed, chain)?,
+                    None => random_graph_initial_position(&graph, &binding, seed, chain)?,
                 };
-                let mut rng = chain_rng(config.seed, chain);
+                let mut rng = chain_rng(seed, chain);
                 let mut evaluator = Evaluator::try_with_binding(&graph, binding.clone())
                     .map_err(|error| error.to_string())?;
                 Ok(nuts::run_chain_reporting_metric(
@@ -947,8 +948,9 @@ fn sample_checked(
 
 /// Run every chain of one fit on the current Rayon pool.
 ///
-/// Chain `c` samples from [`chain_rng`]`(config.seed, c)` and starts at
-/// `initial[c]`, or at a [`random_initial_position`] when none was supplied.
+/// Chain `c` samples from [`chain_rng`]`(seed, c)`, where `seed` is `config.seed` keyed to
+/// the data ([`DataBinding::fit_seed`]), and starts at `initial[c]`, or at a
+/// [`random_initial_position`] when none was supplied.
 fn run_chains(
     graph: &Graph,
     binding: &DataBinding,
@@ -956,14 +958,15 @@ fn run_chains(
     initial: Option<&[Vec<f64>]>,
     progress: Option<&ProgressState>,
 ) -> Result<Vec<ChainResult>, String> {
+    let seed = binding.fit_seed(config.seed);
     (0..config.num_chains)
         .into_par_iter()
         .map(|chain| {
             let position = match initial {
                 Some(positions) => positions[chain].clone(),
-                None => random_graph_initial_position(graph, binding, config.seed, chain)?,
+                None => random_graph_initial_position(graph, binding, seed, chain)?,
             };
-            let mut rng = chain_rng(config.seed, chain);
+            let mut rng = chain_rng(seed, chain);
             let mut evaluator = Evaluator::try_with_binding(graph, binding.clone())
                 .map_err(|error| error.to_string())?;
             Ok(run_kernel(

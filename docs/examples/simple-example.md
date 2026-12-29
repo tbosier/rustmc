@@ -89,10 +89,10 @@ print(fit.summary())
 
 Parameter        mean      std     hdi_3%    hdi_97%   ess_bulk   ess_tail    r_hat  mcse_mean
 ──────────────────────────────────────────────────────────────────────────────────────────────
-beta           2.3866   0.0654     2.2660     2.5110       7487       5430   1.0000   0.000756
-sigma          1.4663   0.0467     1.3735     1.5502       7526       5332   1.0003   0.000541
+beta           2.3858   0.0672     2.2630     2.5129       6497       5056   1.0002   0.000833
+sigma          1.4661   0.0475     1.3761     1.5546       7467       5120   1.0000   0.000550
 ──────────────────────────────────────────────────────────────────────────────────────────────
-Mean accept rate: 0.91  │  Divergences: 0
+Mean accept rate: 0.92  │  Divergences: 0
 ```
 
 ## Read the diagnostics before the estimates
@@ -116,9 +116,9 @@ print(f"Step sizes: {[round(s, 4) for s in fit.step_sizes()]}")
 ```
 
 ```text
-True beta  = 2.5,  estimated = 2.3866 +/- 0.0654
-True sigma = 1.5, estimated = 1.4663 +/- 0.0467
-Step sizes: [0.7992, 0.9171, 0.9021, 0.96]
+True beta  = 2.5,  estimated = 2.3858 +/- 0.0672
+True sigma = 1.5, estimated = 1.4661 +/- 0.0475
+Step sizes: [0.9323, 0.8855, 0.984, 0.7645]
 ```
 
 ## Posterior predictive check
@@ -138,9 +138,9 @@ print(f"  PPC p-value (std): {ppc_p:.3f}")
 
 ```text
   y_rep shape:  (500, 500)
-  y_rep mean:   0.0205  (data mean: 0.0648)
-  y_rep std:    2.7587   (data std:  2.7586)
-  PPC p-value (std): 0.496
+  y_rep mean:   0.0173  (data mean: 0.0648)
+  y_rep std:    2.7591   (data std:  2.7586)
+  PPC p-value (std): 0.478
 ```
 
 ## Plots

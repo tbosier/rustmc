@@ -29,19 +29,32 @@ versioning while the public API is stabilized.
   `seed=42`, and streams were keyed by the seed alone, so two unrelated series fitted
   with default or equal seeds got nearly the same random draws: in
   `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
-  forecasting models, and predictions from separate graph models at 0.97. **Any total,
+  forecasting models, and predictions from separate graph models at 0.97. Posterior draws
+  of separate graph models could move together too: draws of a normal mean given two
+  observations correlated at 1.0 between datasets with Pathfinder or `init="pathfinder"`.
+  HMC draws moved together less. NUTS draws from random starts did so in that model, with
+  correlations up to 0.27, but not measurably in a regression, a hierarchical model or a
+  Poisson model. **Any total,
   difference or probability computed across separately fitted series was affected**: in
-  those ten cases a total's interval was too wide and a difference's too narrow. Forecasts
+  those cases a total's interval was too wide and a difference's too narrow. Forecasts
   of one series on its own were not affected, nor were cells of `fit_batch` with different
-  IDs, which already had their own seeds. A fit's stream is now keyed to its observations
-  too, and a forecast's or prediction's to the posterior it is made from. This covers
-  every forecasting model, `DirichletMultinomialRunoff`, `FitResult.predict()`,
-  `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` predictions and
-  `naive_forecast()`. Consequences:
-  - **Seeded draws of every forecasting fit, forecast, graph prediction and
-    `naive_forecast()` change.** The posterior draws of graph models do not: they are still
-    keyed by the seed alone.
+  IDs or the posterior draws of such cells of `sample_batch`, which already had their own
+  seeds. A fit's stream is
+  now keyed to its observations too, and a forecast's or prediction's to the posterior it
+  is made from. This covers every forecasting model, `DirichletMultinomialRunoff`, graph
+  models under every sampler and Pathfinder, `FitResult.predict()`,
+  `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` cells and their
+  predictions, and `naive_forecast()`. Consequences:
+  - **Seeded draws of every fit, forecast, graph prediction and `naive_forecast()`
+    change**, except for a graph model with no data.
   - Series with identical observations still share a stream at one seed.
+  - A graph model without a likelihood is keyed to all of its data. In one with a
+    likelihood, data read only through `potential()` do not count.
+  - Prior simulations are not keyed, so that two priors can be compared at one seed.
+  - Rust targets (`sample_target`, `CompoundSampler`, `modeling::fit` and `pathfinder`) hold
+    their own data, so they are still keyed by the seed alone. Give separate fits
+    different seeds. Rust functions that take a generator, such as `nuts::run_chain_bound`,
+    use it as it is.
   - `rustmc_core::seeding` gains `data_seed` and `posterior_seed`.
 - The forecasting samplers for Gaussian state-space models mix their variances. Every one
   but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
@@ -249,7 +262,7 @@ versioning while the public API is stabilized.
   Rust only; the Python bindings do not expose it yet.
 - The NUTS and HMC blocks run the crate's only NUTS and HMC code. The chain loops in
   `nuts.rs` and `hmc.rs` now drive a per-transition state (`NutsChain`, `HmcChain`)
-  that the blocks drive too. Seeded draws do not change: 48 seeded NUTS and HMC fits
+  that the blocks drive too. This does not change seeded draws: 48 seeded NUTS and HMC fits
   (graph and custom targets, every metric kind, warmups from 20 to 500, a fixed and a
   searched step size) and both experimental frozen and adapted fits give the same draws
   and transition records to the bit before and after. The ignored test
