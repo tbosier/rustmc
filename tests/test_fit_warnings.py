@@ -174,13 +174,17 @@ def test_summary_prints_every_failed_check_of_a_graph_fit():
     assert codes(shallow.warnings()) == {"tree_depth_saturation"}
     assert_summary_prints_the_failures(shallow)
 
-    funnel = compiled.sample(FUNNEL, seed=1, show_progress=False)
-    assert {"divergences", "e_bfmi", "r_hat"} <= codes(funnel.warnings())
-    assert_summary_prints_the_failures(funnel)
-
-    batch = compiled.sample_batch([FUNNEL], ids=["funnel"], seed=11, show_progress=False, **SHIPPED)
-    assert "e_bfmi" in codes(batch.get("funnel").warnings())
-    assert_summary_prints_the_failures(batch.get("funnel"))
+    # Which checks the funnel fails depends on the seed and the platform: E-BFMI
+    # passes at about one seed in ten.
+    alone, batched = set(), set()
+    for seed in range(1, 11):
+        fit = compiled.sample(FUNNEL, seed=seed, show_progress=False)
+        assert_summary_prints_the_failures(fit)
+        alone |= codes(fit.warnings())
+        batch = compiled.sample_batch([FUNNEL], ids=["funnel"], seed=seed, show_progress=False, **SHIPPED)
+        assert_summary_prints_the_failures(batch.get("funnel"))
+        batched |= codes(batch.get("funnel").warnings())
+    assert {"divergences", "e_bfmi", "r_hat"} <= alone & batched
 
 
 def test_summary_prints_every_failed_check_of_a_forecasting_fit():
