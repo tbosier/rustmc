@@ -150,7 +150,7 @@ which releases up to 0.16.0 cannot load. Version 1 artifacts still load; they do
 record a seed, so their forecasts default to `seed=43`, and they are saved again as version 1.
 Loading preserves floating-point values and seeded forecasts exactly within one
 version of rustmc; seeded draws are not promised to be stable across versions. The native
-fit intentionally does not store original observed values, except that one which fails
-the initial state check holds the first until it is saved; retain those in your
-application if you want to refit after new data arrive. Existing specialized
+fit intentionally does not store original observed values, except that a fit which fails
+the initial state check keeps the first one for its message and does not save it. Retain
+them in your application if you want to refit after new data arrive. Existing specialized
 forecasting presets remain available.

@@ -221,7 +221,6 @@ fn check_prior(amounts: &[f64], config: &HurdleLogNormalConfig) -> Option<Initia
             distance: 0.0,
             prior_mean: config.initial_log_level,
             prior_sd: config.initial_variance.sqrt(),
-            correlated: false,
             estimate: None,
             first_observation: None,
         });

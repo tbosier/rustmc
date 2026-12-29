@@ -14,12 +14,14 @@
 //! computes, under the model's own prior,
 //!
 //! ```text
-//! z[j] = (E[x[-1, j] | y] - prior mean) / sd(E[x[-1, j] | y])
+//! z[j] = (best[j] - prior mean) / se(best[j])
 //! ```
 //!
-//! for each coordinate `j` of the initial state, where the standard deviation
-//! is over series drawn from the model. At the variances that generated the
-//! data `z[j]` is exactly standard normal. The reported distance is the normal
+//! for each coordinate `j` of the initial state, where `best[j]` is the prior
+//! mean of that coordinate that fits the data best with the rest of the model
+//! as it is: its generalized least squares estimate. At the variances that
+//! generated the data `z[j]` is exactly standard normal, and the log
+//! likelihood gains `z[j]^2 / 2` from the move. The reported distance is the normal
 //! quantile of the two-sided tail probability averaged over the draws, at the
 //! coordinate where it is largest. The refit's variances are not the generating
 //! ones, so its false alarm rate is measured rather than derived:
@@ -89,11 +91,8 @@ pub struct InitialStateCheck {
     pub distance: f64,
     pub prior_mean: f64,
     pub prior_sd: f64,
-    /// Whether the prior ties the coordinate to other initial states, whose
-    /// means then have to move with its own.
-    pub correlated: bool,
-    /// Where the data put the coordinate when its prior is widened, for a
-    /// distance past the threshold.
+    /// The prior mean that fits the data best with the rest of the model as it
+    /// is, over all the draws together, for a distance past the threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate: Option<f64>,
     /// The first observed value, for a distance past the threshold. An
@@ -226,14 +225,14 @@ pub(crate) fn conflict_warning(
         variance,
         caveat,
     } = label(check.state);
-    let caveat = match (check.correlated, caveat) {
-        (true, "") => ", along with the initial means its prior is correlated with,",
-        _ => caveat,
-    };
     let prior_mean = plain(check.prior_mean);
-    let sds = (estimate - check.prior_mean).abs() / check.prior_sd;
-    let sds = plain(six_digits(sds).round());
-    let estimate = plain(round_to(estimate, check.prior_sd));
+    // Under a prior that correlates it with others, a mean can be off by less
+    // than its own standard deviation.
+    let digit = |value: f64, unit: f64| round_to(value, unit.max(f64::MIN_POSITIVE));
+    let off = (estimate - check.prior_mean).abs();
+    let sds = off / check.prior_sd;
+    let sds = plain(digit(six_digits(sds), sds.min(1.0)));
+    let estimate = plain(digit(estimate, off.min(check.prior_sd)));
     let (from, remedy) = match mean {
         Some(mean) => (
             format!("{mean}={prior_mean}"),
@@ -259,7 +258,7 @@ pub(crate) fn conflict_warning(
         format!(
             "{first}the data put {article}{state} near {estimate}, {sds} prior standard \
              deviations from {from}; {remedy}. The variances and forecast intervals of this fit \
-             can be wrong while R-hat looks fine (distance {:.1}, above the \
+             can be wrong while R-hat looks fine (distance {:.2}, above the \
              {PRIOR_CONFLICT_THRESHOLD} threshold)",
             check.distance,
         ),
@@ -292,6 +291,8 @@ pub(crate) fn check_initial_state(
     let mut draws = refit(BRIEF)?;
     let (mut state, mut distance) = furthest(&draws)?;
     if distance > PRIOR_CONFLICT_THRESHOLD {
+        // A long Student-t series fills hundreds of megabytes a time.
+        drop(draws);
         draws = refit(LONGER)?;
         (state, distance) = furthest(&draws)?;
     }
@@ -301,17 +302,18 @@ pub(crate) fn check_initial_state(
         distance,
         prior_mean,
         prior_sd: own[entry(state)].sqrt(),
-        correlated: (0..states).any(|k| k != state && own[entry(state) - state + k] != 0.0),
         estimate: None,
         first_observation: None,
     };
     if distance > PRIOR_CONFLICT_THRESHOLD {
-        let free = model.clone().with_initial_covariance(widened.to_vec());
-        let mut filter = InitialStateFilter::new(&free, inferred).ok()?;
-        let shifts = draws
-            .iter()
-            .map(|draw| shift(y, draw, &mut filter)[state].0);
-        let estimate = prior_mean + shifts.sum::<f64>() / draws.len() as f64;
+        // The one move that raises the draws' mean log likelihood the most.
+        let (mut total, mut curvature) = (0.0, 0.0);
+        for draw in &draws {
+            let (score, information) = scores(y, draw, &mut filter)[state];
+            total += score;
+            curvature += information * information;
+        }
+        let estimate = prior_mean + ratio(total, curvature);
         check.estimate = Some(estimate).filter(|v| v.is_finite());
         check.estimate?;
         check.first_observation = y.iter().copied().find(|v| !v.is_nan());
@@ -319,8 +321,17 @@ pub(crate) fn check_initial_state(
     Some(check)
 }
 
-fn shift(y: &[f64], draw: &Drawn, filter: &mut InitialStateFilter) -> Vec<(f64, f64)> {
-    filter.shift(y, &draw.variances, draw.noise, |t| draw.precision(t))
+fn scores(y: &[f64], draw: &Drawn, filter: &mut InitialStateFilter) -> Vec<(f64, f64)> {
+    filter.mean_scores(y, &draw.variances, draw.noise, |t| draw.precision(t))
+}
+
+/// `value / scale`, or 0 where the data say nothing, so that both are 0.
+fn ratio(value: f64, scale: f64) -> f64 {
+    if scale == 0.0 {
+        0.0
+    } else {
+        value / scale
+    }
 }
 
 /// The coordinate among `candidates` with the largest distance at the variances
@@ -333,12 +344,10 @@ fn furthest(
 ) -> Option<(usize, f64)> {
     let mut log_tails = vec![Vec::with_capacity(draws.len()); candidates.len()];
     for draw in draws {
-        let shift = shift(y, draw, filter);
+        let scores = scores(y, draw, filter);
         for (tails, &j) in log_tails.iter_mut().zip(candidates) {
-            let (shift, sd) = shift[j];
-            // Data that do not inform a coordinate leave it at its prior.
-            let z = if sd == 0.0 { 0.0 } else { shift.abs() / sd };
-            tails.push(log_two_sided_tail(z));
+            let (score, information) = scores[j];
+            tails.push(log_two_sided_tail(ratio(score, information).abs()));
         }
     }
     let mut furthest = (0, 0.0);
@@ -391,7 +400,8 @@ fn observation_row(model: &LinearGaussianStateSpace, t: usize) -> &[f64] {
 ///
 /// A coordinate's reach is its effect on the observation at time `t`, over
 /// `t + 1` so that a slope's effect on a late observation does not make a
-/// small slope look enough for an early one.
+/// small slope look enough for an early one. Nothing is added to a coordinate
+/// that reaches no observation.
 pub(crate) fn widened_covariance(
     y: &[f64],
     model: &LinearGaussianStateSpace,
@@ -411,10 +421,22 @@ pub(crate) fn widened_covariance(
         if value.is_nan() {
             continue;
         }
+        // A quarter turn of a cycle takes a coordinate through zero, which the
+        // power misses by a rounding error. That grows by about an epsilon of
+        // the rest of its column with each product.
+        let rounding = 4.0 * d as f64 * f64::EPSILON * (t + 1) as f64;
+        let mut size = vec![0.0_f64; d];
+        for row in power.chunks(d) {
+            for (size, p) in size.iter_mut().zip(row) {
+                *size = size.max(p.abs());
+            }
+        }
         let mut effect = vec![0.0; d];
         for (h, row) in observation_row(model, t).iter().zip(power.chunks(d)) {
-            for (e, p) in effect.iter_mut().zip(row) {
-                *e += h * p;
+            for ((e, p), size) in effect.iter_mut().zip(row).zip(&size) {
+                if p.abs() > rounding * size {
+                    *e += h * p;
+                }
             }
         }
         spread = spread.max((value - dot(&effect, model.initial_mean())).abs());
@@ -483,7 +505,7 @@ mod tests {
     /// The recursion against the regression of the initial state on the whole
     /// series, from the joint covariance the model's definition gives.
     #[test]
-    fn the_shift_and_its_variance_match_the_joint_gaussian() {
+    fn the_scores_match_the_joint_gaussian() {
         let y = [1.5, f64::NAN, -2.0, 4.0, 0.5];
         let rows: Vec<Vec<f64>> = (0..5).map(|t| vec![1.0, 0.3 * f64::from(t)]).collect();
         let noise = [0.4, 1.0, 2.5, 0.7, 0.1];
@@ -536,17 +558,12 @@ mod tests {
             .map(|&t| y[t] - dot(&loading(t, t + 1), &[0.5, -1.0]))
             .collect();
         let mut filter = InitialStateFilter::new(&model, &[0, 1]).unwrap();
-        let shift = filter.shift(&y, &[0.6, 0.2], 3.0, |t| 3.0 / noise[t]);
-        for (j, (actual, sd)) in shift.into_iter().enumerate() {
-            let cross: Vec<f64> = (seen.iter())
-                .map(|&t| {
-                    let a = loading(t, t + 1);
-                    p0[j * 2] * a[0] + p0[j * 2 + 1] * a[1]
-                })
-                .collect();
-            let weights = solve(joint.clone(), cross.clone());
-            assert!((actual - dot(&weights, &errors)).abs() < 1e-10);
-            assert!((sd * sd - dot(&weights, &cross)).abs() < 1e-10);
+        let scores = filter.mean_scores(&y, &[0.6, 0.2], 3.0, |t| 3.0 / noise[t]);
+        for (j, (score, information)) in scores.into_iter().enumerate() {
+            let effect: Vec<f64> = seen.iter().map(|&t| loading(t, t + 1)[j]).collect();
+            let weights = solve(joint.clone(), effect.clone());
+            assert!((score - dot(&weights, &errors)).abs() < 1e-10);
+            assert!((information * information - dot(&weights, &effect)).abs() < 1e-10);
         }
     }
 
@@ -564,9 +581,8 @@ mod tests {
         .and_then(|m| m.with_observation_rows(rows.iter().map(|r| r.to_vec()).collect()))
         .unwrap();
         let mut filter = InitialStateFilter::new(&model, &[]).unwrap();
-        let shift = filter.shift(y, &[], noise, |_| 1.0);
-        let z = |(shift, sd)| if sd == 0.0 { 0.0 } else { shift / sd };
-        shift.into_iter().map(z).collect()
+        let scores = filter.mean_scores(y, &[], noise, |_| 1.0);
+        scores.into_iter().map(|(a, b)| ratio(a, b)).collect()
     }
 
     #[test]
@@ -588,10 +604,11 @@ mod tests {
         assert!((z[0] - 5.0).abs() < 1e-9, "{z:?}");
         let z = standardized(&level, &[10.0, 0.0, -10.0], unit, 1e-18);
         assert!(z[0].abs() < 1e-6, "{z:?}");
-        // The second coefficient is independent of both observations.
-        let rows = [[1.0, -0.5]; 2];
-        let z = standardized(&rows, &[0.0, 8.0], [1.0, 0.5, 0.5, 1.0], 1.0);
-        assert!((z[0] - 3.577_708_764).abs() < 1e-8 && z[1] == 0.0, "{z:?}");
+        // No mean of either would help. The second has an effect of 1e-17,
+        // less than the rounding of what the first explains of it.
+        let rows = [[1.0, 0.0], [2.0, 0.0], [0.0, 1e-17]];
+        let z = standardized(&rows, &[20.0, -10.0, 0.0], [1.0, 0.1, 0.1, 1.0], 1.0);
+        assert!(z.iter().all(|z| z.abs() < 1e-12), "{z:?}");
     }
 
     #[test]
@@ -612,6 +629,22 @@ mod tests {
         assert!((wide[0] - 4_000_100.0).abs() < 1e-6 && (wide[3] - 4_000_001.0).abs() < 1e-6);
         // Only the first coordinate is widened when asked for one.
         assert_eq!(widened_covariance(&[200.0, 200.0], &trend, 1)[3], 1.0);
+        // A quarter turn, whose cosine is not quite 0, never brings the second
+        // coordinate to the observations of every other quarter.
+        let cosine = std::f64::consts::FRAC_PI_2.cos();
+        let harmonic = LinearGaussianStateSpace::new(
+            2,
+            vec![cosine, 1.0, -1.0, cosine],
+            vec![1.0, 0.0],
+            vec![0.0; 4],
+            1.0,
+            vec![0.0; 2],
+            vec![1.0, 0.0, 0.0, 1.0],
+        )
+        .unwrap();
+        let y = [f64::NAN, 5.0, f64::NAN, -5.0, f64::NAN, 5.0];
+        let wide = widened_covariance(&y, &harmonic, 2);
+        assert!(wide[0] > 100.0 && wide[3] == 1.0, "{wide:?}");
         // An observation that a fading state reaches by 1e-161.
         let mut y = vec![f64::NAN; 160];
         y.push(10.0);
@@ -666,7 +699,6 @@ mod tests {
             distance: 7.0,
             prior_mean: 10.0,
             prior_sd: 1.0,
-            correlated: false,
             estimate: Some(0.0),
             first_observation: Some(1e-320),
         };
@@ -679,14 +711,10 @@ mod tests {
         check.first_observation = None;
         assert!(message(&check).starts_with("the data put the initial level near 0, 10 prior"));
         assert!(message(&check).contains("set initial_mean near 0 or raise initial_variance"));
-        check.correlated = true;
-        let advice = "set initial_mean near 0, along with the initial means its prior is \
-                      correlated with, or raise";
-        assert!(message(&check).contains(advice));
     }
 
     #[test]
-    fn correlated_and_unobserved_coordinates() {
+    fn the_estimate_moves_one_mean_that_reaches_the_data() {
         let check = |rows: &[[f64; 3]], prior: [f64; 9], y: &[f64]| {
             let unit = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
             let model = LinearGaussianStateSpace::new(
@@ -710,15 +738,13 @@ mod tests {
             };
             check_initial_state(y, &model, &widened, &[], 3, refit).unwrap()
         };
-        // A level and a slope, whose means only fit together: at 0 the slope
-        // is 4.49 out, and moving its mean alone makes that worse.
-        let tied = [1.0, -0.9, 0.0, -0.9, 1.0, 0.0, 0.0, 0.0, 1.0];
-        let rows = [[1.0, 1.0, 0.0], [1.0, 2.0, 0.0]];
-        let tied = check(&rows, tied, &[30.0, 9.0]);
-        assert_eq!((tied.state, tied.correlated), (1, true));
-        assert!((tied.distance - 4.492).abs() < 1e-3, "{tied:?}");
-        let free = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-        assert!(!check(&rows, free, &[30.0, 9.0]).correlated);
+        // A level of 51 and a slope of -21 fit best together. With the slope's
+        // prior as it is, generalized least squares puts the level at 30.
+        let unit = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let level = check(&[[1.0, 1.0, 0.0], [1.0, 2.0, 0.0]], unit, &[30.0, 9.0]);
+        assert_eq!(level.state, 0);
+        assert!((level.distance - 300f64.sqrt()).abs() < 1e-9, "{level:?}");
+        assert!((level.estimate.unwrap() - 30.0).abs() < 1e-9, "{level:?}");
         // The third coefficient reaches nothing. Its correlation with the
         // others puts it 5 out, but no mean of it would change the data.
         let prior = [1.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.5, 0.5, 1.0];
@@ -727,6 +753,48 @@ mod tests {
         assert!(
             (unseen.distance - 12.5f64.sqrt()).abs() < 1e-9,
             "{unseen:?}"
+        );
+    }
+
+    #[test]
+    fn the_estimate_maximizes_the_mean_log_likelihood_of_the_draws() {
+        // Two unit normal coefficients; the noise decides what the second
+        // observation says of the first.
+        let (rows, y) = ([vec![1.0, 1.0], vec![0.2, 0.0]], [1.0, 50.0]);
+        let unit = vec![1.0, 0.0, 0.0, 1.0];
+        let zeros = vec![0.0; 2];
+        let model = LinearGaussianStateSpace::new(
+            2,
+            unit.clone(),
+            zeros.clone(),
+            vec![0.0; 4],
+            1.0,
+            zeros,
+            unit,
+        )
+        .and_then(|m| m.with_observation_rows(rows.to_vec()))
+        .unwrap();
+        let widened = widened_covariance(&y, &model, 2);
+        let noises = [0.5, 1.0, 3.0];
+        let draw = |noise| Drawn {
+            variances: vec![],
+            noise,
+            precisions: Precisions::One,
+        };
+        let refit = |_| Some(noises.map(draw).into());
+        let check = check_initial_state(&y, &model, &widened, &[], 2, refit).unwrap();
+        assert_eq!(check.state, 0);
+        let (mut score, mut information) = (0.0, 0.0);
+        for noise in noises {
+            let covariance = vec![vec![2.0 + noise, 0.2], vec![0.2, 0.04 + noise]];
+            let weights = solve(covariance, vec![1.0, 0.2]);
+            score += dot(&weights, &y);
+            information += dot(&weights, &[1.0, 0.2]);
+        }
+        let best = score / information;
+        assert!(
+            (check.estimate.unwrap() - best).abs() < 1e-9,
+            "{check:?} {best}"
         );
     }
 

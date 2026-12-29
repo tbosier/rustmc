@@ -130,6 +130,80 @@ def test_slopes_effects_and_coefficients_are_checked_by_name():
     assert conflicts(level().fit(y, **SCHEDULE, **exog(coefficient(30.0)))) == []
 
 
+def test_following_the_advice_ends_where_a_level_and_a_coefficient_trade_off():
+    # The predictor is uncentered and hardly varies: a level of 500 with a
+    # coefficient of -40 fits best, but that level alone is far worse than 0.
+    x = np.array([10.0, 10.1] * 10)[:, None]
+    y = np.array([100.0, 96.0] * 10)
+    means = {"initial_mean": 0.0, "coefficient_prior.mean[0]": 0.0}
+    for step in range(10):
+        fit = level(means["initial_mean"]).fit(
+            y, exog=x, coefficient_prior=coefficient(means["coefficient_prior.mean[0]"]),
+            **SCHEDULE)
+        assert fit.get_samples()["process_variance"].mean() < 1.0, means
+        records = conflicts(fit)
+        if not records:
+            break
+        name, value = re.search(r"set (\S+) near (-?\d+) or", records[0]["message"]).groups()
+        means[name] = float(value)
+    assert records == [] and step > 1, means
+
+
+def static(parts, y, noise=1.0, **options):
+    """The check of a structural model without innovations, whose posterior is known."""
+    model = rustmc.StructuralModel(parts, observation_variance=rustmc.VarianceParameter.fixed(noise))
+    fit = model.fit(np.asarray(y, dtype=float), chains=1, draws=1, warmup=0, seed=1, **options)
+    return json.loads(fit.to_json())["posterior"]["initial_state"], conflicts(fit)
+
+
+@pytest.mark.parametrize("x, prior, y, noise", [
+    ([[-0.5, 1.0], [0.1, 0.0]], [[1.0, 0.9], [0.9, 1.0]], [15.0, 45.0], 1.0),
+    # The prior holds the difference of the two to 1.4, and it is 20.
+    (np.tile(np.eye(2), (10, 1)), [[100.0, 99.0], [99.0, 100.0]], [10.0, -10.0] * 10, 1.0),
+    ([[1.0, -1.0001]], [[1.0, 1.0], [1.0, 1.00000001]], [0.001], 1e-8),
+    ([[1.0, 100.0], [1.0, 100.01]], np.eye(2), [0.1, -0.1], 1e-4),
+    # Observations that can move a mean by only 1e-12 prior deviations.
+    ([[1.0]] * 10, [[1e-26]], [5.0] * 10, 1.0),
+], ids=["correlated", "difference", "nearly singular", "nearly collinear", "narrow"])
+def test_the_distance_and_the_advice_are_the_least_squares_ones(x, prior, y, noise):
+    x, prior, y = np.array(x), np.array(prior), np.array(y)
+    covariance = noise * np.eye(len(y)) + x @ prior @ x.T
+    weights = np.linalg.solve(covariance, x)
+    information = np.sum(weights * x, axis=0)
+    move = weights.T @ y / information
+    distance = np.abs(move) * np.sqrt(information)
+    component = rustmc.StructuralComponent.regression("x", np.zeros(len(prior)), prior)
+    check, [record] = static([component], y, noise, exog=x)
+    named = check["state"]
+    assert distance[named] == pytest.approx(distance.max(), rel=1e-5)
+    assert check["distance"] == record["value"] == pytest.approx(distance.max(), rel=1e-5)
+    assert check["estimate"] == pytest.approx(move[named], rel=1e-5)
+    # Rounding for the message must not turn the advice into the mean it replaces.
+    said = float(re.search(r"near (\S+), ", record["message"])[1])
+    assert said == pytest.approx(move[named], rel=0.5)
+
+
+@pytest.mark.parametrize("gap", [2, 20_000])
+def test_a_seasonal_state_no_observation_reaches_is_not_blamed(gap):
+    # A harmonic's first coordinate is 0 at every other quarter, up to the
+    # rounding of cos(pi / 2), which grows with the steps between observations.
+    fixed = rustmc.VarianceParameter.fixed(0.0)
+    y = np.full(gap + 1, np.nan)
+    # The two disagree about the other coordinate, whose best mean stays at 0.
+    y[[0, gap]] = -1.0, -1.0 * (-1) ** (gap // 2 + 1)
+    parts = [rustmc.StructuralComponent.seasonal("q", 4.0, 1, fixed, 1.0)]
+    check, records = static(parts, y, 0.01)
+    assert check["distance"] < 1e-6 and records == []
+
+
+def test_a_small_transition_coefficient_is_not_taken_for_rounding():
+    ar = rustmc.StructuralComponent.ar
+    fixed = rustmc.VarianceParameter.fixed(0.0)
+    checks = [static([ar("a", [1e-13] + [0.0] * k, fixed, np.zeros(k + 1), np.eye(k + 1))],
+                     [1.2e-12] + [0.0] * 5, 1e-26)[0] for k in (0, 1)]
+    assert [c["distance"] for c in checks] == pytest.approx([1.2 / np.sqrt(0.02)] * 2)
+
+
 def test_series_from_the_prior_do_not_warn():
     # The rate over 2,000 series per model and prior is in docs/reference.md.
     rng = np.random.default_rng(11)
@@ -229,7 +303,7 @@ def test_every_state_is_named_by_the_argument_that_sets_its_prior():
     # Effect 1 of the cycle is 60; effect 0, which balances it, has no state.
     fits.append((seasonal().fit(np.tile([-60.0, 60.0, 0.0, 0.0], 5), **SCHEDULE),
                  "initial seasonal effect 1",
-                 "set initial_seasonal_effects[1] near 60, with the effects still summing to 0, "
+                 "set initial_seasonal_effects[1] near 60, with effect 0 making the sum 0, "
                  "or raise initial_seasonal_variance"))
     for fit, parameter, advice in fits:
         [record] = conflicts(fit)
