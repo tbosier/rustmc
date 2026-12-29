@@ -1,4 +1,5 @@
 """Forecast workflow contracts: proper scores, temporal splits, paths and artifacts."""
+from collections import deque
 import datetime
 import re
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 
 import rustmc as r
+from rustmc.forecasting import _feature_names
 
 
 def test_scores_match_pairwise_crps_and_deterministic_absolute_error():
@@ -148,6 +150,7 @@ class Frame:
     """The parts of a pandas or polars DataFrame that a session reads."""
     def __init__(self, data):
         self.columns = list(data)
+        self.dtypes = [np.asarray(column).dtype for column in data.values()]
         self.data = data
 
     def to_numpy(self):
@@ -251,14 +254,56 @@ def test_a_named_design_refuses_a_data_frame_with_other_columns(frame):
 def test_whole_number_columns_are_one_name_as_integers_or_floats(frame):
     """Dummies of one variable are labeled 1.0 where its data had a missing value, and 1 where not."""
     for integers, floats in (((1, 2), (1., 2.)), ((0, 1), (0., 1.))):
-        first, second = frame(dict.fromkeys(integers, [7., 8.])), frame(dict.fromkeys(floats, [7., 8.]))
+        first, second = [frame(dict(zip(labels, ([7., 8.], [0., 1.])))) for labels in (integers, floats)]
         for training, future in ((first, second), (second, first)):
             session = r.ForecastSession(FirstColumnModel(), [1., 2.], exog=training)
             np.testing.assert_array_equal(session.forecast(2, exog=future).observation_mean, [7., 8.])
+    # The text of the labels is as good a name for them.
+    labels = (1., 2.)
+    named = r.NamedDesign(frame({label: [7.] for label in labels}), tuple(map(str, labels)))
+    assert named.features == ("1.0", "2.0")
     halves = frame({1.5: [7., 8.], 2: [0., 1.]})
     session = r.ForecastSession(FirstColumnModel(), [1., 2.], exog=halves)
     with pytest.raises(ValueError, match="training order"):
         session.forecast(2, exog=frame({1: [7., 8.], 2: [0., 1.]}))
+
+
+def test_only_whole_numbers_that_count_the_columns_are_no_names():
+    for labels in ([0, 1], [0., 1.], [np.int8(0), np.float32(1)], [-0., 1]):
+        assert _feature_names(Frame({label: [7.] for label in labels})) is None
+    # These equal 0 and 1, but someone chose them.
+    for labels in ([False, True], [np.timedelta64(0, "D"), np.timedelta64(1, "D")], [0j, 1 + 0j]):
+        assert _feature_names(Frame({label: [7.] for label in labels})) == tuple(map(str, labels))
+    assert _feature_names(Frame({float("nan"): [7.], float("inf"): [7.], 2.**60: [7.]})) == ("nan", "inf", str(2**60))
+
+
+@pytest.mark.parametrize("source", ["stand-in", "xarray"])
+def test_an_array_with_a_columns_dimension_is_not_a_data_frame(source):
+    """An xarray DataArray has a `columns` attribute when a dimension is called that."""
+    values = np.array([[7., 1.], [8., 0.]])
+    if source == "xarray":
+        design = pytest.importorskip("xarray").DataArray(values, dims=("time", "columns"))
+    else:
+        design = type("Array", (), {"columns": [object(), object()], "to_numpy": lambda self: values,
+                                    "__array__": lambda self, dtype=None, copy=None: values})()
+    session = r.ForecastSession(FirstColumnModel(), [1., 2.], exog=values)
+    np.testing.assert_array_equal(session.forecast(2, exog=design).observation_mean, [7., 8.])
+    assert r.ForecastSession(FirstColumnModel(), [1., 2.], exog=design).features is None
+    np.testing.assert_array_equal(r.NamedDesign(design, ("price", "holiday")).values, values)
+
+
+def test_a_panel_of_data_frames_is_checked_in_any_sequence(frame):
+    ordered, reordered = [frame({name: [value] for name, value in columns}) for columns in
+                          ((("price", 7.), ("holiday", 1.)), (("holiday", 1.), ("price", 7.)))]
+    with pytest.raises(ValueError, match="do not match the features"):
+        r.NamedDesign(deque([reordered]), ("price", "holiday"))
+    session = r.ForecastSession(FirstColumnModel(), [1.], exog=deque([ordered]))
+    assert session.features == ("price", "holiday")
+    with pytest.raises(ValueError, match="training order"):
+        session.forecast(1, exog=deque([reordered]))
+    # NumPy reads a memoryview as an array, and it cannot be iterated in two dimensions.
+    plain = memoryview(np.array([[7., 1.]]))
+    assert r.ForecastSession(FirstColumnModel(), [1.], exog=plain).features is None
 
 
 def test_repeated_data_frame_columns_are_refused():
