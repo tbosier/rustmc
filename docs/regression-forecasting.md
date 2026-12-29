@@ -153,6 +153,8 @@ forecast = varying.forecast(y, steps=12, future_observation_rows=Z_future)
 ```
 
 The future row count must equal `steps`; every row width must equal state dimension.
+If both sets of rows are DataFrames, `forecast()` also checks their
+[column names](reference.md#exog-column-names).
 Joint forecast covariance uses both corresponding horizon rows. Transition and
 process matrices remain constant. These fixed-parameter forecasts still condition on
 the supplied variances, unlike the fitted Bayesian regression forecasts.

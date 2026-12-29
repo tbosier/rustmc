@@ -266,3 +266,28 @@ def test_a_fit_saved_by_an_earlier_version_has_no_names(file, loader, wrap):
         fit.forecast(2, exog=wrap(Frame(design(FUTURE, SWAPPED)))).observation_samples,
         fit.forecast(2, exog=wrap(array(FUTURE, SWAPPED))).observation_samples)
     assert fit.to_json() == saved
+
+
+def test_state_space_rows_are_checked_against_those_of_the_model(frame):
+    # A regression with known variances: the states are the coefficients, one per column.
+    model = mc.LinearGaussianStateSpace(
+        np.eye(2), [1.0, 0.0], 1e-9 * np.eye(2), 0.01, [0.0, 0.0], 100.0 * np.eye(2))
+
+    def rows(columns, order=ORDER):
+        return frame(design(columns, order))
+
+    named, unnamed = (model.with_observation_rows(x) for x in (rows(COLUMNS), array(COLUMNS)))
+
+    def forecast(trained, future):
+        return trained.forecast(Y - 5.0, 2, future_observation_rows=future).observation_means
+
+    expected = forecast(unnamed, array(FUTURE))
+    np.testing.assert_allclose(expected, [5.0, -5.0], atol=0.2)
+    np.testing.assert_array_equal(forecast(named, rows(FUTURE)), expected)
+    with refused("future_observation_rows"):
+        forecast(named, rows(FUTURE, SWAPPED))
+    # Names on one side only are not compared.
+    np.testing.assert_array_equal(forecast(named, array(FUTURE)), expected)
+    np.testing.assert_array_equal(forecast(unnamed, rows(FUTURE, SWAPPED)), expected[::-1])
+    with pytest.raises(ValueError, match="matrix 'observation_rows': DataFrame column names must be unique"):
+        model.with_observation_rows(Frame(design(COLUMNS), labels=["price", "price"]))

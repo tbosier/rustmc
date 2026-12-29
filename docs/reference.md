@@ -71,7 +71,8 @@ Some of the system may vary with time and some may not. The observation row may 
 `with_observation_rows(rows)` supplies one row per training time. A model built that
 way then *requires* `forecast(y, steps, future_observation_rows=R)`: calling
 `forecast(y, steps)` on it raises rather than silently reusing the constant row, and `R`
-must have exactly `steps` rows. See
+must have exactly `steps` rows. If both are DataFrames, their
+[column names](#exog-column-names) must agree. See
 [time-varying observation rows](regression-forecasting.md#fixed-parameter-time-varying-observation-rows).
 The transition matrix, the process covariance, and the initial mean and covariance are
 constant for the whole series and horizon; there is no API to vary them. In the Rust
@@ -1479,6 +1480,8 @@ unnamed, and training on two columns of the same name raises. These calls check:
   one DataFrame per series, all with the same columns in the same order; its `fit()`
   and `prior_predictive()` raise otherwise.
 - `forecast()` of a `fit_batch()` result, each cell against its own training DataFrame.
+- `LinearGaussianStateSpace.forecast(future_observation_rows=...)`, against the rows given
+  to `with_observation_rows()`, which have one column per state.
 
 `to_json()` of a structural or dynamic GLM fit saves the names. A fit saved by 0.16.0 or
 earlier has none, so its forecasts are not checked.
