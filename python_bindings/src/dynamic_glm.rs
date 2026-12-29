@@ -24,7 +24,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// Latent-Gaussian dynamic panel model with block elliptical slice inference.
+/// Latent-Gaussian dynamic panel model. It is sampled by block elliptical slice
+/// steps, or independently where the posterior is Gaussian and small enough.
 /// Each input keeps a group axis, including a single series: y=[[...]].
 /// Scales and NB dispersion are fixed; regression coefficients and state paths
 /// are inferred jointly. The design automatically includes an intercept.
@@ -276,15 +277,18 @@ impl PyDynamicGLMFit {
         forecast_diagnostics::warnings_list(py, &warnings)
     }
     fn summary(&self) -> String {
-        self.posterior.diagnostics().to_table_with_sampler(Some(
-            "Sampler: block elliptical slice (latent Gaussian prior); scales and dispersion fixed",
-        ))
+        let sampler = format!(
+            "Sampler: {}; scales and dispersion fixed",
+            self.posterior.sampler_description()
+        );
+        let diagnostics = self.posterior.diagnostics();
+        diagnostics.to_table_with_sampler(Some(&sampler))
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let stats = forecast_diagnostics::sampler_stats(
             py,
-            "block_elliptical_slice",
+            &self.posterior.sampler_name(),
             self.chains(),
             self.draws(),
             "population and group coefficients and terminal states; not every historical state",
@@ -294,6 +298,7 @@ impl PyDynamicGLMFit {
             &self.posterior.likelihood_evaluations,
         )?;
         stats.set_item("likelihood_evaluations_include_warmup", true)?;
+        stats.set_item("fallback_reason", self.posterior.fallback_reason())?;
         let fixed = PyDict::new(py);
         let cfg = &self.posterior.config;
         for (name, value) in [

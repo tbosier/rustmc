@@ -112,6 +112,21 @@ versioning while the public API is stabilized.
   grows with the cube of the number of categories when cohorts end at every one: 0.7 s
   instead of 0.04 s with 24, and 2.7 s with 40, on four threads. Fits whose ultimates are
   all known keep their exact sampler.
+- `rmc.sample()`, `rmc.batch_sample()` and `rmc.sample_prior_predictive()` now raise for
+  a data key the model does not read, such as `{"Y": y_new}` for a model that observes
+  `"y"`: `unexpected data key 'Y'; did you mean 'y'?`, as `CompiledModel.sample()`
+  already did. Before, the key was ignored, and a builder with `"y"` bound returned the
+  answer for the bound data without an error. A key the builder has bound but the model
+  does not use raises too when passed at the call; bound data itself may still hold
+  unused columns. Calls that passed extra columns and worked now raise; pass only the
+  columns the model reads. The suggestion, here and in `CompiledModel`, now prefers
+  a key that differs only in case: for `"Y"` it used to name `"x"` when the model read
+  both `"x"` and `"y"`.
+- `sample_batch(datasets, shared=...)` and `sample_iter` no longer ignore `shared` for a
+  dataset given as a `BoundModel`. That dataset was fitted to the data it was bound with,
+  beside dict datasets fitted to the shared data. A `BoundModel` already holds every
+  key, so any `shared` key is now an error for that dataset: it raises, or is collected
+  with `errors="collect"`. Bind the shared data into it, or pass the dataset as a dict.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
@@ -123,6 +138,43 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- The dynamic GLMs (`BayesianDynamicPoisson`, `BayesianDynamicNegativeBinomial`,
+  `BayesianDynamicHurdleLogNormal`, `BayesianHierarchicalDynamicRegression` and
+  `BayesianDynamicGLM`) mix far better at the default chain settings. The slice sampler
+  took its steps from the prior, and they were tiny when the data say much more than the
+  prior: with counts near 1,000, R-hat was 1.1 to 4.3. It now takes them from a Gaussian
+  approximation of the posterior, computed once before the chains start, and corrects
+  for the approximation in the slice likelihood, so the posterior is the same. On 63 of
+  the 64 simulated panels of `benchmarks/dynamic_glm_mixing.py` the worst R-hat went from
+  4.26 to 1.008 and the smallest bulk ESS of 4,000 draws from 4 to 1,184. In 52 panels
+  `initial_mean` is the log of the simulated level; the 12 that use the default 0
+  instead, with counts near 100 and 1,000, did as well (R-hat at most 1.006). The panel
+  "poisson 1 T=20 sixty x", with 60 predictors and 57 observations, still mixes slowly
+  (R-hat 1.1, from 3.0). A seeded fit gives different draws than before. Saved fits
+  still load. Models with a shared walk and about 1,500 or more periods (fewer with many
+  groups) still use the old steps, as do models without a usable approximation.
+  `summary()` and `sampler_stats["sampler"]` now say which steps ran, and the new
+  `sampler_stats["fallback_reason"]` why the old ones did. `sampler` reads
+  `approximation_elliptical_slice`, `independent_gaussian` where the posterior is
+  Gaussian, or for the old steps `block_elliptical_slice` as before. A hurdle fit whose
+  two components differ names both, as in `severity independent_gaussian, occurrence
+  approximation_elliptical_slice`. Scale predictors to a standard deviation near 1: a
+  sparse panel with raw ones in the tens or more can still mix badly, which `warnings()`
+  reports. "Inference, missingness, and numerical behavior" in `docs/dynamic-glm.md` has
+  the details.
+- A dynamic count fit no longer stops with "initial likelihood is not finite" because a
+  large predictor overflowed a rate at the start of a chain. The start now moves toward
+  the prior mean until the likelihood is finite, and the error is left for a prior mean
+  at which the likelihood is not finite. One five-period Poisson series with a predictor
+  of 10,000 raised at 26 of 40 seeds, and now at none. `likelihood_evaluations` counts
+  the extra evaluations.
+- The dynamic GLMs refuse two kinds of input for which double precision fails and a fit
+  could return a wrong posterior that passes `warnings()`. `exog` values beyond 1e50
+  are an error in `fit`, `forecast` and `prior_predictive`, and so is a `coefficient_sd`
+  or `group_sd` beyond 1e50 in a model with predictors: a product that overflows hides
+  the sign of the sum it is part of. A fit whose steps come from the prior stops if a
+  component's log likelihood is beyond 1e14 at a kept draw, where rounding widens the
+  posterior (by 4% at 7e14 in one example, and 4.7 times at 7e17).
 
 ### Breaking changes
 
@@ -133,7 +185,11 @@ versioning while the public API is stabilized.
   `carried_noise: None` to keep their old meaning. Python is unaffected.
 - Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
   `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
-  artifact, whose count forecasts need exposure).
+  artifact, whose count forecasts need exposure) and `steps` field (`Option<Vec<Steps>>`,
+  one entry per component, `None` for one that does not record them).
+- Rust only: `elliptical_slice::update` checks that the block it updates is finite, not
+  the whole state, and the message of its `InvalidInput` error says so. With 200 groups
+  the check took over half of a dynamic GLM fit.
 
 ### Added
 

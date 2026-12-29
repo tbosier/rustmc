@@ -81,20 +81,82 @@ available unchanged.
 
 ## Inference, missingness, and numerical behavior
 
-Inference uses block elliptical slice sampling in independent standard-normal
-coordinates. A sweep updates population coefficients, each group's deviations,
-the shared innovation path, and each group innovation path for each component.
-The slice likelihood is the exact supported observation likelihood; non-Gaussian
-models do not use a Gaussian FFBS approximation. Bracket exhaustion aborts with an
-error. There is no adaptation, target-changing clipping, or removal of inconvenient
-posterior draws. This general kernel can mix slowly with long series or tight
-likelihoods; inspect rank R-hat, bulk/tail ESS, and MCSE before using a fit.
+Inference uses block elliptical slice sampling around a Gaussian approximation of
+the posterior. Before the chains start, a Newton search finds each component's
+posterior mode, a quadratic replaces each observation's log likelihood there, and
+the resulting Gaussian is factored. It depends on the data and the fixed scales
+only, every chain uses the same one, and it does not change during a fit. A sweep
+updates the population coefficients with the shared path, then each group's
+coefficients with its own path, for each component. The slice likelihood is the
+ratio of the exact posterior density to the approximation, so the draws target the
+exact posterior. The sweep ends with an exact Gaussian draw of the population
+coefficients given the groups'. For the Gaussian family and the hurdle's severity
+component the approximation is the posterior and the draws are independent. Bracket
+exhaustion aborts with an error. There is no adaptation, target-changing clipping, or
+removal of inconvenient posterior draws.
+
+The chains take their steps from the prior instead when the approximation cannot be
+used. That happens when factoring it would take too long: from about 1,500 periods with
+a positive `shared_process_sd` (930 with 100 groups), from about 1,200 predictors
+without one, and sooner in panels with many predictors and also many groups or periods.
+It also happens when scales, predictors or responses are too many orders of magnitude
+apart for double precision. A hurdle's two components are separate: one without a usable
+approximation leaves the other its own. Steps from the prior mix slowly unless counts
+are small and series short: at default chain settings the worst R-hat was 1.1 to 4.3 on
+the panels with counts of 10 and more in `benchmarks/dynamic_glm_mixing.py`. For a
+longer panel with a shared path, use coarser periods or set `shared_process_sd=0`.
+
+`summary()` and `sampler_stats["sampler"]` say what ran, also after a save and load:
+
+| `sampler_stats["sampler"]` | Steps |
+| --- | --- |
+| `independent_gaussian` | independent draws from a Gaussian posterior |
+| `approximation_elliptical_slice` | elliptical slices around the approximation |
+| `block_elliptical_slice` | elliptical slices with steps from the prior |
+
+`sampler_stats["fallback_reason"]` is `None` unless a component took its steps from the
+prior. Then it is `too large to factor an approximation` or `no usable approximation`,
+and the summary repeats it. A hurdle whose components differ names both, as in
+`severity independent_gaussian, occurrence approximation_elliptical_slice`. A fit saved
+by 0.16.0 or earlier always took its steps from the prior, and its reason is
+`saved by an earlier version`.
+
+Scale predictors to a standard deviation near 1, above all when counts are sparse. The
+coefficients of a group, or of the population with the shared path, move together in one
+slice. A raw predictor in the tens or more, such as a price, can make the
+approximation much too wide in its own direction, and the short steps that forces hold
+the other coefficients still. In one Poisson panel built to show this, with eight zero
+counts and four predictors of size 10,000, the intercept's posterior standard deviation
+is 0.96 and the draws gave about 0.07, with R-hat near 3. `warnings()` flags such a fit,
+and with predictors of size 1 the same panel passes. Scaling changes the model's prior:
+`coefficient_sd` and `group_sd` then describe the effect of one standard deviation of
+the predictor instead of one unit.
+
+Two kinds of input for which double precision fails are errors. In a model with
+predictors, `exog` values, `coefficient_sd` and `group_sd` can be at most 1e50, in
+`forecast` and `prior_predictive` too, because a product that overflows would hide the
+sign of the sum it is part of. A fit whose steps come from the prior also stops if a
+component's log likelihood is beyond 1e14 at a kept draw, where rounding would widen the
+posterior.
+
+With the approximation, the worst R-hat over 63 of that benchmark's 64 panels was
+1.008. The smallest bulk ESS of 4,000 draws was 1,953 on panels of three groups, with
+counts from 1 to 10,000, and 1,184 on 200 groups of 28 periods whose counts are mostly
+zero. Those runs use the default chain settings, but `initial_mean` is the log of the
+simulated level in all except 12 count panels. Those use the default 0 with counts near
+100 and 1,000 over 10, 50 and 300 periods, and had a worst R-hat of 1.006 and a smallest
+bulk ESS of 2,076. The panel left out, "poisson 1 T=20 sixty x", has 60 predictors, 57
+observations and counts near 1, and mixes slowly: R-hat 1.1, bulk ESS 29. The panels are
+simulated with the model's own random walks and say nothing about data the model does
+not describe.
+Inspect rank R-hat, bulk/tail ESS, and MCSE, or call `warnings()`, before using any fit.
 
 `fit.diagnostics()` and `summary()` cover population/group coefficients and terminal
 states. `fit.state_samples(component=0)` exposes all historical states, which are
 not individually covered by the default report. `sampler_stats` reports likelihood
-evaluation counts including warmup/thinning, fixed scales, and joint group draws.
-Hamiltonian divergences and acceptance telemetry are inapplicable.
+evaluation counts including warmup/thinning (an independent draw counts as one), fixed
+scales, and joint group draws. Hamiltonian divergences and acceptance telemetry are
+inapplicable.
 
 NaN observations contribute no likelihood. Count zeros remain observed; positive
 counts at zero exposure are rejected. Zero exposure deterministically produces zero
@@ -158,7 +220,8 @@ Poisson or negative binomial fit loaded from one raises when you forecast withou
 forecasting; they do not resume an ESS chain.
 
 Native validation includes an independent quadrature posterior for Poisson with
-exposure, Gaussian hierarchical conditional means/covariance, simulated count
+exposure, a lattice sum of the posterior of two groups over two periods for Poisson,
+negative binomial and hurdle, Gaussian hierarchical conditional means/covariance, simulated count
 regression and time drift recovery, NB tail/moments, hurdle zero frequency and tail,
 and shared-shock horizon covariance. These are targeted checks, not a universal
 calibration or mixing guarantee.
