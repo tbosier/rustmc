@@ -151,9 +151,9 @@ versioning while the public API is stabilized.
   100 rows, `fit.predict({"y": np.zeros(12)})` returned 100 predictions; it now returns
   12. The length counts only for a dimension that neither a predictor nor `sizes` gives,
   and responses that disagree about such a dimension raise. Their values still do not
-  affect the predictions, except those of a response that another likelihood uses as a
-  predictor: it is still required, and `docs/custom-models.md` now warns against passing
-  its later observations in a backtest.
+  affect the predictions, except those of a response that the model also reads as a
+  predictor or in a deterministic or potential: it is still required, and
+  `docs/custom-models.md` now warns against passing its later observations in a backtest.
 - Predictions of a Poisson or negative binomial likelihood no longer raise when the rate
   underflows to 0, below a linear predictor of about -745: the count there is 0. This
   covers `predict()`, `posterior_predictive()` and `sample_prior_predictive()`. A rate
@@ -198,13 +198,14 @@ versioning while the public API is stabilized.
   known limitation of its sampler printed no warning. There is one `WARNING:` line per
   code, with the message `warnings()` gives and, when several records share the code, the
   worst of them and their number. The old wording (`Some R-hat values > 1.01`) is gone.
-  A `StructuralFit` saved by an earlier version, the one kind that still carries
-  `known_limitation`, now ends with that warning. A quantity the model holds constant,
+  A `StructuralFit` with an inferred variance saved by an earlier version, the one kind
+  that still carries `known_limitation`, now prints that warning. A quantity the model holds constant,
   such as a fixed variance, no longer prints an R-hat warning. In Rust,
   `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
-  `to_table()` still prints only the checks its report can make. For a quantity whose
-  draws do not vary it says that the model holds it constant or a chain is stuck, since
-  the report does not record which.
+  `to_table()` still prints only the checks its report can make, and reads the report as
+  one of a Hamiltonian fit. For a quantity whose draws do not vary,
+  `to_table_with_sampler()` says that the model holds it constant or a chain is stuck,
+  since the report does not record which.
 - Rust only: the table of a compound fit and `CompoundResult::to_sample_result()` count a
   draw in which two blocks diverged once. They counted it once per block, so the summary
   could report more divergent draws than there were draws.
@@ -277,7 +278,7 @@ versioning while the public API is stabilized.
 
   `forecast_scenarios()` with a fit in place of a session refuses DataFrames, as it
   already refused `NamedDesign`. A DataFrame whose columns are labeled 0, 1, ... counts
-  as a plain array. A session trained on a `NamedDesign` now also takes a DataFrame
+  as a plain array, and a column labeled 1.0 has the name of one labeled 1. A session trained on a `NamedDesign` now also takes a DataFrame
   with the same columns in the same order. `NamedDesign(frame, features)` raises if the
   frame's column names are not `features`; before, it kept only `features`, which hid a
   frame in another order. To rename columns, rename them in the frame or pass an array.
