@@ -154,9 +154,6 @@ versioning while the public API is stabilized.
   affect the predictions, except those of a response that the model also reads as a
   predictor or in a deterministic or potential: it is still required, and
   `docs/custom-models.md` now warns against passing its later observations in a backtest.
-  affect the predictions, except those of a response that another likelihood uses as a
-  predictor: it is still required, and `docs/custom-models.md` now warns against passing
-  its later observations in a backtest.
 - Predictions of a Poisson or negative binomial likelihood no longer raise when the rate
   underflows to 0, below a linear predictor of about -745: the count there is 0. This
   covers `predict()`, `posterior_predictive()` and `sample_prior_predictive()`. A rate
