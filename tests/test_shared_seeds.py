@@ -5,6 +5,8 @@ run. Up to 0.16.0 that gave every series the same stream, so forecasts of
 unrelated series moved together: summed over series, their intervals were far too
 wide, and differences between series far too narrow.
 """
+import json
+
 import numpy as np
 import pytest
 
@@ -154,18 +156,26 @@ def test_a_naive_forecast_ignores_how_zero_and_missing_are_written():
     np.testing.assert_array_equal(mc.naive_forecast(y, 3), mc.naive_forecast(other, 3))
 
 
-def test_predictions_do_not_share_noise_when_first_draws_saturate():
-    # Both fits' first draws of `p` round to 1, so one draw cannot tell them apart.
-    def fit(observed):
-        builder = mc.ModelBuilder(data={"y": np.array([observed])})
-        builder.normal_likelihood("obs", builder.beta_prior("p", 1.0, 0.05), 1.0, "y")
-        return mc.sample(builder.build(), seed=42, show_progress=False)
+def test_predictions_do_not_share_noise_when_every_draw_saturates():
+    # The logistic of 40 or more is exactly 1, so only the sampler's positions
+    # tell these two posteriors apart. They are written into a saved fit because
+    # where a sampler lands depends on the platform's rounding.
+    builder = mc.ModelBuilder(data={"y": np.array([0.5])})
+    builder.normal_likelihood("obs", builder.beta_prior("p", 1.0, 1.0), 1.0, "y")
+    saved = json.loads(mc.sample(builder.build(), draws=1000, chains=4, show_progress=False).to_json())
+    for transition in sum(saved["posterior"]["transitions"], []):
+        transition["energy"] = 100.0  # Loading refuses less than the potential energy there.
 
-    fits = [fit(0.26), fit(0.39)]
-    first = [f.get_samples_2d()["p"].reshape(-1)[0] for f in fits]
-    assert min(first) > 1 - 1e-12
-    a, b = (np.asarray(f.predict()["obs"]).ravel() for f in fits)
-    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+    def saturated(start):
+        posterior = saved["posterior"]
+        posterior["samples"] = np.ones((4, 1000, 1)).tolist()
+        posterior["unconstrained_samples"] = (start + np.arange(4000.0).reshape(4, 1000, 1) / 4000).tolist()
+        fit = mc.FitResult.from_json(json.dumps(saved))
+        assert (fit.get_samples_2d()["p"] == 1).all()
+        return np.asarray(fit.predict()["obs"]).ravel()
+
+    np.testing.assert_array_equal(saturated(40.0), saturated(40.0))
+    assert abs(np.corrcoef(saturated(40.0), saturated(41.0))[0, 1]) < LIMIT
 
 
 def test_one_set_of_values_split_into_other_programs_is_other_data():
