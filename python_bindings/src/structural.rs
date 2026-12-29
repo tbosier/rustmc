@@ -255,6 +255,7 @@ impl PyStructuralModel {
             .map_err(inference_error)?;
         Ok(PyStructuralForecast {
             inner,
+            uncertainty_kind: "parameter_integrated_prior_predictive",
             names: self.component_names(),
         })
     }
@@ -304,21 +305,23 @@ impl PyStructuralFit {
         forecast_diagnostics::warnings_list(py, &warnings)
     }
     fn summary(&self) -> String {
-        self.inner.diagnostics().to_table_with_sampler(Some(
-            if self.inner.config.student_df.is_some() {
-                "Sampler: Gibbs/FFBS with Student-t Gamma precision updates"
-            } else {
-                "Sampler: conjugate Gibbs/FFBS"
-            },
-        ))
+        let name = self.inner.sampler_name();
+        let steps = match (
+            self.inner.states_integrated_out,
+            self.inner.config.student_df.is_some(),
+        ) {
+            (true, true) => "Gibbs over variances with states integrated out (slice steps), and Student-t Gamma precisions given states",
+            (true, false) => "Gibbs over variances with states integrated out (slice steps)",
+            (false, _) => "an earlier version's Gibbs over variances given sampled states",
+        };
+        let sampler = format!("Sampler: {name}: {steps}");
+        self.inner
+            .diagnostics()
+            .to_table_with_warnings(Some(&sampler), &self.inner.warnings())
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let name = if self.inner.config.student_df.is_some() {
-            "gibbs_ffbs_student_t"
-        } else {
-            "gibbs_ffbs_structural"
-        };
+        let name = self.inner.sampler_name();
         let stats = forecast_diagnostics::sampler_stats(py, name, self.chains(), self.draws(), "innovation/noise variances and terminal states; not every historical state or Student-t precision")?;
         stats.set_item("student_df", self.inner.config.student_df)?;
         Ok(stats)
@@ -413,6 +416,7 @@ impl PyStructuralFit {
             .map_err(inference_error)?;
         Ok(PyStructuralForecast {
             inner,
+            uncertainty_kind: "parameter_integrated_posterior_predictive",
             names: self.component_names(),
         })
     }
@@ -437,6 +441,7 @@ fn array4<'py>(py: Python<'py>, v: &[Vec<Vec<Vec<f64>>>]) -> Bound<'py, PyArray4
 #[pyclass(name = "StructuralForecast", frozen, module = "rustmc")]
 pub(crate) struct PyStructuralForecast {
     inner: StructuralPaths,
+    uncertainty_kind: &'static str,
     names: Vec<String>,
 }
 #[pymethods]
@@ -467,7 +472,7 @@ impl PyStructuralForecast {
     }
     #[getter]
     fn uncertainty_kind(&self) -> &'static str {
-        "parameter_integrated_posterior_predictive"
+        self.uncertainty_kind
     }
     #[getter]
     fn component_names(&self) -> Vec<String> {

@@ -34,6 +34,25 @@ def _cumulative(values: np.ndarray) -> np.ndarray:
             raise ValueError("cumulative forecast exceeds finite floating-point range") from error
 
 
+def _saved_label(label: Any) -> Any:
+    """A series label as JSON holds it: tuples as lists, NumPy numbers as the equal Python ones."""
+    def plain(part: Any) -> Any:
+        if isinstance(part, tuple):
+            return [plain(inner) for inner in part]
+        # Not every NumPy scalar: a nanosecond datetime64's item() is a bare integer.
+        value = part.item() if isinstance(part, np.generic) and part.dtype.kind in "biuf" else part
+        if value is None or isinstance(value, (str, int)) or (isinstance(value, float) and np.isfinite(value)):
+            return value
+        raise TypeError(f"cannot save {label!r} as a series label; use strings, integers, finite floats of up to "
+            "64 bits, None or tuples of them")
+    return plain(label)
+
+
+def _loaded_label(label: Any) -> Any:
+    """Undo ``_saved_label``. A label is hashable, so a list can only have been a tuple."""
+    return tuple(_loaded_label(part) for part in label) if isinstance(label, list) else label
+
+
 @dataclass(frozen=True)
 class NamedDesign:
     values: np.ndarray
@@ -97,7 +116,7 @@ class ForecastDraws:
     observation_samples: np.ndarray
     mean_samples: np.ndarray | None = None
     dates: tuple[str, ...] | None = None
-    series: tuple[str, ...] | None = None
+    series: tuple[Any, ...] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -125,7 +144,7 @@ class ForecastDraws:
         object.__setattr__(self, "metadata", dict(self.metadata))
 
     @classmethod
-    def from_result(cls, result: Any, *, dates: Sequence[Any] | None = None, series: Sequence[str] | None = None) -> ForecastDraws:
+    def from_result(cls, result: Any, *, dates: Sequence[Any] | None = None, series: Sequence[Any] | None = None) -> ForecastDraws:
         if isinstance(result, ForecastDraws):
             return cls(result.observation_samples, result.mean_samples,
                 result.dates if dates is None else tuple(dates),
@@ -191,8 +210,9 @@ class ForecastDraws:
 
     def save(self, path: str | Path) -> None:
         """Store a versioned NumPy archive without Python pickle payloads."""
+        series = None if self.series is None else [_saved_label(label) for label in self.series]
         metadata = json.dumps({"format": "rustmc.forecast", "version": 1, "dates": self.dates,
-            "series": self.series, "metadata": self.metadata, "has_mean": self.mean_samples is not None}, allow_nan=False)
+            "series": series, "metadata": self.metadata, "has_mean": self.mean_samples is not None}, allow_nan=False)
         arrays = {"observations": self.observation_samples, "metadata": np.array(metadata)}
         if self.mean_samples is not None:
             arrays["means"] = self.mean_samples
@@ -205,8 +225,10 @@ class ForecastDraws:
             metadata = json.loads(str(archive["metadata"]))
             if metadata.get("format") != "rustmc.forecast" or metadata.get("version") != 1:
                 raise ValueError("unsupported forecast artifact format/version")
+            series = metadata["series"]
             return cls(archive["observations"], archive["means"] if metadata["has_mean"] else None,
-                metadata["dates"], metadata["series"], metadata["metadata"])
+                metadata["dates"], None if series is None else [_loaded_label(label) for label in series],
+                metadata["metadata"])
 
 
 @dataclass(frozen=True)

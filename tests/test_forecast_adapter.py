@@ -112,3 +112,22 @@ def test_native_quantile_helper_validates_its_arguments():
         _empirical_quantiles(np.ones((3, 2)), [1.5])
     np.testing.assert_array_equal(_empirical_quantiles(np.arange(5.0)[:, None], [0.0, 0.25, 1.0]),
                                   [[0.0], [1.0], [4.0]])
+
+
+@pytest.mark.parametrize("family", ["structural", "poisson", "negative_binomial", "hurdle", "gaussian"])
+def test_prior_predictives_are_not_labeled_posterior(family):
+    options = dict(chains=1, draws=4, warmup=2, seed=5)
+    if family == "structural":
+        model = r.StructuralModel([r.StructuralComponent.level("level", r.VarianceParameter.fixed(.1), 0., 1.)],
+                                  r.VarianceParameter.fixed(.2))
+        prior, posterior = model.prior_predict(3, draws=4), model.fit([1., 2., 1.], **options).forecast(3)
+        suffix = ""
+    else:
+        model = {"poisson": r.BayesianDynamicPoisson, "negative_binomial": r.BayesianDynamicNegativeBinomial,
+                 "hurdle": r.BayesianDynamicHurdleLogNormal, "gaussian": r.BayesianHierarchicalDynamicRegression}[family]()
+        prior, posterior = model.prior_predictive(3, draws=4), model.fit([[1., 2., 1.]], **options).forecast(3)
+        suffix = "_conditional_on_fixed_scales"
+    assert type(prior) is type(posterior)
+    assert prior.uncertainty_kind == "parameter_integrated_prior_predictive" + suffix
+    assert posterior.uncertainty_kind == "parameter_integrated_posterior_predictive" + suffix
+    assert r.ForecastDraws.from_result(prior).metadata["uncertainty_kind"] == prior.uncertainty_kind

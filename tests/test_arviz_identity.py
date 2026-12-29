@@ -187,3 +187,6 @@ def test_flat_posterior_predictive_api_is_unchanged():
     assert flat["obs"].shape == (100, len(data["y"]))
     subsampled = fit.posterior_predictive(n_samples=20, seed=7)
     assert subsampled["obs"].shape == (20, len(data["y"]))
+    # Each posterior draw is used at most once, so asking for more gives them all.
+    more = fit.posterior_predictive(n_samples=101)
+    np.testing.assert_array_equal(more["obs"], flat["obs"])

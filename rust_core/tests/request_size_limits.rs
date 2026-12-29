@@ -7,11 +7,12 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rustmc_core::data::{DataBinding, DataInputs};
 use rustmc_core::distributions::Normal;
+use rustmc_core::forecast_batch::execute_batch;
 use rustmc_core::graph::Graph;
 use rustmc_core::model::{compile, GraphModel, ModelSpec};
 use rustmc_core::sampler::{
     sample, sample_batch_cells, BatchCell, BatchSampleConfig, BatchSeedPolicy, BoundBatchOptions,
-    SampleResult, SamplerConfig,
+    SampleResult, SamplerConfig, MAX_THREADS,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -134,6 +135,25 @@ fn oversized_fits_are_refused_before_sampling() {
 }
 
 #[test]
+fn too_many_threads_are_refused_before_any_start() {
+    let config = |num_threads| {
+        quiet(SamplerConfig {
+            num_chains: 1,
+            num_draws: 5,
+            num_warmup: 5,
+            num_threads,
+            ..Default::default()
+        })
+    };
+    assert_refused(sample(scalar_graph(), config(MAX_THREADS + 1)));
+    assert!(sample(scalar_graph(), config(2)).is_ok());
+    let cells = [("a".to_string(), 1)];
+    let run = |threads| execute_batch(&cells, 1, threads, 1, |cell, _| Ok::<_, String>(*cell));
+    assert_refused(run(MAX_THREADS + 1));
+    assert_eq!(run(2).unwrap(), [Ok(1)]);
+}
+
+#[test]
 fn oversized_prior_predictive_requests_are_refused() {
     let model = intercept_model();
     let binding = model.bind(observed(), "prior").unwrap();
@@ -161,4 +181,26 @@ fn oversized_predictions_are_refused() {
     let sizes = HashMap::from([("obs".to_string(), 5usize)]);
     let prediction = fit.predict(DataInputs::default(), sizes, 1, false).unwrap();
     assert_eq!(prediction["obs"][1][19].len(), 5);
+}
+
+/// `beta @ "x"` turns a scalar normal prior into one parameter per column, so
+/// the model's size is only known once the matrix is.
+#[test]
+fn priors_widened_by_a_matrix_count_toward_the_parameter_limit() {
+    let compile_beside = |n: usize| {
+        let definition: ModelSpec = serde_json::from_value(serde_json::json!({
+            "dimensions": {}, "potentials": [], "likelihoods": [],
+            "priors": [
+                {"VectorNormal": {"name": "a", "mu": 0.0, "sigma": 1.0, "n": n}},
+                {"Normal": {"name": "b", "mu": {"Const": 0.0}, "sigma": {"Const": 1.0}}}
+            ],
+            "deterministics": [["m", {"MatVec": {"param_name": "b", "data_key": "x"}}]]
+        }))
+        .unwrap();
+        let three_columns = HashMap::from([("x".to_string(), (vec![1.0; 3], 1, 3))]);
+        compile(&definition, &HashMap::new(), &three_columns)
+    };
+    assert_eq!(compile_beside(4).unwrap().graph.param_count, 7);
+    // At the limit of 25 million with `b` as one parameter, and over it as three.
+    assert_refused(compile_beside(24_999_999).map(|_| ()));
 }
