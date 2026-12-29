@@ -24,7 +24,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// Latent-Gaussian dynamic panel model with block elliptical slice inference.
+/// Latent-Gaussian dynamic panel model. It is sampled by block elliptical slice
+/// steps, or independently where the posterior is Gaussian and small enough.
 /// Each input keeps a group axis, including a single series: y=[[...]].
 /// Scales and NB dispersion are fixed; regression coefficients and state paths
 /// are inferred jointly. The design automatically includes an intercept.
