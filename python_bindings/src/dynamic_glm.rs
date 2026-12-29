@@ -190,15 +190,16 @@ fn require_same_columns(series: &[Columns]) -> PyResult<()> {
 }
 
 /// Refuse a future panel with a series whose columns are not the `trained`
-/// ones, or with names for some series only.
-fn match_panel_columns(trained: &[String], exog: &Bound<'_, PyAny>) -> PyResult<()> {
+/// ones, or, as in training, whose series do not all have the same names. The
+/// second also holds for a fit without names.
+fn match_panel_columns(trained: Option<&[String]>, exog: &Bound<'_, PyAny>) -> PyResult<()> {
     if !holds_elements(exog) {
         return Ok(());
     }
     let mut series = Vec::new();
     for (index, frame) in exog.try_iter()?.enumerate() {
         let frame = frame?;
-        match_columns(Some(trained), &frame, &format!("exog[{index}]"))?;
+        match_columns(trained, &frame, &format!("exog[{index}]"))?;
         series.push(column_names(&frame)?);
     }
     require_same_columns(&series)
@@ -375,10 +376,11 @@ impl PyDynamicGLMFit {
         seed: Option<u64>,
     ) -> PyResult<PyDynamicGLMForecast> {
         let seed = forecast_seed(seed, Some(self.posterior.config.seed));
-        let (design, exposure) = panel_inputs(exog, exposure)?;
-        if let (Some(trained), Some(exog)) = (&self.posterior.exog_columns, exog) {
-            match_panel_columns(trained, exog)?;
+        // First, because series with columns of their own may not form an array.
+        if let Some(exog) = exog {
+            match_panel_columns(self.posterior.exog_columns.as_deref(), exog)?;
         }
+        let (design, exposure) = panel_inputs(exog, exposure)?;
         let inner = py
             .allow_threads(|| {
                 self.posterior

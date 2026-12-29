@@ -288,7 +288,7 @@ pass a list with one DataFrame per series, all with the same columns in the same
 session trained on a plain array has no names to check against, so it refuses named
 designs; pass an array with its columns in training order. Without a session, a fit
 trained on a DataFrame [checks the columns](reference.md#exog-column-names) of the
-DataFrame it forecasts from; arrays are checked for shape only.
+DataFrame it forecasts from. The order of the columns of an array is never checked.
 
 `forecast_scenarios(session, {"base": base_design, "promotion": promotion_design},
 probabilities={"base": .7, "promotion": .3})` retains each conditional forecast.
@@ -297,8 +297,9 @@ Scenario `label` is forecast with `forecast_cell_seed(seed, label, "forecast")`;
 reproducible and fits with different seeds start from different bases.
 Its `.mixture(draws=1000, seed=...)` samples whole paths, preserving time dependence.
 Scenario weights describe a user-specified distribution independent of posterior
-parameters; they are not inferred. Direct native fits accept unnamed scenario arrays
-and refuse named designs, DataFrames included.
+parameters; they are not inferred. With a fit in place of the session,
+`forecast_scenarios()` accepts unnamed arrays and refuses named designs, DataFrames
+included.
 
 `session.update(new_y, exog=new_design)` appends observations and performs a complete
 parameter-posterior refit. The session changes only after success. It is not an

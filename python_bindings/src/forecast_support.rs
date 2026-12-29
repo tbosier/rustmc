@@ -124,8 +124,10 @@ pub(crate) fn training_columns(
     name: &str,
 ) -> PyResult<Columns> {
     let columns = column_names(design)?;
-    if let (Some(columns), Some(row)) = (&columns, rows.first()) {
-        check_column_names(name, columns, row.len())
+    if let Some(columns) = &columns {
+        // No rows, no width: a state-space model may have none yet.
+        let width = rows.first().map_or(columns.len(), Vec::len);
+        check_column_names(name, columns, width)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
     }
     Ok(columns)

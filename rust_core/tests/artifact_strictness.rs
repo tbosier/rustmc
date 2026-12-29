@@ -350,7 +350,7 @@ fn a_structural_artifact_refuses_column_names_no_fit_has() {
         seed: 1,
         store_states: false,
     };
-    let posterior =
+    let mut posterior =
         structural::fit(&[0.1, 0.2, 0.15, 0.3], Some(&design), &config, &sampling).unwrap();
     refuses_names_a_fit_cannot_have(
         &posterior.to_json().unwrap(),
@@ -364,6 +364,11 @@ fn a_structural_artifact_refuses_column_names_no_fit_has() {
         },
         &[1, 2],
     );
+    // Without a seed it would be saved as version 1, which nothing could load.
+    posterior.exog_columns = Some(vec!["price".into(), "holiday".into()]);
+    assert!(posterior.to_json().is_ok());
+    posterior.seed = None;
+    assert!(posterior.to_json().is_err());
 }
 
 #[test]

@@ -199,16 +199,23 @@ def test_every_series_of_a_panel_has_the_same_columns():
     for designs in [(named, swapped), (named, array(COLUMNS)), (array(COLUMNS), named)]:
         with pytest.raises(ValueError, match="every design of a panel must have the same column names"):
             train(*designs)
+        with pytest.raises(ValueError, match="every design of a panel must have the same column names"):
+            model.prior_predictive(40, groups=2, exog=list(designs), draws=2)
     fit = train(named, named)
     good, bad, plain = Frame(design(FUTURE)), Frame(design(FUTURE, SWAPPED)), array(FUTURE)
     expected = fit.forecast(2, exog=[plain, plain]).mean
     np.testing.assert_array_equal(fit.forecast(2, exog=(good, good)).mean, expected)
     with refused("exog[1]"):
         fit.forecast(2, exog=[good, bad])
-    with pytest.raises(ValueError, match="every design of a panel must have the same column names"):
-        fit.forecast(2, exog=[good, plain])
-    # A panel without names keeps none, so nothing is compared.
-    train(array(COLUMNS), array(COLUMNS)).forecast(2, exog=[good, bad])
+    # Checked before the conversion, which only reports a panel of uneven widths.
+    with refused("exog[1]", given=("price",)):
+        fit.forecast(2, exog=[good, Frame({"price": np.ones(2)})])
+    # The series must agree with each other whether or not the fit has names.
+    unnamed = train(array(COLUMNS), array(COLUMNS))
+    for trained, designs in [(fit, [good, plain]), (unnamed, [good, bad]), (unnamed, [plain, good])]:
+        with pytest.raises(ValueError, match="every design of a panel must have the same column names"):
+            trained.forecast(2, exog=designs)
+    unnamed.forecast(2, exog=[bad, bad])
 
 
 def test_each_batch_cell_is_checked_against_its_own_training_frame():
@@ -291,3 +298,10 @@ def test_state_space_rows_are_checked_against_those_of_the_model(frame):
     np.testing.assert_array_equal(forecast(unnamed, rows(FUTURE, SWAPPED)), expected[::-1])
     with pytest.raises(ValueError, match="matrix 'observation_rows': DataFrame column names must be unique"):
         model.with_observation_rows(Frame(design(COLUMNS), labels=["price", "price"]))
+    # A model of no observations yet has names too.
+    empty = {name: np.empty(0) for name in ORDER}
+    with refused("future_observation_rows"):
+        model.with_observation_rows(frame(empty)).forecast(
+            [], 2, future_observation_rows=rows(FUTURE, SWAPPED))
+    with pytest.raises(ValueError, match="matrix 'observation_rows': DataFrame column names must be unique"):
+        model.with_observation_rows(Frame(empty, labels=["price", "price"]))

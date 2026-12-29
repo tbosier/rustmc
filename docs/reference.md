@@ -1476,9 +1476,10 @@ used in the order given and nothing is checked, columns labeled 0, 1, ... count 
 unnamed, and training on two columns of the same name raises. These calls check:
 
 - `forecast()` of a fit from `BayesianLocalLevel`, `BayesianSeasonalLocalLevel`,
-  `BayesianLocalLinearTrend`, `StructuralModel` or a dynamic GLM. A dynamic GLM takes
-  one DataFrame per series, all with the same columns in the same order; its `fit()`
-  and `prior_predictive()` raise otherwise.
+  `BayesianLocalLinearTrend`, `StructuralModel` or a dynamic GLM. For a dynamic GLM,
+  pass a list with one DataFrame per series. `fit()`, `forecast()` and
+  `prior_predictive()` raise if their columns differ, or if only some of the designs have
+  names, also for a fit without names.
 - `forecast()` of a `fit_batch()` result, each cell against its own training DataFrame.
 - `LinearGaussianStateSpace.forecast(future_observation_rows=...)`, against the rows given
   to `with_observation_rows()`, which have one column per state.
