@@ -1,22 +1,23 @@
-"""Mixing and cost of the dynamic GLM sampler at its default settings.
+"""Mixing and cost of the dynamic GLM sampler at its default chain settings.
 
-Each case simulates three groups (200 in the last one, whose counts are mostly zero)
-from the model it then fits (group effects with standard deviation 0.5, random walks
-with the default process_sd 0.1, one missing value per group) and fits it with the
-default 4 chains of 1000 warmup and 1000 kept draws. It prints the worst R-hat and the
-smallest bulk and tail ESS over `fit.diagnostics()` (coefficients and terminal
-states), the wall and CPU seconds of the fit, and the smallest bulk ESS per CPU second.
-CPU time is the one to compare on a busy machine.
+Each case simulates three groups (200 in one case, whose counts are mostly zero) from
+the model it then fits (group effects with standard deviation 0.5, random walks with
+the default process_sd 0.1, one missing value per group) and fits it with the default 4
+chains of 1000 warmup and 1000 kept draws. It prints the worst R-hat and the smallest
+bulk and tail ESS over `fit.diagnostics()` (coefficients and terminal states), the wall
+and CPU seconds of the fit, and the smallest bulk ESS per CPU second. CPU time is the
+one to compare on a busy machine.
 
-`initial_mean` is the log of the simulated level, except in the "default mean" rows,
-which leave it at 0. "two x" adds two standard normal predictors with coefficients 0.3
-and -0.2, "sixty x" adds 58 more with coefficients 0, which is more predictors than the
-57 observations, and "shared" sets shared_process_sd to 0.1. The slopes are the same in
-every group, and hurdle amounts are positive with probability 0.6 throughout.
+The model is told the simulated level: `initial_mean` is its log, except in the
+"default mean" rows, which use the default 0. "two x" adds two standard normal
+predictors with coefficients 0.3 and -0.2, "sixty x" adds 58 more with coefficients 0,
+which is more predictors than the 57 observations, and "shared" sets shared_process_sd
+to 0.1. The slopes are the same in every group, and hurdle amounts are positive with
+probability 0.6 throughout.
 
 Run: python -m benchmarks.dynamic_glm_mixing [case substring]...  (with the build to
 measure on PYTHONPATH). A full run takes about ten seconds on 4 threads, and took about
-two minutes with the sampler rustmc 0.16.0 has.
+two and a half minutes with the sampler rustmc 0.16.0 has.
 """
 import sys
 import time
@@ -55,6 +56,10 @@ def cases():
                 yield name, family, 3, 1, length, features, {}
     yield "poisson 1 T=20 sixty x", "poisson", 3, 1, 20, 60, {}
     yield "poisson 0.1 T=28 200 groups", "poisson", 200, 0.1, 28, 0, {}
+    for family in ("poisson", "negative_binomial"):  # last, to keep the seeds of the others
+        for level, length in ((100, 10), (100, 300), (1000, 10), (1000, 50), (1000, 300)):
+            yield (f"{family} {level} T={length} default mean", family, 3, level, length, 0,
+                   {"initial_mean": 0.0})
 
 
 def simulate(family, groups, level, length, features, shared, seed):
