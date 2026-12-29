@@ -202,21 +202,26 @@ pub struct DynamicGlmPosterior {
     /// count forecast from one must be given exposure too.
     #[serde(
         default,
-        deserialize_with = "recorded_exposure",
+        deserialize_with = "recorded",
         skip_serializing_if = "Option::is_none"
     )]
     pub fitted_with_exposure: Option<bool>,
     /// The steps the chains took, by component. `None` for a posterior saved
     /// by an earlier version, whose steps came from the prior.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub steps: Option<Vec<Steps>>,
 }
-/// A stored flag is a boolean when present. Without this, a null would read
-/// as an absent flag and pass as a version 1 posterior, which has none.
-fn recorded_exposure<'de, D: serde::Deserializer<'de>>(
+/// A stored optional field holds a value when present. Without this, a null
+/// would read as an absent field, and one for `fitted_with_exposure` would pass
+/// as a version 1 posterior, which has none.
+fn recorded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<bool>, D::Error> {
-    bool::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicGlmForecast {
@@ -1019,11 +1024,6 @@ impl DynamicGlmPosterior {
                 "a version 2 dynamic GLM artifact records fitted_with_exposure and a version 1 one does not",
             ));
         }
-        if artifact.version == 1 && artifact.posterior.steps.is_some() {
-            return Err(invalid_config(
-                "a version 1 dynamic GLM artifact does not record steps",
-            ));
-        }
         artifact.posterior.validate()?;
         let observations = artifact
             .observations
@@ -1055,6 +1055,9 @@ impl DynamicGlmPosterior {
         };
         if self.steps.as_ref().is_some_and(|s| s.len() != components) {
             return Err(invalid_config("steps need one entry per component"));
+        }
+        if self.steps.is_some() && self.fitted_with_exposure.is_none() {
+            return Err(invalid_config("steps need dynamic GLM artifact version 2"));
         }
         allocation(&[
             self.groups,
