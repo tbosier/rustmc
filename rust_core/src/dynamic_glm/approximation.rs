@@ -25,7 +25,7 @@
 //! ratio as the likelihood targets the exact posterior, however rough the
 //! approximation is; a good one only makes the ratio flat. The approximation
 //! depends on the data alone and a chain never changes it.
-use super::{Family, PanelLikelihood};
+use super::{Family, PanelLikelihood, Steps, MAX_MAGNITUDE};
 use crate::forecast_common::{cholesky, solve_lower, standard_normal};
 use crate::numerics::{softplus, stable_sigmoid};
 use rand::SeedableRng;
@@ -34,9 +34,6 @@ use rand_chacha::ChaCha8Rng;
 /// Most work, in units of one multiplication of a dense factorization, to spend
 /// at each step of the search for the mode: a factor with 1500 rows.
 const MAX_FACTOR_WORK: f64 = 1500.0 * 1500.0 * 1500.0;
-/// Scales, their ratios and predictors past this could overflow when they are
-/// multiplied together and squared.
-const MAX_MAGNITUDE: f64 = 1e50;
 /// Linear predictors past this do not resolve the small steps from the center
 /// that the ratio is computed from.
 const MAX_CENTER: f64 = 1e9;
@@ -228,10 +225,10 @@ pub(super) struct Latent {
 }
 
 impl Approximation {
-    /// Approximate `component` of `panel`'s posterior at its mode, or `None`
-    /// when the search does not get there or the system is too large or its
-    /// numbers too far apart to factor.
-    pub(super) fn new(panel: &PanelLikelihood, component: usize) -> Option<Self> {
+    /// Approximate `component` of `panel`'s posterior at its mode, or give the
+    /// steps to take instead when the search does not get there or the system
+    /// is too large or its numbers too far apart to factor.
+    pub(super) fn new(panel: &PanelLikelihood, component: usize) -> Result<Self, Steps> {
         let (layout, cfg) = (panel.layout, panel.config);
         let (groups, times, k) = (layout.groups, layout.times, layout.k);
         let shared = if cfg.shared_process_sd > 0.0 {
@@ -245,22 +242,33 @@ impl Approximation {
         let solves = 30.0 * (groups * k) as f64 * (shared as f64).powi(2);
         let products = 5.0 * (groups * times) as f64 * (k as f64).powi(2);
         if groups as f64 * cube(k) + cube(k + shared) + solves + products > MAX_FACTOR_WORK {
-            return None;
+            return Err(Steps::PriorTooLarge);
         }
         let pooling = if cfg.group_sd > 0.0 {
             cfg.coefficient_sd / cfg.group_sd
         } else {
             0.0
         };
+        // A hurdle's occurrence has its own prior mean. It has no noise scale,
+        // and neither have counts.
+        let initial_mean = if component == 1 {
+            cfg.occurrence_initial_mean
+        } else {
+            cfg.initial_mean
+        };
+        let observation_sd = match cfg.family {
+            Family::Gaussian => cfg.observation_sd,
+            Family::HurdleLogNormal if component == 0 => cfg.observation_sd,
+            _ => 1.0,
+        };
         let scales = [
-            cfg.initial_mean,
-            cfg.occurrence_initial_mean,
+            initial_mean,
             cfg.coefficient_sd,
             cfg.group_sd,
             cfg.process_sd,
             cfg.shared_process_sd,
-            cfg.observation_sd,
-            1.0 / cfg.observation_sd,
+            observation_sd,
+            1.0 / observation_sd,
             pooling,
         ];
         let mut design = Vec::with_capacity(groups * times * k);
@@ -280,14 +288,9 @@ impl Approximation {
                 }
             }
         }
-        if !(scales.iter().chain(&design)).all(|x| x.abs() < MAX_MAGNITUDE) {
-            return None;
+        if !scales.iter().all(|x| x.abs() < MAX_MAGNITUDE) {
+            return Err(Steps::PriorNoApproximation);
         }
-        let initial_mean = if component == 1 {
-            cfg.occurrence_initial_mean
-        } else {
-            cfg.initial_mean
-        };
         let expansions = (terms.iter())
             .map(|term| term.expand(term.start(initial_mean)))
             .collect();
@@ -308,8 +311,11 @@ impl Approximation {
             top_mean: Vec::new(),
             top_factor: Vec::new(),
         };
-        (approximation.find_mode() && approximation.widen() && approximation.is_accurate())
-            .then_some(approximation)
+        if approximation.find_mode() && approximation.widen() && approximation.is_accurate() {
+            Ok(approximation)
+        } else {
+            Err(Steps::PriorNoApproximation)
+        }
     }
 
     /// Whether prior times quadratics is, up to a constant, the standard normal
@@ -428,6 +434,9 @@ impl Approximation {
             }
             let (mut point, mut eta) = self.unit_scale(&origin);
             let mut objective = self.log_posterior(&point, &eta);
+            // The first quadratics are centered at the observations, and a
+            // rate can overflow at their joint peak.
+            let restart = best.is_none() && !objective.is_finite();
             if let Some((old_point, old_eta, old_objective)) = &best {
                 let floor = old_objective - 1e-10 * old_objective.abs().max(1.0);
                 let mut halvings = 0;
@@ -445,6 +454,12 @@ impl Approximation {
                     objective = self.log_posterior(&point, &eta);
                 }
             }
+            if restart {
+                // From the prior mean a step that overflows can be halved.
+                point = origin.clone();
+                eta = vec![self.initial_mean; self.terms.len()];
+                objective = self.log_posterior(&point, &eta);
+            }
             if !objective.is_finite() {
                 return false;
             }
@@ -452,7 +467,7 @@ impl Approximation {
             // zero count it is nearly flat, and the curvature still falls by a
             // factor of e per unit there.
             let settled = |(e, eta): (&Expansion, &f64)| (eta - e.center).abs() < 1e-4;
-            if self.expansions.iter().zip(&eta).all(settled) {
+            if !restart && self.expansions.iter().zip(&eta).all(settled) {
                 return true;
             }
             for ((term, e), &eta) in self.terms.iter().zip(&mut self.expansions).zip(&eta) {
@@ -1026,14 +1041,16 @@ mod tests {
         for (g, row) in panel.y.iter().enumerate() {
             for (t, &y) in row.iter().enumerate().filter(|(_, y)| !y.is_nan()) {
                 let eta = |component: usize| {
-                    latents.get(component).map_or(0.0, |latent| {
-                        let beta = &latent.coefficients[g * k..(g + 1) * k];
-                        let slopes = panel.exog.map_or(0.0, |x| dot(&x[g][t], &beta[1..]));
-                        beta[0] + slopes + latent.states[g * times + t]
-                    })
+                    let latent = &latents[component];
+                    let beta = &latent.coefficients[g * k..(g + 1) * k];
+                    let slopes = panel.exog.map_or(0.0, |x| dot(&x[g][t], &beta[1..]));
+                    beta[0] + slopes + latent.states[g * times + t]
                 };
                 let exposure = panel.exposure.map_or(1.0, |e| e[g][t]);
-                total += log_likelihood(y, eta(0), eta(1), exposure, panel.config);
+                for component in 0..latents.len() {
+                    let eta = eta(component);
+                    total += log_likelihood(y, component, eta, exposure, panel.config);
+                }
             }
         }
         total
@@ -1141,32 +1158,148 @@ mod tests {
     #[test]
     fn redrawing_the_population_moves_only_the_population() {
         panels(|panel| {
-            let approximation = Approximation::new(panel, 0).unwrap();
-            let mut rng = ChaCha8Rng::seed_from_u64(5);
-            let mut z = vec![0.0; approximation.coordinates()];
-            for (_, range) in approximation.blocks() {
-                z[range].fill_with(|| standard_normal(&mut rng));
-            }
-            let mut before = approximation.latent();
-            approximation.decode(&z, &mut before);
-            let mut moved = before.clone();
-            approximation.redraw_population(&mut z, &mut moved, &mut rng);
-            assert_eq!(
-                moved.population != before.population,
-                panel.config.group_sd > 0.0
-            );
-            let mut after = approximation.latent();
-            approximation.decode(&z, &mut after);
-            for (a, b) in [
-                (&moved.population, &after.population),
-                (&before.shared, &after.shared),
-                (&before.coefficients, &after.coefficients),
-                (&before.states, &after.states),
-                (&before.eta, &after.eta),
-            ] {
-                assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9));
+            for component in 0..panel.layout.components {
+                let approximation = Approximation::new(panel, component).unwrap();
+                let mut rng = ChaCha8Rng::seed_from_u64(5);
+                let mut z = vec![0.0; approximation.coordinates()];
+                for (_, range) in approximation.blocks() {
+                    z[range].fill_with(|| standard_normal(&mut rng));
+                }
+                let mut before = approximation.latent();
+                approximation.decode(&z, &mut before);
+                let mut moved = before.clone();
+                approximation.redraw_population(&mut z, &mut moved, &mut rng);
+                assert_eq!(
+                    moved.population != before.population,
+                    panel.config.group_sd > 0.0
+                );
+                let mut after = approximation.latent();
+                approximation.decode(&z, &mut after);
+                for (a, b) in [
+                    (&moved.population, &after.population),
+                    (&before.shared, &after.shared),
+                    (&before.coefficients, &after.coefficients),
+                    (&before.states, &after.states),
+                    (&before.eta, &after.eta),
+                ] {
+                    assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9));
+                }
             }
         });
+    }
+
+    /// Given the groups' coefficients the data say nothing more about the
+    /// population's: each is the mean of a normal prior and `groups` normal
+    /// observations of it.
+    #[test]
+    fn the_population_is_redrawn_from_its_conditional() {
+        const DRAWS: usize = 20_000;
+        panels(|panel| {
+            let cfg = panel.config;
+            // Three scales are enough to reach every branch.
+            if cfg.group_sd == 0.0 || cfg.process_sd == 0.0 {
+                return;
+            }
+            for component in 0..panel.layout.components {
+                let approximation = Approximation::new(panel, component).unwrap();
+                let mut rng = ChaCha8Rng::seed_from_u64(17);
+                let mut z = vec![0.0; approximation.coordinates()];
+                for (_, range) in approximation.blocks() {
+                    z[range].fill_with(|| standard_normal(&mut rng));
+                }
+                let mut latent = approximation.latent();
+                approximation.decode(&z, &mut latent);
+                let k = panel.layout.k;
+                let mut sums = vec![[0.0; 2]; k];
+                let mut products = vec![0.0; k * k];
+                for _ in 0..DRAWS {
+                    approximation.redraw_population(&mut z, &mut latent, &mut rng);
+                    for (j, p) in latent.population.iter().enumerate() {
+                        sums[j][0] += p;
+                        sums[j][1] += p * p;
+                        for (i, other) in latent.population.iter().enumerate() {
+                            products[j * k + i] += p * other;
+                        }
+                    }
+                }
+                let n = DRAWS as f64;
+                let precision = 1.0 / cfg.coefficient_sd.powi(2)
+                    + panel.layout.groups as f64 / cfg.group_sd.powi(2);
+                for j in 0..k {
+                    let prior_mean = match (j, component) {
+                        (0, 0) => cfg.initial_mean,
+                        (0, _) => cfg.occurrence_initial_mean,
+                        _ => 0.0,
+                    };
+                    let groups: f64 = latent.coefficients.chunks(k).map(|beta| beta[j]).sum();
+                    let expected = (prior_mean / cfg.coefficient_sd.powi(2)
+                        + groups / cfg.group_sd.powi(2))
+                        / precision;
+                    let mean = sums[j][0] / n;
+                    let error = (mean - expected) * (n * precision).sqrt();
+                    assert!(error.abs() < 4.5, "{cfg:?} {component} {j}: {error}");
+                    let variance = sums[j][1] / n - mean * mean;
+                    assert!(
+                        (variance * precision - 1.0).abs() < 0.05,
+                        "{cfg:?} {component} {j}: {variance}"
+                    );
+                    for i in 0..j {
+                        let covariance = products[j * k + i] / n - mean * sums[i][0] / n;
+                        assert!((covariance * precision).abs() < 0.04, "{covariance}");
+                    }
+                }
+            }
+        });
+    }
+
+    /// Prices, or money, beside counts: the quadratics around the counts peak
+    /// where the last period's rate is exp(750). The exposure moves the levels
+    /// to 700 below zero, too far from it for Newton's method to arrive in time.
+    #[test]
+    fn a_first_step_that_overflows_starts_over_from_the_prior_mean() {
+        let y = vec![vec![110_000.0, 100_000.0, 100_000.0, 1_000_000.0, 0.0]];
+        let exog = vec![[0.0, 0.0, 0.0, 20.0, 10_000.0]
+            .iter()
+            .map(|&x| vec![x])
+            .collect()];
+        for initial_mean in [0.0, -700.0f64] {
+            let exposure = vec![vec![(-initial_mean).exp(); 5]];
+            let config = DynamicGlmConfig {
+                initial_mean,
+                group_sd: 0.0,
+                process_sd: 0.0,
+                ..Default::default()
+            };
+            let panel = PanelLikelihood {
+                y: &y,
+                exog: Some(&exog),
+                exposure: Some(&exposure),
+                config: &config,
+                layout: &Layout::checked(1, 5, 2, 1).unwrap(),
+            };
+            let approximation = Approximation::new(&panel, 0).unwrap();
+            // At the mode the gradient of the log posterior is zero.
+            let mut latent = approximation.latent();
+            approximation.decode(&vec![0.0; approximation.coordinates()], &mut latent);
+            let [level, slope] = latent.population[..] else {
+                panic!("two coefficients")
+            };
+            let mut gradient = [initial_mean - level, -slope];
+            let mut information = [1.0f64; 2];
+            for (y, x) in y[0].iter().zip(&exog[0]) {
+                let rate = (level - initial_mean + slope * x[0]).exp();
+                for (j, x) in [1.0, x[0]].into_iter().enumerate() {
+                    gradient[j] += (y - rate) * x;
+                    information[j] += rate * x * x;
+                }
+            }
+            for (gradient, information) in gradient.iter().zip(information) {
+                assert!(
+                    gradient.abs() < 0.01 * information.sqrt(),
+                    "{gradient} {information}"
+                );
+            }
+        }
     }
 
     /// Curvatures only ever go down from the mode's, so the approximation is
@@ -1209,7 +1342,8 @@ mod tests {
             config: &config,
             layout: &Layout::checked(2, 3, 1, 1).unwrap(),
         };
-        assert!(Approximation::new(&panel, 0).is_none());
+        let refused = |panel: &PanelLikelihood| Approximation::new(panel, 0).err();
+        assert_eq!(refused(&panel), Some(Steps::PriorNoApproximation));
         let long = PanelLikelihood {
             y: &vec![vec![20.0; 1500]],
             config: &DynamicGlmConfig {
@@ -1219,7 +1353,7 @@ mod tests {
             layout: &Layout::checked(1, 1500, 1, 1).unwrap(),
             ..panel
         };
-        assert!(Approximation::new(&long, 0).is_none());
+        assert_eq!(refused(&long), Some(Steps::PriorTooLarge));
         let wide = PanelLikelihood {
             y: &vec![vec![20.0]],
             exog: Some(&vec![vec![vec![0.1; 1500]]]),
@@ -1227,14 +1361,14 @@ mod tests {
             layout: &Layout::checked(1, 1, 1501, 1).unwrap(),
             ..panel
         };
-        assert!(Approximation::new(&wide, 0).is_none());
+        assert_eq!(refused(&wide), Some(Steps::PriorTooLarge));
         let long_and_wide = PanelLikelihood {
             y: &vec![vec![0.0; 3000]],
             exog: Some(&vec![vec![vec![0.0; 1000]; 3000]]),
             layout: &Layout::checked(1, 3000, 1001, 1).unwrap(),
             ..wide
         };
-        assert!(Approximation::new(&long_and_wide, 0).is_none());
+        assert_eq!(refused(&long_and_wide), Some(Steps::PriorTooLarge));
         let gaussian = DynamicGlmConfig {
             family: Family::Gaussian,
             ..Default::default()
@@ -1253,7 +1387,7 @@ mod tests {
             layout: &Layout::checked(1, 1, 1, 1).unwrap(),
             ..panel
         };
-        assert!(Approximation::new(&huge, 0).is_none());
+        assert_eq!(refused(&huge), Some(Steps::PriorNoApproximation));
         for config in [
             DynamicGlmConfig {
                 observation_sd: 1.4e154,
@@ -1279,7 +1413,8 @@ mod tests {
                 config: &config,
                 ..panel
             };
-            assert!(Approximation::new(&extreme, 0).is_none(), "{config:?}");
+            let steps = Some(Steps::PriorNoApproximation);
+            assert_eq!(refused(&extreme), steps, "{config:?}");
         }
     }
 }
