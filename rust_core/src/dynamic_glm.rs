@@ -218,7 +218,11 @@ pub struct DynamicGlmPosterior {
     pub exog_columns: Option<Vec<String>>,
     /// The steps the chains took, by component. `None` for a posterior saved
     /// by an earlier version, whose steps came from the prior.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub steps: Option<Vec<Steps>>,
 }
 /// A stored optional field holds a value when present. Without this, a null
@@ -1033,11 +1037,6 @@ impl DynamicGlmPosterior {
                 "a version 2 dynamic GLM artifact records fitted_with_exposure and a version 1 one does not",
             ));
         }
-        if artifact.version == 1 && artifact.posterior.steps.is_some() {
-            return Err(invalid_config(
-                "a version 1 dynamic GLM artifact does not record steps",
-            ));
-        }
         artifact.posterior.validate()?;
         let observations = artifact
             .observations
@@ -1078,6 +1077,9 @@ impl DynamicGlmPosterior {
         };
         if self.steps.as_ref().is_some_and(|s| s.len() != components) {
             return Err(invalid_config("steps need one entry per component"));
+        }
+        if self.steps.is_some() && self.fitted_with_exposure.is_none() {
+            return Err(invalid_config("steps need dynamic GLM artifact version 2"));
         }
         allocation(&[
             self.groups,

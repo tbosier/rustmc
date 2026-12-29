@@ -322,3 +322,17 @@ def test_a_backtest_refuses_a_panel_whose_frames_differ(frame):
     for panel in ([ordered, reordered], deque([ordered, np.zeros((12, 2))]), [ordered, frame({"price": price})]):
         with pytest.raises(ValueError, match="every design of a panel must have the same column names"):
             mc.backtest(model, y, exog=panel, **options)
+
+
+def test_a_row_with_an_entry_called_columns_is_not_a_frame():
+    """A pandas Series gives its entries as attributes, so this one has ``columns`` too."""
+    class Row:
+        ndim, dtypes, columns, to_numpy = 1, None, 2.0, None
+
+        def __array__(self, dtype=None, copy=None):
+            return np.array([self.columns, 1.0], dtype=dtype)
+
+    model = mc.BayesianLocalLevel(VARIANCE, VARIANCE)
+    options = dict(coefficient_prior=PRIOR, chains=1, draws=5, warmup=5)
+    result = mc.backtest(model, Y, exog=[Row()] * len(Y), horizon=2, origins=[len(Y) - 2], fit_kwargs=options)
+    assert len(result.folds) == 1
