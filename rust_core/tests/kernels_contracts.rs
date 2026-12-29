@@ -553,6 +553,30 @@ fn warnings_report_block_divergences_and_shared_e_bfmi() {
         .to_sample_result();
     assert!(gradient_free.transitions.iter().all(Vec::is_empty));
 
+    // Fits with one chain say so, with and without a Hamiltonian block.
+    let target = Normals::new();
+    let one_chain = CompoundConfig {
+        num_chains: 1,
+        ..config(5, 1)
+    };
+    for fit in [
+        CompoundSampler::new(&target)
+            .block(0..3, Slice::new())
+            .sample(&one_chain, None),
+        CompoundSampler::new(&target)
+            .block(0..2, Slice::new())
+            .block([2], Nuts::new())
+            .sample(&one_chain, None),
+    ] {
+        let warnings = fit.unwrap().warnings();
+        let records: Vec<_> = warnings
+            .iter()
+            .filter(|w| w.code == WarningCode::SingleChain)
+            .collect();
+        assert_eq!(records.len(), 1, "{warnings:#?}");
+        assert_eq!(records[0].status, WarningStatus::Unavailable);
+    }
+
     // A single block over the whole target keeps its E-BFMI.
     let whole = CompoundSampler::new(&Normals::new())
         .block(0..3, Nuts::new())

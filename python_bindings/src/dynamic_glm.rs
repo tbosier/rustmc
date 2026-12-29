@@ -276,9 +276,10 @@ impl PyDynamicGLMFit {
         forecast_diagnostics::warnings_list(py, &warnings)
     }
     fn summary(&self) -> String {
-        self.posterior.diagnostics().to_table_with_sampler(Some(
-            "Sampler: block elliptical slice (latent Gaussian prior); scales and dispersion fixed",
-        ))
+        self.posterior.diagnostics().to_table_with_warnings(
+            Some("Sampler: block elliptical slice (latent Gaussian prior); scales and dispersion fixed"),
+            &self.posterior.warnings(),
+        )
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

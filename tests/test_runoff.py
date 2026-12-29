@@ -56,7 +56,7 @@ def test_unknown_ultimate_matches_independent_quadrature():
     fit = rustmc.DirichletMultinomialRunoff([2, 3], total_shape=4, total_rate=.2).fit(
         np.array([[3., np.nan]]), [0], 0, draws=6000, warmup=1200, chains=2, seed=61,
     )
-    assert fit.sampler == "latent_count_gibbs"
+    assert fit.sampler == "collapsed_slice"
     assert abs(fit.lag_probability_samples[:, :, 0].mean() - expected_p) < .018
     assert abs(fit.intensity_samples.mean() - expected_intensity) < .5
     assert abs(fit.tail_samples.mean() - expected_remaining) < .5
