@@ -1152,6 +1152,7 @@ pub fn sample_batch_cells(
 ) -> Result<Vec<Result<SampleResult, String>>, String> {
     use crate::forecast_batch::{execute_batch, execute_batch_fail_fast, BatchError};
     config.validate()?;
+    check_thread_count(options.threads)?;
     let progress_state = config.show_progress.then(|| {
         Arc::new(ProgressState::new(
             cells.len() * config.num_chains,
