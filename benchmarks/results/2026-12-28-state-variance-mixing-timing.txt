@@ -1,0 +1,24 @@
+Seconds per fit: 4 chains, 300 warmup and 500 draws, on one series of 400 points simulated in the
+balanced regime of benchmarks/state_variance_mixing.py. Each number is the median of three fits (sampler seeds 0 to 2)
+in one run of the script; the runs of the two versions were interleaved. AMD Ryzen 9 5900X shared with other work
+(load average about 9), so these are rough. Before is main at 43834f0. After is this change: the slice steps and the
+filter were edited for rounding between some of these runs and the merged code, which changed the times by about 5% at most.
+
+model                                                       before                     after   ratio of medians
+BayesianLocalLevel                                     0.009 0.009               0.040 0.041   4.5
+BayesianHurdleLogNormal                                0.008 0.008               0.027 0.030   3.6
+BayesianLocalLevel with exog                           0.237 0.246               0.173 0.175   0.7
+BayesianLocalLinearTrend with exog                     0.396 0.401               0.659 0.720   1.7
+StructuralModel trend                                  0.238 0.283               0.589 0.602   2.3
+StructuralModel trend, Student-t                       0.263 0.282               0.815 0.900   3.1
+StructuralModel level and harmonics                    0.917 0.983               5.880 6.065   6.3
+StructuralModel dynamic regression                     0.298 0.287               0.414 0.424   1.4
+
+MA(1) seasonal noise against the default, after: seconds per fit, same schedule, median of three fits, series simulated
+with theta 0.4, load average about 25
+period points   ma1   iid  ratio
+     4    200  1.09  0.76  1.4
+     4   1000  5.82  3.86  1.5
+    12    200  3.84  2.68  1.4
+    12   1000 17.68 11.77  1.5
+    24    200  9.56  7.22  1.3

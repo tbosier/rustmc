@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -61,6 +62,67 @@ def test_exposure_design_and_missing_validation():
     artifact["posterior"]["groups"] = 2
     with pytest.raises(ValueError):
         rustmc.DynamicGLMFit.from_json(json.dumps(artifact))
+
+
+EXPOSED = dict(chains=2, warmup=200, draws=200)
+
+
+def exposed_panel():
+    exposure = np.full((2, 24), 1e4)
+    y = np.random.default_rng(5).poisson(exposure * .002).astype(float)
+    return rustmc.BayesianDynamicPoisson(initial_mean=-6.), y, exposure
+
+
+def test_a_fit_with_exposure_needs_it_to_forecast():
+    model, y, exposure = exposed_panel()
+    future = np.full((2, 3), 1e4)
+    fit = model.fit(y, exposure=exposure, seed=1, **EXPOSED)
+    for f in (fit, rustmc.DynamicGLMFit.from_json(fit.to_json())):
+        with pytest.raises(rustmc.InferenceError, match="fitted with exposure.*pass exposure"):
+            f.forecast(3)
+        # The true mean count is 1e4 * .002 = 20.
+        assert np.all(np.abs(f.forecast(3, exposure=future).observation_mean - 20) < 6)
+    # Fitted without exposure, the rate is per step, which is unit exposure.
+    plain = model.fit(y, seed=1, **EXPOSED)
+    np.testing.assert_array_equal(plain.forecast(3, seed=2).observation_samples,
+                                  plain.forecast(3, exposure=np.ones((2, 3)), seed=2).observation_samples)
+
+
+def test_sessions_scenarios_and_backtests_need_the_exposure_too():
+    model, y, exposure = exposed_panel()
+    future = np.full((2, 3), 1e4)
+    options = dict(seed=1, **EXPOSED)
+    session = rustmc.ForecastSession(model, y, exposure=exposure, fit_kwargs=options)
+    with pytest.raises(rustmc.InferenceError, match="pass exposure"):
+        session.forecast(3)
+    assert np.all(np.abs(session.forecast(3, exposure=future).observation_mean - 20) < 6)
+
+    exog = np.zeros((2, 24, 1))
+    designs = {"base": np.zeros((2, 3, 1)), "high": np.ones((2, 3, 1))}
+    fit = model.fit(y, exog=exog, exposure=exposure, **options)
+    session = rustmc.ForecastSession(model, y, exog=exog, exposure=exposure, fit_kwargs=options)
+    for fitted in (fit, session):
+        with pytest.raises(rustmc.InferenceError, match="pass exposure"):
+            rustmc.forecast_scenarios(fitted, designs)
+        base = rustmc.forecast_scenarios(fitted, designs, exposure=future).forecasts["base"]
+        assert np.all(np.abs(base.observation_mean - 20) < 6)
+
+    # backtest passes the fit its past exposure and the forecast its future one,
+    # here five times larger, so the mean count is 100 rather than 20.
+    exposure[:, 20:23] = 5e4
+    result = rustmc.backtest(model, y, horizon=3, origins=[20], exposure=exposure, fit_kwargs=EXPOSED)
+    assert np.all(np.abs(result.folds[0].samples.mean(axis=(0, 1)) - 100) < 30)
+
+
+def test_a_version_one_artifact_does_not_guess_its_exposure():
+    # Saved by 0.16.0; rust_core/tests/dynamic_glm.rs reads the same file.
+    saved = (Path(__file__).resolve().parents[1] / "rust_core" / "tests" / "fixtures"
+             / "dynamic_glm_v1_exposure.json").read_text()
+    fit = rustmc.DynamicGLMFit.from_json(saved)
+    with pytest.raises(rustmc.InferenceError, match="does not record.*all ones if it had none"):
+        fit.forecast(2)
+    assert fit.forecast(2, exposure=[[1e4, 1e4], [5e3, 5e3]]).mean.min() > 1
+    assert fit.to_json() == saved
 
 
 def test_single_series_requires_explicit_group_axis():

@@ -567,6 +567,15 @@ impl LinearGaussianStateSpace {
     pub(crate) fn observation(&self) -> &[f64] {
         &self.observation
     }
+    pub(crate) fn observation_rows(&self) -> Option<&[Vec<f64>]> {
+        self.observation_rows.as_deref()
+    }
+    pub(crate) fn initial_mean(&self) -> &[f64] {
+        &self.initial_mean
+    }
+    pub(crate) fn initial_covariance(&self) -> &[f64] {
+        &self.initial_covariance
+    }
     pub(crate) fn set_variances(&mut self, indices: &[usize], variances: &[f64], observation: f64) {
         for (&index, &variance) in indices.iter().zip(variances) {
             self.process_covariance[index * self.dimension + index] = variance;
@@ -1278,7 +1287,7 @@ fn orthogonal_rows(matrix: &[f64], d: usize, width: usize) -> Result<OrthogonalR
 /// Pivoted LDL factorization with power-of-two equilibration and compensated
 /// Schur complements. Exact low-rank process matrices must not acquire spurious
 /// sqrt(epsilon) innovations from Cholesky's rounded square roots.
-fn process_root(matrix: &[f64], d: usize) -> Result<Vec<f64>, ()> {
+pub(crate) fn process_root(matrix: &[f64], d: usize) -> Result<Vec<f64>, ()> {
     let scales: Vec<f64> = (0..d)
         .map(|i| {
             let root = matrix[i * d + i].sqrt();

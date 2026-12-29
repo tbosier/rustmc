@@ -26,7 +26,8 @@ faer = { version = "0.19", features = ["rayon"] }
 # matrix-product loops with FMA enabled where the CPU has it.
 pulp = "0.18"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+# `unbounded_depth` lets `model::json` parse past 128 levels, under its own limit.
+serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }
 
 [features]
 # Test-only. Compiles in hooks that deliberately break the NUTS kernel or a

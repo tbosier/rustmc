@@ -83,8 +83,9 @@ and in each case both sides call the same helper. Those two are tripwires agains
 second formula being reintroduced, not checks on the formula — which is the same
 caveat that applies to the reference evaluator above.
 
-Structural components compile into validated state blocks handled by Gaussian
-FFBS/Gibbs (with Student-t latent precision updates when requested). Dynamic GLMs
+Structural components compile into validated state blocks. Their variances are sampled by
+Gibbs with the states integrated out (with Student-t latent precision updates given a
+sampled state path when requested). Dynamic GLMs
 use an explicitly selected elliptical-slice kernel for their Gaussian latent priors.
 The `LogDensity` trait is an independent Rust extension boundary sharing the HMC/NUTS
 integrators. These are explicit inference choices; there is no automatic kernel planner.

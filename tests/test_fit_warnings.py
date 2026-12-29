@@ -8,6 +8,8 @@ school effects that NUTS cannot follow at the shipped target acceptance of
 model samples cleanly. The model is written with a potential because the
 builder non-centres scalar hierarchies automatically and has no vector one.
 """
+import json
+
 import numpy as np
 import pytest
 
@@ -383,10 +385,6 @@ def test_gibbs_and_conjugate_fits_report_the_unavailable_checks():
         assert_messages_state_thresholds(fit.warnings())
 
 
-def limitations(fit):
-    return [w for w in fit.warnings() if w["code"] == "known_limitation"]
-
-
 def structural(*components):
     return rustmc.StructuralModel(
         list(components),
@@ -394,106 +392,87 @@ def structural(*components):
     )
 
 
-def trend_component(level, slope, damping=1.0):
-    return rustmc.StructuralComponent.trend(
-        "trend", level, slope, initial_mean=[0.0, 0.0],
-        initial_covariance=[[4.0, 0.0], [0.0, 1.0]], damping=damping,
-    )
-
-
-def test_slow_state_variance_samplers_carry_the_limitation_and_the_others_do_not():
+def test_no_state_space_fit_carries_a_known_limitation():
+    # Every one of these samplers integrates the states out, so only a failed
+    # check may flag a fit. Up to 0.16.0 four of them drew each variance given
+    # sampled states, mixed slowly, and marked every fit.
     prior = rustmc.InverseGammaPrior(3.0, 0.4)
     seasonal = rustmc.BayesianSeasonalLocalLevel(
         period=4, level_variance_prior=prior, seasonal_variance_prior=prior,
         observation_variance_prior=prior,
     )
     ig = rustmc.VarianceParameter.inverse_gamma(3.0, 0.4)
-    fixed = rustmc.VarianceParameter.fixed(0.1)
+    trend = rustmc.StructuralComponent.trend(
+        "trend", ig, ig, initial_mean=[0.0, 0.0], initial_covariance=[[4.0, 0.0], [0.0, 1.0]],
+    )
     schedule = dict(chains=2, draws=100, warmup=100, seed=4)
     y = series(5)
-    carrying = {
+    fits = {
+        "local level": local_level().fit(y, **schedule),
+        "local level with exog": local_level().fit(y, **schedule, **exog_options()),
+        "trend": local_linear_trend().fit(y, **schedule),
+        "trend with exog": local_linear_trend().fit(y, **schedule, **exog_options()),
         "seasonal": seasonal.fit(y, **schedule),
         "seasonal with exog": seasonal.fit(y, **schedule, **exog_options()),
-        "structural trend": structural(trend_component(ig, ig)).fit(y, **schedule),
-        "damped structural trend": structural(
-            trend_component(ig, ig, damping=0.9)
-        ).fit(y, **schedule),
+        "structural trend": structural(trend).fit(y, **schedule),
     }
-    for label, fit in carrying.items():
-        records = limitations(fit)
-        assert len(records) == 1, (label, records)
-        assert records[0]["status"] == "fail" and records[0]["threshold"] == 1.01
-        assert "1.01" in records[0]["message"] and "docs/reference.md" in records[0]["message"]
+    for label, fit in fits.items():
+        assert "known_limitation" not in [w["code"] for w in fit.warnings()], label
+        assert_messages_state_thresholds(fit.warnings())
+
+
+def test_a_structural_fit_saved_before_the_states_were_integrated_out_says_so():
+    """Loading cannot improve old draws, so the record and the old name stay."""
+    ig, fixed = rustmc.VarianceParameter.inverse_gamma(3.0, 0.4), rustmc.VarianceParameter.fixed(0.1)
     level = rustmc.StructuralComponent.level("level", ig, 0.0, 4.0)
-    clean = {
-        "local level": local_level().fit(y, **schedule),
-        "structural level": structural(level).fit(y, **schedule),
-        # Only both variances inferred was measured to mix slowly.
-        "structural trend, slope fixed": structural(
-            trend_component(ig, fixed, damping=0.9)
-        ).fit(y, **schedule),
-        # Nor were a fixed observation variance or damping below 0.9.
-        "structural trend, observation variance fixed": rustmc.StructuralModel(
-            [trend_component(ig, ig)], observation_variance=fixed
-        ).fit(y, **schedule),
-        "structural trend, damping 0.5": structural(
-            trend_component(ig, ig, damping=0.5)
-        ).fit(y, **schedule),
-        "structural trend, variances fixed": structural(
-            trend_component(fixed, fixed)
-        ).fit(y, **schedule),
-    }
-    for label, fit in clean.items():
-        assert limitations(fit) == [], label
+    still = rustmc.StructuralComponent.level("level", fixed, 0.0, 4.0)
+    schedule = dict(chains=2, draws=100, warmup=100, seed=4)
+    for model, limited, name in [
+        (structural(level), True, "gibbs_ffbs_structural"),
+        (rustmc.StructuralModel([level], observation_variance=ig, student_df=5.0), True, "gibbs_ffbs_student_t"),
+        # Nothing was slow about draws given fixed variances.
+        (rustmc.StructuralModel([still], observation_variance=fixed), False, "gibbs_ffbs_structural"),
+    ]:
+        fit = model.fit(series(5), **schedule)
+        artifact = json.loads(fit.to_json())
+        # An earlier version did not write this field.
+        assert artifact["posterior"].pop("states_integrated_out") is True
+        old = rustmc.StructuralFit.from_json(json.dumps(artifact))
+        assert old.sampler_stats["sampler"] == name and name in old.summary()
+        records = [w for w in old.warnings() if w["code"] == "known_limitation"]
+        assert len(records) == limited, records
+        if limited:
+            assert records[0]["status"] == "fail" and "refit" in records[0]["message"]
+        assert "known_limitation" not in [w["code"] for w in fit.warnings()]
+        # Saving it again keeps what it is.
+        again = rustmc.StructuralFit.from_json(old.to_json())
+        assert again.sampler_stats["sampler"] == name and again.warnings() == old.warnings()
 
-    # The batch path keeps the record on every cell, whatever else fails.
-    batch = seasonal.fit_batch([series(6), series(7)], ids=["a", "b"], chains=2, draws=100,
-                               warmup=100)
-    assert all(
-        "known_limitation" in codes(cell) for cell in batch.warnings().values()
+
+def test_long_enough_state_space_fits_pass_every_check():
+    """The samplers that marked every fit now give fits with nothing to flag."""
+    prior = rustmc.InverseGammaPrior(3.0, 0.4)
+    seasonal = rustmc.BayesianSeasonalLocalLevel(
+        period=4, level_variance_prior=prior, seasonal_variance_prior=prior,
+        observation_variance_prior=prior,
     )
-    # Ignoring every other code leaves the limitation as the only failure, so
-    # this checks that flagged() counts it.
-    others = ["r_hat", "ess_bulk", "ess_tail", "diagnostics_unavailable", "divergences",
-              "e_bfmi", "tree_depth_saturation"]
-    assert batch.flagged(ignore=others) == ["a", "b"]
-    assert batch.flagged(ignore=others + ["known_limitation"]) == []
-
-
-def test_local_linear_trend_with_exog_carries_the_limitation_and_local_level_does_not():
-    schedule = dict(chains=2, draws=100, warmup=100, seed=2)
-    trend = local_linear_trend().fit(series(2), **schedule, **exog_options())
-    level = local_level().fit(series(2), **schedule, **exog_options())
-    assert type(trend).__name__ == type(level).__name__ == "BayesianRegressionFit"
-    limitation = [w for w in trend.warnings() if w["code"] == "known_limitation"]
-    assert len(limitation) == 1 and limitation[0]["status"] == "fail"
-    assert "known_limitation" not in codes(level.warnings())
-
-    ids = ["level", "trend"]
-    batch = local_level().fit_batch(
-        [series(3), series(4)],
-        ids=ids,
-        models=[None, local_linear_trend()],
-        exog=[np.linspace(-1.0, 1.0, 80)[:, None]] * 2,
-        coefficient_priors=[rustmc.GaussianCoefficientPrior([0.0], [[1.0]])] * 2,
+    batch = seasonal.fit_batch(
+        [series(6), series(7), series(8)],
+        ids=["seasonal", "trend with exog", "level with exog"],
+        models=[None, local_linear_trend(), local_level()],
+        exog=[None] + [np.linspace(-1.0, 1.0, 80)[:, None]] * 2,
+        coefficient_priors=[None] + [rustmc.GaussianCoefficientPrior([0.0], [[1.0]])] * 2,
         chains=4,
-        draws=1000,
+        draws=2000,
         warmup=500,
         seed=7,
     )
-    warnings = batch.warnings()
-    assert "known_limitation" in codes(warnings["trend"])
-    assert "known_limitation" not in codes(warnings["level"])
-    assert "trend" in batch.flagged()
+    assert batch.flagged() == [], batch.warnings()
+    # The code stays valid, so callers that ignored it keep working.
+    assert batch.flagged(ignore=["known_limitation"]) == []
 
 
-def test_local_linear_trend_carries_no_known_limitation_into_triage():
-    # The sampler integrates the states out and mixes its variances well, so
-    # its fits carry no limitation record; only a failed check flags them.
-    fit = local_linear_trend().fit(series(2), chains=2, draws=100, warmup=100, seed=2)
-    assert all(w["code"] != "known_limitation" for w in fit.warnings()), fit.warnings()
-    assert_messages_state_thresholds(fit.warnings())
-
+def test_exact_autoregressions_are_clean_and_flagged_lists_exactly_the_failures():
     # Autoregressions are exact independent draws, so their cells are clean.
     ar = rustmc.BayesianAutoRegression(
         1, rustmc.NormalInverseGammaPrior([0.0, 0.0], np.eye(2), 3.0, 1.0)

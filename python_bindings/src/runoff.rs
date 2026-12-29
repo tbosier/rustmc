@@ -270,7 +270,7 @@ impl PyRunoffFit {
         if self.inner.exact {
             "independent_conjugate"
         } else {
-            "latent_count_gibbs"
+            "collapsed_slice"
         }
     }
 }
