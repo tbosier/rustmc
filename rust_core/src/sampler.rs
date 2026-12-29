@@ -165,6 +165,7 @@ impl SamplerConfig {
         validate_target_accept(self.target_accept)?;
         validate_max_tree_depth(self.max_tree_depth)?;
         validate_leapfrog_steps(self.num_leapfrog_steps)?;
+        check_thread_count(self.num_threads)?;
         // Every iteration keeps a transition record; refuse a run whose
         // records alone could not be allocated before any chain starts.
         check_request_size(

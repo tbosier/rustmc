@@ -65,6 +65,10 @@ class NamedDesign:
             raise ValueError("design must be finite (..., time, feature) data matching feature names")
         if len(set(names)) != len(names) or any(not isinstance(name, str) or not name for name in names):
             raise ValueError("feature names must be unique nonempty strings")
+        columns = _feature_names(self.values)
+        if columns is not None and columns != names:
+            raise ValueError(f"the DataFrame's columns {columns!r} do not match the features {names!r}; "
+                "select its columns in the order of the features, or pass an array")
         values.setflags(write=False)
         object.__setattr__(self, "values", values)
         object.__setattr__(self, "features", names)
@@ -95,7 +99,9 @@ def _feature_names(design: Any) -> tuple[str, ...] | None:
         return panel.pop() if panel else None
     if not (hasattr(design, "columns") and hasattr(design, "to_numpy")):
         return None
-    labels = tuple(design.columns)
+    # A whole number is one label as an int or a float, as pandas has it.
+    labels = tuple(int(label) if isinstance(label, (float, np.floating)) and float(label).is_integer() else label
+                   for label in design.columns)
     if all(isinstance(label, (int, np.integer)) and not isinstance(label, bool) and label == position
            for position, label in enumerate(labels)):
         return None
