@@ -33,7 +33,7 @@ versioning while the public API is stabilized.
   of separate graph models could move together too: draws of a normal mean given two
   observations correlated at 1.0 between datasets with Pathfinder or `init="pathfinder"`.
   HMC draws moved together less. NUTS draws from random starts did so in that model, with
-  correlations up to 0.27, but not measurably in a regression, a hierarchical model or a
+  correlations up to 0.29, but not measurably in a regression, a hierarchical model or a
   Poisson model. **Any total, difference or probability computed across separately fitted
   series was affected**: in those cases a total's standard deviation was too large and a
   difference's too small. Forecasts of one series on its own were not affected, nor were
