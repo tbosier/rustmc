@@ -240,7 +240,9 @@ class ScenarioForecast:
         """Draw a mixture of whole paths; scenario weights are independent of posterior parameters."""
         if isinstance(draws, bool) or not isinstance(draws, (int, np.integer)) or draws < 1:
             raise ValueError("draws must be a positive integer")
-        labels = list(self.forecasts)
+        # In label order, so that mixtures of separate series at one seed draw the
+        # same scenario whatever order each lists them in.
+        labels = sorted(self.forecasts, key=str)
         if not labels or set(labels) != set(self.probabilities):
             raise ValueError("scenario probabilities must identify every forecast")
         probabilities = np.array([self.probabilities[label] for label in labels], dtype=float)
@@ -270,7 +272,7 @@ class ScenarioForecast:
         if any(probability > 0 and forecast.observation_samples.ndim == 4
                and isinstance(forecast.metadata.get("source"), str)
                and forecast.metadata["source"] == "ReconciledForecast"
-               for forecast, probability in zip(self.forecasts.values(), probabilities)):
+               for forecast, probability in zip(map(self.forecasts.get, labels), probabilities)):
             metadata["source"] = "ReconciledForecast"
         return ForecastDraws(output[np.newaxis], None if means is None else means[np.newaxis], first.dates, first.series,
             metadata)

@@ -335,3 +335,21 @@ def test_save_refuses_and_names_any_other_label(tmp_path, label):
     with pytest.raises(TypeError, match=re.escape(f"cannot save {label!r} as a series label")):
         r.ForecastDraws(np.ones((1, 3, 1, 4)), series=[label]).save(path)
     assert not path.exists()
+
+
+def test_mixtures_draw_the_same_scenario_whatever_order_it_is_listed_in():
+    def forecast(value, source=None):
+        return r.ForecastDraws(np.full((1, 4, 2, 1), float(value)), metadata={} if source is None else {"source": source})
+
+    # One event moves both series, so their total is 0 or 200 and never 100.
+    weights = {"high": .3, "low": .7}
+    first = r.ScenarioForecast({"high": forecast(100), "low": forecast(0)}, weights).mixture(draws=2000, seed=3)
+    second = r.ScenarioForecast({"low": forecast(0), "high": forecast(100)}, weights).mixture(draws=2000, seed=3)
+    np.testing.assert_array_equal(first.observation_samples, second.observation_samples)
+    assert abs((first.observation_samples == 100).mean() - .3) < .05
+    assert first.metadata == second.metadata
+    assert dict(zip(first.metadata["scenario_labels"], first.metadata["probabilities"])) == weights
+
+    # A scenario of probability 0 that is listed first leaves no marker.
+    mixed = r.ScenarioForecast({"z": forecast(1, "ReconciledForecast"), "a": forecast(1)}, {"z": 0., "a": 1.})
+    assert "source" not in mixed.mixture(draws=8).metadata
