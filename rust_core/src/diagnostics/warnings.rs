@@ -56,7 +56,8 @@ pub enum WarningCode {
     /// The fit has one chain, so no chains could be compared.
     SingleChain,
     /// A documented problem of the model's sampler that its diagnostics may
-    /// not show on a given fit.
+    /// not show on a given fit. No current sampler has one; a structural fit
+    /// saved by an earlier version, with an earlier sampler, does.
     KnownLimitation,
 }
 
@@ -339,6 +340,48 @@ pub(crate) fn parameter_warnings(
     }
 }
 
+/// The record of a fit with `divergences` diverged transitions among `draws`.
+pub(super) fn divergence_warning(divergences: usize, draws: usize) -> Option<FitWarning> {
+    (divergences > 0).then(|| {
+        FitWarning::new(
+            WarningCode::Divergences,
+            WarningStatus::Fail,
+            divergences as f64,
+            COUNT_THRESHOLD,
+        )
+        .message(format!(
+            "{divergences} of {draws} draw transitions diverged, above the threshold of \
+             {COUNT_THRESHOLD}; the sampler could not follow the posterior's curvature, so the \
+             draws may be biased"
+        ))
+    })
+}
+
+/// The end of a summary table: a line for each code that failed, with the
+/// message of its record furthest past the threshold and, when there are
+/// more, how many.
+pub(super) fn failure_lines(warnings: &[FitWarning]) -> Vec<String> {
+    let past = |warning: &FitWarning| (warning.value - warning.threshold).abs();
+    WarningCode::ALL
+        .into_iter()
+        .filter_map(|code| {
+            let failed = warnings
+                .iter()
+                .filter(|w| w.code == code && w.status == WarningStatus::Fail);
+            let count = failed.clone().count();
+            let worst = failed.reduce(|a, b| if past(b) > past(a) { b } else { a })?;
+            Some(match count {
+                1 => format!("WARNING: {}", worst.message),
+                _ => format!(
+                    "WARNING: {} (worst of {count} {} warnings)",
+                    worst.message,
+                    code.as_str()
+                ),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn hamiltonian_warnings(
     transitions: &TransitionDiagnosticsReport,
     warnings: &mut Vec<FitWarning>,
@@ -347,18 +390,7 @@ pub(crate) fn hamiltonian_warnings(
     use WarningStatus::*;
     let draws = transitions.total_draw_transitions;
 
-    let divergences = transitions.total_divergences;
-    if divergences > 0 {
-        warnings.push(
-            FitWarning::new(Divergences, Fail, divergences as f64, COUNT_THRESHOLD).message(
-                format!(
-                    "{divergences} of {draws} draw transitions diverged, above the threshold \
-                     of {COUNT_THRESHOLD}; the sampler could not follow the posterior's \
-                     curvature, so the draws may be biased"
-                ),
-            ),
-        );
-    }
+    warnings.extend(divergence_warning(transitions.total_divergences, draws));
 
     for chain in &transitions.chains {
         let index = chain.chain_index;
@@ -463,39 +495,15 @@ pub fn has_failure(warnings: &[FitWarning], ignore: &[WarningCode]) -> bool {
         .any(|warning| warning.status == WarningStatus::Fail && !ignore.contains(&warning.code))
 }
 
-/// A known limitation of a model's sampler, reported as a failed check so
-/// that triage flags every such fit until the user rules it out by code.
-///
-/// `threshold` is the threshold the limitation is stated against, and
-/// `message` must state it.
-pub(crate) fn known_limitation(threshold: f64, message: String) -> FitWarning {
+/// A known limitation of the sampler that produced a fit, reported as a failed
+/// check so that triage flags the fit until the user rules it out by code.
+/// `message` must state the R-hat threshold.
+pub(crate) fn known_limitation(message: String) -> FitWarning {
     FitWarning::new(
         WarningCode::KnownLimitation,
         WarningStatus::Fail,
         f64::NAN,
-        threshold,
+        R_HAT_THRESHOLD,
     )
     .message(message)
-}
-
-/// The known limitation of a Gibbs sampler that draws its state variances
-/// given sampled states and mixes them slowly.
-///
-/// `subject` names the sampler and its variances, for example "the
-/// seasonal local-level Gibbs sampler's level and seasonal variances".
-/// `low` and `high` are the range, over the ten settings of
-/// `benchmarks/state_variance_mixing.py` (five regimes, 200 and 1000 points,
-/// 4 chains, 300 warmup, 500 draws), of the worst R-hat over three seeds; a
-/// sampler gets this record only when `low` is above [`R_HAT_THRESHOLD`].
-pub(crate) fn slow_state_variance_mixing(subject: &str, low: f64, high: f64) -> FitWarning {
-    known_limitation(
-        R_HAT_THRESHOLD,
-        format!(
-            "known limitation: {subject} mix slowly; on simulated series fitted with 4 chains, \
-             300 warmup and 500 draws their worst R-hat ranged from {low:.3} to {high:.3}, above \
-             the {R_HAT_THRESHOLD} threshold in every setting measured, so check them with \
-             longer chains before trusting this fit (see the slow state-variance mixing \
-             section of docs/reference.md)"
-        ),
-    )
 }

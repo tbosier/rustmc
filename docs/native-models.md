@@ -23,8 +23,8 @@ cargo run -p rustmc_core --release --example load_model -- \
   model.json data.json position.json future.json
 ```
 
-The example prints a log density, gradient, posterior means, and conditional-mean
-predictions. It uses fixed demonstration sampling controls; applications should
+The example prints a log density, gradient, posterior means, conditional-mean
+predictions, and the model artifact as one JSON string. It uses fixed demonstration sampling controls; applications should
 supply their own `SamplerConfig` and inspect diagnostics.
 
 Compiled artifacts contain structure, not training data. Fitted artifacts

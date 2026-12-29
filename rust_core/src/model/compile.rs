@@ -590,39 +590,24 @@ pub(super) enum LinearIntercept {
 pub(super) fn try_extract_linear(expr: &MuExpr) -> Option<(LinearTerms, Option<LinearIntercept>)> {
     let mut terms = Vec::new();
     let mut intercept: Option<LinearIntercept> = None;
-
-    fn walk(
-        e: &MuExpr,
-        terms: &mut Vec<(String, String)>,
-        intercept: &mut Option<LinearIntercept>,
-    ) -> bool {
-        match e {
+    for node in expr.nodes() {
+        match node {
             MuExpr::Const(value) if intercept.is_none() => {
-                *intercept = Some(LinearIntercept::Constant(*value));
-                true
+                intercept = Some(LinearIntercept::Constant(*value));
             }
             MuExpr::ParamTimesData {
                 param_name,
                 data_key,
-            } => {
-                terms.push((param_name.clone(), data_key.clone()));
-                true
-            }
-            MuExpr::Add(a, b) => walk(a, terms, intercept) && walk(b, terms, intercept),
+            } => terms.push((param_name.clone(), data_key.clone())),
+            MuExpr::Add(..) => {}
             MuExpr::Param(name) if intercept.is_none() => {
-                *intercept = Some(LinearIntercept::Parameter(name.clone()));
-                true
+                intercept = Some(LinearIntercept::Parameter(name.clone()));
             }
             // MatVec uses faer GEMV — never fuse into scalar linear combination
-            _ => false,
+            _ => return None,
         }
     }
-
-    if walk(expr, &mut terms, &mut intercept) && !terms.is_empty() {
-        Some((terms, intercept))
-    } else {
-        None
-    }
+    (!terms.is_empty()).then_some((terms, intercept))
 }
 
 /// Walk all likelihood MuExpr trees and collect param names used in MatVec ops.
@@ -632,46 +617,18 @@ pub(crate) fn collect_matvec_params(
     matrix_map: &HashMap<String, (Vec<f64>, usize, usize)>,
 ) -> Result<HashMap<String, usize>, ModelError> {
     let mut result = HashMap::new();
-
-    fn walk(
-        expr: &MuExpr,
-        matrix_map: &HashMap<String, (Vec<f64>, usize, usize)>,
-        out: &mut HashMap<String, usize>,
-    ) -> Result<(), ModelError> {
-        match expr {
-            MuExpr::MatVec {
-                param_name,
-                data_key,
-            } => {
-                let (_data, _n_rows, n_cols) =
-                    matrix_map.get(data_key.as_str()).ok_or_else(|| {
-                        ModelError::invalid(format!(
-                            "Missing matrix key '{}' in data dict",
-                            data_key
-                        ))
-                    })?;
-                out.insert(param_name.clone(), *n_cols);
-                Ok(())
-            }
-            MuExpr::Add(a, b) | MuExpr::Binary(_, a, b) => {
-                walk(a, matrix_map, out)?;
-                walk(b, matrix_map, out)?;
-                Ok(())
-            }
-            MuExpr::Unary(_, a) | MuExpr::Sum(a) => walk(a, matrix_map, out),
-            _ => Ok(()),
+    for node in spec.expressions().flat_map(MuExpr::nodes) {
+        if let MuExpr::MatVec {
+            param_name,
+            data_key,
+        } = node
+        {
+            let (_data, _n_rows, n_cols) = matrix_map.get(data_key.as_str()).ok_or_else(|| {
+                ModelError::invalid(format!("Missing matrix key '{}' in data dict", data_key))
+            })?;
+            result.insert(param_name.clone(), *n_cols);
         }
     }
-
-    for expr in spec.likelihoods.iter().map(|lik| &lik.mu_expr).chain(
-        spec.potentials
-            .iter()
-            .chain(&spec.deterministics)
-            .map(|(_, expr)| expr),
-    ) {
-        walk(expr, matrix_map, &mut result)?;
-    }
-
     Ok(result)
 }
 
@@ -716,163 +673,150 @@ fn build_mu_expr(
     vector_param_map: &HashMap<String, (usize, usize)>,
     value_node_map: &HashMap<String, NodeId>,
 ) -> Result<NodeId, ModelError> {
-    // Fast path: fuse linear combinations into a single op
-    if let Some((terms, intercept)) = try_extract_linear(expr) {
-        let mut param_nodes = Vec::with_capacity(terms.len());
-        let mut data_indices = Vec::with_capacity(terms.len());
-
-        for (param_name, data_key) in &terms {
-            let pn = lookup_param_value_node(param_name, value_node_map, "a linear predictor")?;
-            param_nodes.push(pn);
-
-            let data_vec = data_map
-                .get(data_key)
-                .ok_or_else(|| ModelError::invalid(format!("Missing data key: {}", data_key)))?
-                .clone();
-            data_indices.push(graph.store_named_data_vec(data_key, data_vec));
-        }
-
-        let intercept_node = match intercept {
-            Some(LinearIntercept::Constant(value)) => Some(graph.add_constant(value)),
-            Some(LinearIntercept::Parameter(name)) => Some(lookup_param_value_node(
-                &name,
-                value_node_map,
-                "the intercept of a linear predictor",
-            )?),
-            None => None,
-        };
-
-        return Ok(graph.fused_linear_mu(param_nodes, data_indices, intercept_node));
-    }
-
-    // Fallback: individual ops
-    match expr {
-        MuExpr::Unary(op, a) => {
-            let a = build_mu_expr(
-                graph,
-                a,
-                data_map,
-                matrix_map,
-                vector_param_map,
-                value_node_map,
-            )?;
-            Ok(graph.elementwise(*op, a, None))
-        }
-        MuExpr::Sum(a) => {
-            let a = build_mu_expr(
-                graph,
-                a,
-                data_map,
-                matrix_map,
-                vector_param_map,
-                value_node_map,
-            )?;
-            Ok(graph.sum(a))
-        }
-        MuExpr::Binary(op, a, b) => {
-            let a = build_mu_expr(
-                graph,
-                a,
-                data_map,
-                matrix_map,
-                vector_param_map,
-                value_node_map,
-            )?;
-            let b = build_mu_expr(
-                graph,
-                b,
-                data_map,
-                matrix_map,
-                vector_param_map,
-                value_node_map,
-            )?;
-            Ok(graph.elementwise(*op, a, Some(b)))
-        }
-        MuExpr::Data(key) => Ok(graph.add_data(
-            key,
-            data_map
-                .get(key)
-                .ok_or_else(|| ModelError::invalid(format!("missing data key {key}")))?
-                .clone(),
-        )),
-        MuExpr::Gather {
-            param_name,
-            data_key,
-        } => {
-            let (start, n) = *vector_param_map
-                .get(param_name)
-                .ok_or_else(|| ModelError::invalid("indexing requires a vector parameter"))?;
-            let data = graph.add_data(
-                data_key,
-                data_map
-                    .get(data_key)
-                    .ok_or_else(|| ModelError::invalid(format!("missing index key {data_key}")))?
-                    .clone(),
-            );
-            Ok(graph.gather(start, n, data))
-        }
-        MuExpr::Const(value) => Ok(graph.add_constant(*value)),
-        MuExpr::ParamTimesData {
-            param_name,
-            data_key,
-        } => {
-            let param_node =
-                lookup_param_value_node(param_name, value_node_map, "a linear predictor")?;
-            let data_vec = data_map
-                .get(data_key)
-                .ok_or_else(|| ModelError::invalid(format!("Missing data key: {}", data_key)))?
-                .clone();
-            let data_node = graph.add_data(data_key, data_vec);
-            Ok(graph.scalar_mul_data(param_node, data_node))
-        }
-        MuExpr::Param(name) => lookup_param_value_node(name, value_node_map, "a linear predictor"),
-        MuExpr::MatVec {
-            param_name,
-            data_key,
-        } => {
-            let &(param_start, n_params) =
-                vector_param_map.get(param_name.as_str()).ok_or_else(|| {
-                    ModelError::invalid(format!(
-                        "Unknown vector param '{}' — did you call vector_normal_prior?",
-                        param_name
-                    ))
-                })?;
-            let (data, n_rows, n_cols) = matrix_map.get(data_key.as_str()).ok_or_else(|| {
-                ModelError::invalid(format!("Missing matrix key '{}' in data dict", data_key))
-            })?;
-            let matrix_idx = graph.store_named_matrix(data_key, data.clone(), *n_rows, *n_cols);
-            Ok(graph.mat_vec_mul(matrix_idx, param_start, n_params, None))
-        }
-        MuExpr::Add(a, b) => {
-            let na = build_mu_expr(
-                graph,
-                a,
-                data_map,
-                matrix_map,
-                vector_param_map,
-                value_node_map,
-            )?;
-            let nb = build_mu_expr(
-                graph,
-                b,
-                data_map,
-                matrix_map,
-                vector_param_map,
-                value_node_map,
-            )?;
-            let a_scalar = a.is_scalar();
-            let b_scalar = b.is_scalar();
-            if a_scalar && !b_scalar {
-                Ok(graph.scalar_broadcast_add(na, nb))
-            } else if !a_scalar && b_scalar {
-                Ok(graph.scalar_broadcast_add(nb, na))
-            } else if !a_scalar && !b_scalar {
-                Ok(graph.vector_add(na, nb))
-            } else {
-                Ok(graph.add(na, nb))
+    // An operation waits in `pending`, not on the call stack, until its
+    // operands are built: the left one first, as they are numbered.
+    let mut pending = vec![(expr, false)];
+    let mut built: Vec<NodeId> = Vec::new();
+    while let Some((expr, operands_built)) = pending.pop() {
+        if !operands_built {
+            // Fast path: fuse linear combinations into a single op
+            if let Some((terms, intercept)) = try_extract_linear(expr) {
+                built.push(build_linear(
+                    graph,
+                    &terms,
+                    intercept,
+                    data_map,
+                    value_node_map,
+                )?);
+                continue;
+            }
+            let [first, second] = expr.operands();
+            if first.is_some() {
+                pending.push((expr, true));
+                pending.extend([second, first].into_iter().flatten().map(|e| (e, false)));
+                continue;
             }
         }
+        // Fallback: individual ops
+        let mut operand = || built.pop().expect("operands are built before operations");
+        let node = match expr {
+            MuExpr::Unary(op, _) => graph.elementwise(*op, operand(), None),
+            MuExpr::Sum(_) => graph.sum(operand()),
+            MuExpr::Binary(op, _, _) => {
+                let (nb, na) = (operand(), operand());
+                graph.elementwise(*op, na, Some(nb))
+            }
+            MuExpr::Data(key) => graph.add_data(
+                key,
+                data_map
+                    .get(key)
+                    .ok_or_else(|| ModelError::invalid(format!("missing data key {key}")))?
+                    .clone(),
+            ),
+            MuExpr::Gather {
+                param_name,
+                data_key,
+            } => {
+                let (start, n) = *vector_param_map
+                    .get(param_name)
+                    .ok_or_else(|| ModelError::invalid("indexing requires a vector parameter"))?;
+                let data = graph.add_data(
+                    data_key,
+                    data_map
+                        .get(data_key)
+                        .ok_or_else(|| {
+                            ModelError::invalid(format!("missing index key {data_key}"))
+                        })?
+                        .clone(),
+                );
+                graph.gather(start, n, data)
+            }
+            MuExpr::Const(value) => graph.add_constant(*value),
+            MuExpr::ParamTimesData {
+                param_name,
+                data_key,
+            } => {
+                let param_node =
+                    lookup_param_value_node(param_name, value_node_map, "a linear predictor")?;
+                let data_vec = data_map
+                    .get(data_key)
+                    .ok_or_else(|| ModelError::invalid(format!("Missing data key: {}", data_key)))?
+                    .clone();
+                let data_node = graph.add_data(data_key, data_vec);
+                graph.scalar_mul_data(param_node, data_node)
+            }
+            MuExpr::Param(name) => {
+                lookup_param_value_node(name, value_node_map, "a linear predictor")?
+            }
+            MuExpr::MatVec {
+                param_name,
+                data_key,
+            } => {
+                let &(param_start, n_params) =
+                    vector_param_map.get(param_name.as_str()).ok_or_else(|| {
+                        ModelError::invalid(format!(
+                            "Unknown vector param '{}' — did you call vector_normal_prior?",
+                            param_name
+                        ))
+                    })?;
+                let (data, n_rows, n_cols) =
+                    matrix_map.get(data_key.as_str()).ok_or_else(|| {
+                        ModelError::invalid(format!(
+                            "Missing matrix key '{}' in data dict",
+                            data_key
+                        ))
+                    })?;
+                let matrix_idx = graph.store_named_matrix(data_key, data.clone(), *n_rows, *n_cols);
+                graph.mat_vec_mul(matrix_idx, param_start, n_params, None)
+            }
+            MuExpr::Add(a, b) => {
+                let (nb, na) = (operand(), operand());
+                match (a.is_scalar(), b.is_scalar()) {
+                    (true, false) => graph.scalar_broadcast_add(na, nb),
+                    (false, true) => graph.scalar_broadcast_add(nb, na),
+                    (false, false) => graph.vector_add(na, nb),
+                    (true, true) => graph.add(na, nb),
+                }
+            }
+        };
+        built.push(node);
     }
+    Ok(built.pop().expect("the root expression is built last"))
+}
+
+/// Emit a linear combination from [`try_extract_linear`] as one op.
+fn build_linear(
+    graph: &mut Graph,
+    terms: &LinearTerms,
+    intercept: Option<LinearIntercept>,
+    data_map: &HashMap<String, Vec<f64>>,
+    value_node_map: &HashMap<String, NodeId>,
+) -> Result<NodeId, ModelError> {
+    let mut param_nodes = Vec::with_capacity(terms.len());
+    let mut data_indices = Vec::with_capacity(terms.len());
+
+    for (param_name, data_key) in terms {
+        let pn = lookup_param_value_node(param_name, value_node_map, "a linear predictor")?;
+        param_nodes.push(pn);
+
+        let data_vec = data_map
+            .get(data_key)
+            .ok_or_else(|| ModelError::invalid(format!("Missing data key: {}", data_key)))?
+            .clone();
+        data_indices.push(graph.store_named_data_vec(data_key, data_vec));
+    }
+
+    let intercept_node = match intercept {
+        Some(LinearIntercept::Constant(value)) => Some(graph.add_constant(value)),
+        Some(LinearIntercept::Parameter(name)) => Some(lookup_param_value_node(
+            &name,
+            value_node_map,
+            "the intercept of a linear predictor",
+        )?),
+        None => None,
+    };
+
+    Ok(graph.fused_linear_mu(param_nodes, data_indices, intercept_node))
 }
 
 pub(super) fn validate_definition(spec: &ModelSpec) -> ModelResult<()> {
@@ -925,6 +869,7 @@ pub(super) fn validate_definition(spec: &ModelSpec) -> ModelResult<()> {
             validate_positive_finite("likelihood scale", v)?;
         }
     }
+    spec.validate_depth()?;
     let mut names = std::collections::HashSet::new();
     for (name, expr) in &spec.potentials {
         if name.is_empty() || !names.insert(name) || !expr.is_scalar() {

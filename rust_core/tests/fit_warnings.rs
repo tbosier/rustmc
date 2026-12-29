@@ -8,7 +8,9 @@
 //! a funnel between the group scale and the school effects that NUTS cannot
 //! follow at the shipped target acceptance of 0.8, which shows up as
 //! divergences, and the rule must flag it on every seed.
-use rustmc_core::bayesian_forecast::{fit_bayesian_local_level, BayesianLocalLevelConfig};
+use rustmc_core::bayesian_forecast::{
+    fit_bayesian_local_level, BayesianLocalLevelConfig, SAMPLER_NAME,
+};
 use rustmc_core::bayesian_trend::{
     fit_bayesian_local_linear_trend, BayesianLocalLinearTrendConfig,
 };
@@ -264,7 +266,7 @@ fn gibbs_fits_report_hamiltonian_checks_as_unavailable_never_as_passes() {
     let warnings = fit_warnings(
         &posterior.diagnostics(),
         SamplerTelemetry::NonHamiltonian {
-            sampler: "conjugate Gibbs/FFBS",
+            sampler: SAMPLER_NAME,
             constant: &[],
         },
     );
@@ -277,7 +279,7 @@ fn gibbs_fits_report_hamiltonian_checks_as_unavailable_never_as_passes() {
         assert_eq!(records.len(), 1, "{code:?}: {warnings:#?}");
         assert_eq!(records[0].status, WarningStatus::Unavailable);
         assert!(records[0].value.is_nan());
-        assert!(records[0].message.contains("conjugate Gibbs/FFBS"));
+        assert!(records[0].message.contains(SAMPLER_NAME));
     }
     assert_messages_state_thresholds(&warnings);
 }

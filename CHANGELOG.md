@@ -8,6 +8,138 @@ versioning while the public API is stabilized.
 
 ### Fixed
 
+- A Poisson or negative binomial dynamic GLM fitted with exposure no longer forecasts
+  without it. `DynamicGLMFit.forecast()`, `ForecastSession.forecast()` and
+  `forecast_scenarios()` used exposure 1 when `exposure` was omitted and gave no
+  warning: a fit with exposure 10,000 and a true mean count of 20 forecast a mean of
+  about 0.002. They now raise and ask for the future exposure. `backtest()` already
+  passed it. A fit made without exposure still forecasts without it, and still
+  accepts a forecast `exposure`, which scales its rate.
+- A `DynamicGLMFit` is saved as version 2 of its artifact, which records whether the
+  fit had exposure and which 0.16.0 and earlier cannot load. Version 1 artifacts still
+  load and are saved again as version 1. They do not record it, so a Poisson or
+  negative binomial fit loaded from one now raises when forecast without `exposure`,
+  even if it was fitted without any. Pass all ones in that case.
+- Negative binomial dynamic GLM forecasts and prior predictive draws no longer fail
+  with "positive Gamma intensity underflowed". At a small `dispersion`, such as 0.01 or
+  0.003, the Gamma intensity of some draws underflows to zero, and one such draw stopped
+  the whole request. It is now a count of zero. The counts come from the sampler that
+  graph models already use.
+- Separately fitted series no longer share random numbers. Every fit defaults to
+  `seed=42`, and streams were keyed by the seed alone, so two unrelated series fitted
+  with default or equal seeds got nearly the same random draws: in
+  `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
+  forecasting models, and predictions from separate graph models at 0.97. **Any total,
+  difference or probability computed across separately fitted series was affected**: in
+  those ten cases a total's interval was too wide and a difference's too narrow. Forecasts
+  of one series on its own were not affected, nor were cells of `fit_batch` with different
+  IDs, which already had their own seeds. A fit's stream is now keyed to its observations
+  too, and a forecast's or prediction's to the posterior it is made from. This covers
+  every forecasting model, `DirichletMultinomialRunoff`, `FitResult.predict()`,
+  `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` predictions and
+  `naive_forecast()`. Consequences:
+  - **Seeded draws of every forecasting fit, forecast, graph prediction and
+    `naive_forecast()` change.** The posterior draws of graph models do not: they are still
+    keyed by the seed alone.
+  - Series with identical observations still share a stream at one seed.
+  - `rustmc_core::seeding` gains `data_seed` and `posterior_seed`.
+- The forecasting samplers for Gaussian state-space models mix their variances. Every one
+  but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
+  variance given a sampled state path, which nearly determines it, so chains barely moved
+  and variance estimates and forecast intervals depended on the seed. They now update each
+  variance by a slice step with the states integrated out by a Kalman filter. In
+  `benchmarks/state_variance_mixing.py` (ten settings per model, 4 chains of 500 draws)
+  the worst R-hat of a state variance fell from 2.62 to 1.017, and the smallest bulk ESS
+  rose from 5 to 301 of 2000 draws. This covers `BayesianLocalLevel`,
+  `BayesianSeasonalLocalLevel`, any of the three models with `exog`,
+  `BayesianHurdleLogNormal` and `StructuralModel` with Gaussian or Student-t errors. **Only
+  the trends and the seasonal model used to warn about this, so refit any model listed here
+  whose fit reported a high R-hat or low ESS.** Consequences:
+  - Seeded draws change.
+  - No new fit carries a `known_limitation` record. A `StructuralFit` saved by an earlier
+    version with an inferred variance now always does, saying to refit it, and keeps its
+    old sampler name. New artifacts record which sampler ran, so builds before this one
+    refuse them. Rust struct literals of `StructuralPosterior` need the new
+    `states_integrated_out` field.
+  - `sampler_stats["sampler"]` names the new samplers:
+    `"Gibbs over variances with states integrated out (slice steps)"`, the same with
+    `"states and coefficients"` for `exog` fits, `"gibbs_collapsed_structural"`,
+    `"gibbs_collapsed_student_t"` and `"gibbs_collapsed_hurdle_lognormal"`.
+  - Time per draw changes. On series of 400 points, against the old samplers, a structural
+    fit with a level and two harmonics took about 6 times as long, a local level or hurdle
+    fit 4 to 5 times (still under 0.05 s), trends 1.7 to 3.1 times, a drifting coefficient
+    1.4 times, and a local level with `exog` 0.7 times
+    (`benchmarks/results/2026-12-28-state-variance-mixing-timing.txt`). The smallest bulk
+    ESS rose at least 50 times in every one.
+  - A hurdle fit whose data push a variance against its cap no longer stops with a
+    "rejection exhausted" error; its draws pile up below the cap.
+- `fit_batch` no longer refuses ordinary long or seasonal series that `fit` accepts. Its
+  size guard charged each cell for a state path that no sampler keeps, so a weekly
+  seasonal model with 300 observations was over the limit. It still counts every chain's
+  working memory where `fit` counts one, so with 4 chains a period above about 1,750 is
+  refused only in a batch. `fit` itself also accepts
+  longer histories than it did, for the same reason.
+- `BayesianAutoRegression` stays accurate when the series is far from zero compared with
+  its own movement. It solved normal equations on the raw series, which loses about twice
+  as many digits as the data call for. On 120 points of an AR(2) series with unit noise
+  and a prior precision of 1e-6, the forecast mean was off by 0.18 posterior standard
+  deviations at a level of 1e7. At 1e8 the fit returned a forecast 700 million below the
+  series, without an error. It now fits the series minus a typical value of it, with
+  the prior mapped to match, by orthogonal rotations. The posterior it samples agrees with
+  exact rational arithmetic at levels up to 1e11. A forecast is still a sum of terms as
+  large as the series, so it carries rounding of that size. The model is the same, but
+  seeded draws change.
+  series, without an error. It now fits the series minus its median, with the prior
+  mapped to match, by orthogonal rotations. That agrees with exact rational arithmetic
+  at levels up to 1e11. The posterior is the same, but seeded draws
+  change.
+- `DirichletMultinomialRunoff` fits with an unknown ultimate no longer stop mixing as
+  counts grow. The old sampler alternated between drawing the missing counts and drawing
+  the lag probabilities. Its steps shrank as counts grew, so with more than a few dozen
+  events per cohort and a tail that is mostly unobserved, the tail and the reserve were
+  unreliable. On a simulated six-cohort triangle with about 2,000 events per cohort, the
+  exact reserve has mean 1,810 and standard deviation 1,019. Over ten seeds at the
+  default settings the old fits' means ran from 1,336 to 2,525, with R-hat up to 2.6 and
+  a bulk ESS as low as 5 of 4,000 draws. The new sampler integrates the missing counts
+  and the intensities out and slice-samples the lag probabilities. Its means run from
+  1,787 to 1,830, with R-hat at most 1.002 and bulk ESS at least 2,600. `warnings()`
+  flagged the bad fits. **Seeded draws change** for every fit with an unknown ultimate,
+  and `sampler` and `sampler_stats["sampler"]` report `collapsed_slice` instead of
+  `latent_count_gibbs`. Refit any such triangle with more than a few dozen events per
+  cohort. An `alpha` entry below about 0.01 at a lag with no observed events can still
+  give a poor reserve without a warning; see `docs/runoff.md`. These fits take longer
+  for the same number of draws: about 6 ms instead of 2 ms with three lag categories,
+  and 0.16 s instead of 0.04 s with 24. Fits whose ultimates are all known give the same
+  draws as before.
+- `rmc.sample()`, `rmc.batch_sample()` and `rmc.sample_prior_predictive()` now raise for
+  a data key the model does not read, such as `{"Y": y_new}` for a model that observes
+  `"y"`: `unexpected data key 'Y'; did you mean 'y'?`, as `CompiledModel.sample()`
+  already did. Before, the key was ignored, and a builder with `"y"` bound returned the
+  answer for the bound data without an error. A key the builder has bound but the model
+  does not use raises too when passed at the call; bound data itself may still hold
+  unused columns. Calls that passed extra columns and worked now raise; pass only the
+  columns the model reads. The suggestion, here and in `CompiledModel`, now prefers
+  a key that differs only in case: for `"Y"` it used to name `"x"` when the model read
+  both `"x"` and `"y"`.
+- `sample_batch(datasets, shared=...)` and `sample_iter` no longer ignore `shared` for a
+  dataset given as a `BoundModel`. That dataset was fitted to the data it was bound with,
+  beside dict datasets fitted to the shared data. A `BoundModel` already holds every
+  key, so any `shared` key is now an error for that dataset: it raises, or is collected
+  with `errors="collect"`. Bind the shared data into it, or pass the dataset as a dict.
+- A model or fit with 61 or more added terms, such as `mu = mu + b * "x"` in a loop, now
+  loads. `CompiledModel.to_json()` and `FitResult.to_json()` saved it, but `from_json()`
+  failed with `recursion limit exceeded`. The format has not changed, so files saved
+  before load too. An expression may now nest at most 12,000 operations: going past that
+  raises `ValueError` when the expression is built or compiled, where about 12,000 nested
+  operations used to crash the interpreter in `compile()`. Text nested deeper than an
+  artifact can need is refused before it is parsed. One case is newly refused: a plain
+  sum of `b * "x"` terms could be compiled and saved with up to about 35,000 terms, and
+  past 12,000 it now raises, as does loading its file, which never loaded.
+- `to_json()` raises for a model that `from_json()` would refuse, such as one with a
+  matrix of more than 1,000,000 columns, instead of writing a file that cannot be loaded.
+  `FitResult.to_json()` also raises for a fit without parameters.
+- The Rust example `load_model` works for a model with 61 or more added terms. Its
+  `artifact` output is now the model's JSON as a string, where it was an object.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
@@ -19,6 +151,30 @@ versioning while the public API is stabilized.
   `metadata["source"]`: a forecast whose metadata was edited or rebuilt without it, or
   that came through `from_result` from an object other than `ForecastDraws`, is not
   protected.
+- The dynamic GLMs (`BayesianDynamicPoisson`, `BayesianDynamicNegativeBinomial`,
+  `BayesianDynamicHurdleLogNormal`, `BayesianHierarchicalDynamicRegression` and
+  `BayesianDynamicGLM`) mix far better at default settings. The slice sampler took its
+  steps from the prior, and they were tiny when the data say much more than the prior:
+  with counts near 1,000, R-hat was 1.2 to 3.8. It now takes them from a Gaussian
+  approximation of the posterior, computed once before the chains start, and corrects
+  for the approximation in the slice likelihood, so the posterior is the same. On 53 of
+  the 54 simulated panels of `benchmarks/dynamic_glm_mixing.py` the worst R-hat went from
+  4.12 to 1.008 and the smallest bulk ESS of 4,000 draws from 4 to 1,193. The other has
+  60 predictors, 57 observations and counts near 1, and still mixes slowly (R-hat 1.08,
+  from 3.01). A seeded fit gives different draws than before. Saved fits still load.
+  Models with a shared walk and about 1,500 or more periods (fewer with many groups)
+  still use the old steps; "Inference, missingness, and numerical behavior" in
+  `docs/dynamic-glm.md` has the other cases.
+- `summary()` now prints every check that `warnings()` reports as failed. It had its own
+  shorter list, so a fit whose only failure was tree-depth saturation, a low E-BFMI or a
+  known limitation of its sampler printed no warning. There is one `WARNING:` line per
+  code, with the message `warnings()` gives and, when several records share the code, the
+  worst of them and their number. The old wording (`Some R-hat values > 1.01`) is gone.
+  A `StructuralFit` saved by an earlier version, the one kind that still carries
+  `known_limitation`, now ends with that warning. A quantity the model holds constant,
+  such as a fixed variance, no longer prints an R-hat warning. In Rust,
+  `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
+  `to_table()` still prints only the checks its report can make.
 - `warnings()` of a fit with one chain now holds a record with the new code
   `single_chain` and status `"unavailable"`, for every engine. One chain that stayed in
   one mode of a two-mode posterior used to return an empty list, which the reference says
@@ -35,9 +191,14 @@ versioning while the public API is stabilized.
   `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
   literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
   `carried_noise: None` to keep their old meaning. Python is unaffected.
+- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
+  `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
+  artifact, whose count forecasts need exposure).
 
 ### Added
 
+- Rust only: `MuExpr::nodes()`, `depth()` and `validate_depth()`, and
+  `model::MAX_EXPRESSION_DEPTH`.
 - `BayesianSeasonalLocalLevel(observation_noise="ma1")` fits MA(1) observation errors,
   `e[t] = eps[t] + theta * eps[t-1]`, with a prior on `theta` from the new
   `ShiftedBetaPrior(alpha, beta)` (default `ShiftedBetaPrior(2.0, 2.0)`, density
@@ -53,7 +214,7 @@ versioning while the public API is stabilized.
   same at `theta` and `-theta`. The filter loses precision when the variances are
   roughly 27 or more orders of magnitude below the initial ones and part of the state is
   never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
-  `observation_noise="iid"` gives the same seeded draws as before. In `benchmarks/state_variance_mixing.py`, simulated with
+  `observation_noise="iid"` is the model as it was. In `benchmarks/state_variance_mixing.py`, simulated with
   `theta` 0.4, the worst R-hat over the ten settings was 1.000 to 1.009 for every
   parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
   and the observation variance mixed slower (bulk ESS 148 to 497 of 2000 draws, R-hat
@@ -192,8 +353,7 @@ forecast noise unless the caller passed a seed.
   `DynamicGLMFit` now defaults to `seed=None`, which uses the new
   `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
   by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
-  gives identical draws. An explicit seed draws exactly what it drew in 0.16.0, so
-  pass `seed=43` to reproduce a forecast made then without one.
+  gives identical draws.
 - `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
   own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
   `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
@@ -212,7 +372,7 @@ forecast noise unless the caller passed a seed.
   field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
   version 1 artifact).
 
-Graph-model prediction is unchanged: `FitResult.predict()`,
+The default seed of graph-model prediction is unchanged: `FitResult.predict()`,
 `FitResult.posterior_predictive()`, `BatchResult.predict()` and
 `to_arviz(include_ppc=True)` still default to seed 42 whatever seed the fit used,
 because a graph fit and its artifact do not record that seed. `backtest()` still
