@@ -25,7 +25,7 @@
 //! ratio as the likelihood targets the exact posterior, however rough the
 //! approximation is; a good one only makes the ratio flat. The approximation
 //! depends on the data alone and a chain never changes it.
-use super::{Family, PanelLikelihood, Steps};
+use super::{Family, PanelLikelihood, Steps, MAX_MAGNITUDE};
 use crate::forecast_common::{cholesky, solve_lower, standard_normal};
 use crate::numerics::{softplus, stable_sigmoid};
 use rand::SeedableRng;
@@ -34,9 +34,6 @@ use rand_chacha::ChaCha8Rng;
 /// Most work, in units of one multiplication of a dense factorization, to spend
 /// at each step of the search for the mode: a factor with 1500 rows.
 const MAX_FACTOR_WORK: f64 = 1500.0 * 1500.0 * 1500.0;
-/// Scales, their ratios and predictors past this could overflow when they are
-/// multiplied together and squared.
-const MAX_MAGNITUDE: f64 = 1e50;
 /// Linear predictors past this do not resolve the small steps from the center
 /// that the ratio is computed from.
 const MAX_CENTER: f64 = 1e9;
@@ -252,11 +249,17 @@ impl Approximation {
         } else {
             0.0
         };
-        // A hurdle's occurrence has its own prior mean and no noise scale.
-        let (initial_mean, observation_sd) = if component == 1 {
-            (cfg.occurrence_initial_mean, 1.0)
+        // A hurdle's occurrence has its own prior mean. It has no noise scale,
+        // and neither have counts.
+        let initial_mean = if component == 1 {
+            cfg.occurrence_initial_mean
         } else {
-            (cfg.initial_mean, cfg.observation_sd)
+            cfg.initial_mean
+        };
+        let observation_sd = match cfg.family {
+            Family::Gaussian => cfg.observation_sd,
+            Family::HurdleLogNormal if component == 0 => cfg.observation_sd,
+            _ => 1.0,
         };
         let scales = [
             initial_mean,
@@ -285,7 +288,7 @@ impl Approximation {
                 }
             }
         }
-        if !(scales.iter().chain(&design)).all(|x| x.abs() < MAX_MAGNITUDE) {
+        if !scales.iter().all(|x| x.abs() < MAX_MAGNITUDE) {
             return Err(Steps::PriorNoApproximation);
         }
         let expansions = (terms.iter())
@@ -1250,7 +1253,8 @@ mod tests {
     }
 
     /// Prices, or money, beside counts: the quadratics around the counts peak
-    /// where the last period's rate is exp(750).
+    /// where the last period's rate is exp(750). The exposure moves the levels
+    /// to 700 below zero, too far from it for Newton's method to arrive in time.
     #[test]
     fn a_first_step_that_overflows_starts_over_from_the_prior_mean() {
         let y = vec![vec![110_000.0, 100_000.0, 100_000.0, 1_000_000.0, 0.0]];
@@ -1258,37 +1262,44 @@ mod tests {
             .iter()
             .map(|&x| vec![x])
             .collect()];
-        let config = DynamicGlmConfig {
-            group_sd: 0.0,
-            process_sd: 0.0,
-            ..Default::default()
-        };
-        let panel = PanelLikelihood {
-            y: &y,
-            exog: Some(&exog),
-            exposure: None,
-            config: &config,
-            layout: &Layout::checked(1, 5, 2, 1).unwrap(),
-        };
-        let approximation = Approximation::new(&panel, 0).unwrap();
-        // At the mode the gradient of the log posterior is zero.
-        let mut latent = approximation.latent();
-        approximation.decode(&vec![0.0; approximation.coordinates()], &mut latent);
-        let [level, slope] = latent.population[..] else {
-            panic!("two coefficients")
-        };
-        let mut gradient = [-level, -slope];
-        for (y, x) in y[0].iter().zip(&exog[0]) {
-            let residual = y - (level + slope * x[0]).exp();
-            gradient[0] += residual;
-            gradient[1] += residual * x[0];
+        for initial_mean in [0.0, -700.0f64] {
+            let exposure = vec![vec![(-initial_mean).exp(); 5]];
+            let config = DynamicGlmConfig {
+                initial_mean,
+                group_sd: 0.0,
+                process_sd: 0.0,
+                ..Default::default()
+            };
+            let panel = PanelLikelihood {
+                y: &y,
+                exog: Some(&exog),
+                exposure: Some(&exposure),
+                config: &config,
+                layout: &Layout::checked(1, 5, 2, 1).unwrap(),
+            };
+            let approximation = Approximation::new(&panel, 0).unwrap();
+            // At the mode the gradient of the log posterior is zero.
+            let mut latent = approximation.latent();
+            approximation.decode(&vec![0.0; approximation.coordinates()], &mut latent);
+            let [level, slope] = latent.population[..] else {
+                panic!("two coefficients")
+            };
+            let mut gradient = [initial_mean - level, -slope];
+            let mut information = [1.0f64; 2];
+            for (y, x) in y[0].iter().zip(&exog[0]) {
+                let rate = (level - initial_mean + slope * x[0]).exp();
+                for (j, x) in [1.0, x[0]].into_iter().enumerate() {
+                    gradient[j] += (y - rate) * x;
+                    information[j] += rate * x * x;
+                }
+            }
+            for (gradient, information) in gradient.iter().zip(information) {
+                assert!(
+                    gradient.abs() < 0.01 * information.sqrt(),
+                    "{gradient} {information}"
+                );
+            }
         }
-        // Against about the square root of each information.
-        assert!(gradient[0].abs() < 0.01 * 1e6f64.sqrt(), "{gradient:?}");
-        assert!(
-            gradient[1].abs() < 0.01 * (400.0 * 1e6f64).sqrt(),
-            "{gradient:?}"
-        );
     }
 
     /// Curvatures only ever go down from the mode's, so the approximation is

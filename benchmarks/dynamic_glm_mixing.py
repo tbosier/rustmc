@@ -9,7 +9,7 @@ and CPU seconds of the fit, and the smallest bulk ESS per CPU second. CPU time i
 one to compare on a busy machine.
 
 The model is told the simulated level: `initial_mean` is its log, except in the
-"default mean" rows, which leave it at the default 0. "two x" adds two standard normal
+"default mean" rows, which use the default 0. "two x" adds two standard normal
 predictors with coefficients 0.3 and -0.2, "sixty x" adds 58 more with coefficients 0,
 which is more predictors than the 57 observations, and "shared" sets shared_process_sd
 to 0.1. The slopes are the same in every group, and hurdle amounts are positive with

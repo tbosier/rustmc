@@ -127,13 +127,13 @@ versioning while the public API is stabilized.
   for the approximation in the slice likelihood, so the posterior is the same. On 63 of
   the 64 simulated panels of `benchmarks/dynamic_glm_mixing.py` the worst R-hat went from
   4.26 to 1.008 and the smallest bulk ESS of 4,000 draws from 4 to 1,184. In 52 panels
-  `initial_mean` is the log of the simulated level; the 12 that leave it at the default
-  0, with counts near 100 and 1,000, did as well (R-hat at most 1.006). The other panel
-  has 60 predictors, 57 observations and counts near 1, and still mixes slowly (R-hat
-  1.1, from 3.0). A seeded fit gives different draws than before. Saved fits still load.
-  Models with a shared walk and about 1,500 or more periods (fewer with many groups)
-  still use the old steps, as do models without a usable approximation. `summary()` and
-  `sampler_stats["sampler"]` now say which steps ran, and the new
+  `initial_mean` is the log of the simulated level; the 12 that use the default 0
+  instead, with counts near 100 and 1,000, did as well (R-hat at most 1.006). The panel
+  "poisson 1 T=20 sixty x", with 60 predictors and 57 observations, still mixes slowly
+  (R-hat 1.1, from 3.0). A seeded fit gives different draws than before. Saved fits
+  still load. Models with a shared walk and about 1,500 or more periods (fewer with many
+  groups) still use the old steps, as do models without a usable approximation.
+  `summary()` and `sampler_stats["sampler"]` now say which steps ran, and the new
   `sampler_stats["fallback_reason"]` why the old ones did. `sampler` reads
   `approximation_elliptical_slice`, `independent_gaussian` where the posterior is
   Gaussian, or for the old steps `block_elliptical_slice` as before. Scale predictors to
@@ -143,8 +143,16 @@ versioning while the public API is stabilized.
 - A dynamic count fit no longer stops with "initial likelihood is not finite" because a
   large predictor overflowed a rate at the start of a chain. The start now moves toward
   the prior mean until the likelihood is finite, and the error is left for a prior mean
-  that overflows itself. One five-period Poisson series with a predictor of 10,000 raised
-  at 26 of 40 seeds, and now at none.
+  at which the likelihood is not finite. One five-period Poisson series with a predictor
+  of 10,000 raised at 26 of 40 seeds, and now at none. `likelihood_evaluations` counts
+  the extra evaluations.
+- The dynamic GLMs refuse two kinds of input for which double precision fails and a fit
+  could return a wrong posterior that passes `warnings()`. `exog` values beyond 1e50
+  are an error in `fit`, `forecast` and `prior_predictive`, and so is a `coefficient_sd`
+  or `group_sd` beyond 1e50 in a model with predictors: a product that overflows hides
+  the sign of the sum it is part of. A fit whose steps come from the prior stops if a
+  component's log likelihood is beyond 1e14 at a kept draw, where rounding widens the
+  posterior (by 4% at 7e14 in one example, and 4.7 times at 7e17).
 
 ### Breaking changes
 

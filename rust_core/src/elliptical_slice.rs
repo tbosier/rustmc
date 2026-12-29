@@ -95,6 +95,10 @@ mod tests {
             Err(EllipticalSliceError::InvalidInput)
         );
         assert_eq!(state[0], f64::INFINITY);
+        // Only the block is checked: the caller holds the rest fixed.
+        let mut state = [f64::INFINITY, 0.5];
+        assert!(update(&mut state, 1..2, 0.0, |_| 0.0, &mut rng).is_ok());
+        assert!(state[0] == f64::INFINITY && state[1].is_finite());
     }
     #[test]
     fn invalid_likelihood_restores_the_block_and_keeps_its_message() {

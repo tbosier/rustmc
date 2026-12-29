@@ -369,7 +369,7 @@ pub fn fit_dynamic_glm(
         ));
     }
     let features = exog.and_then(|x| x.first()?.first()).map_or(0, Vec::len);
-    validate_design(exog, exposure, groups, times, features, config.family)?;
+    validate_design(exog, exposure, groups, times, features, config)?;
     let count = matches!(config.family, Family::Poisson | Family::NegativeBinomial);
     let mut observed_count = 0;
     for (g, row) in y.iter().enumerate() {
@@ -450,17 +450,22 @@ fn sample_chain(
     rng: &mut ChaCha8Rng,
 ) -> Result<(Vec<DynamicGlmDraw>, usize), Error> {
     let config = panel.config;
-    let mut chains = (approximations.iter().enumerate())
-        .map(|(component, approximation)| {
-            Ok(match approximation {
-                Ok(approximation) => {
-                    ComponentChain::Approximation(ApproximationChain::new(approximation, rng)?)
-                }
-                Err(_) => ComponentChain::Prior(PriorChain::new(panel, component, rng)?),
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let mut evaluations = 1;
+    let mut chains = Vec::with_capacity(approximations.len());
+    let mut evaluations = 0;
+    for (component, approximation) in approximations.iter().enumerate() {
+        let (chain, count) = match approximation {
+            Ok(approximation) => {
+                let (chain, count) = ApproximationChain::new(approximation, rng)?;
+                (ComponentChain::Approximation(chain), count)
+            }
+            Err(_) => {
+                let (chain, count) = PriorChain::new(panel, component, rng)?;
+                (ComponentChain::Prior(chain), count)
+            }
+        };
+        chains.push(chain);
+        evaluations += count;
+    }
     let mut samples = Vec::with_capacity(config.draws);
     for iteration in 0..config.warmup + config.draws * config.thin {
         for chain in &mut chains {
@@ -478,7 +483,7 @@ fn sample_chain(
             for chain in &chains {
                 match chain {
                     ComponentChain::Approximation(chain) => chain.record(&mut draw),
-                    ComponentChain::Prior(chain) => chain.record(&mut draw),
+                    ComponentChain::Prior(chain) => chain.record(&mut draw)?,
                 }
             }
             samples.push(draw);
@@ -494,6 +499,17 @@ enum ComponentChain<'a> {
 
 /// How often a start may be halved: after this many a standard normal is zero.
 const MAX_START_HALVINGS: usize = 1100;
+
+/// Predictors past this are refused, and the scales of their coefficients. A
+/// product of the two could overflow, and a sum that has overflowed says
+/// nothing about its sign. Scales and their ratios past this could overflow
+/// when an approximation multiplies them together and squares them.
+const MAX_MAGNITUDE: f64 = 1e50;
+
+/// A slice from the prior compares log likelihoods that differ by about 1.
+/// Doubles past this are 1/64 apart or more. At 7e14 the draws of an intercept
+/// were 4% too wide and at 7e15 20%, with nothing in R-hat to show it.
+const MAX_LOG_LIKELIHOOD: f64 = 1e14;
 
 /// A chain in the coordinates of a Gaussian approximation of the posterior. A
 /// sweep updates the population coefficients with the shared walk, then each
@@ -514,8 +530,9 @@ struct ApproximationChain<'a> {
 
 impl<'a> ApproximationChain<'a> {
     /// Start at a draw from the approximation, pulled toward its mode if the
-    /// posterior density underflows there.
-    fn new(approximation: &'a Approximation, rng: &mut ChaCha8Rng) -> Result<Self, Error> {
+    /// posterior density underflows there; also returns the likelihood
+    /// evaluations that took.
+    fn new(approximation: &'a Approximation, rng: &mut ChaCha8Rng) -> Result<(Self, usize), Error> {
         let mut chain = Self {
             approximation,
             blocks: approximation.blocks(),
@@ -525,12 +542,12 @@ impl<'a> ApproximationChain<'a> {
         };
         chain.redraw(rng);
         // Zero maps to the mode.
-        for _ in 0..MAX_START_HALVINGS {
+        for evaluations in 1..=MAX_START_HALVINGS {
             for (g, log_ratio) in chain.log_ratio.iter_mut().enumerate() {
                 *log_ratio = approximation.log_ratio(g, &chain.latent);
             }
             if chain.log_ratio.iter().all(|x| x.is_finite()) {
-                return Ok(chain);
+                return Ok((chain, evaluations));
             }
             chain.z.iter_mut().for_each(|z| *z *= 0.5);
             approximation.decode(&chain.z, &mut chain.latent);
@@ -610,12 +627,12 @@ struct PriorChain<'a> {
 
 impl<'a> PriorChain<'a> {
     /// Start near the prior mean, pulled toward it if the likelihood
-    /// underflows there.
+    /// underflows there; also returns the likelihood evaluations that took.
     fn new(
         panel: &'a PanelLikelihood<'a>,
         component: usize,
         rng: &mut ChaCha8Rng,
-    ) -> Result<Self, Error> {
+    ) -> Result<(Self, usize), Error> {
         let layout = panel.layout;
         // A block whose prior scale is zero (the default shared walk, or group
         // deviations or walks switched off) is multiplied by zero in `decode`,
@@ -630,21 +647,30 @@ impl<'a> PriorChain<'a> {
         let mut z = vec![0.; layout.size()];
         let own = component * layout.width()..(component + 1) * layout.width();
         z[own].fill_with(|| standard_normal(rng) * 0.1);
-        for _ in 0..MAX_START_HALVINGS {
-            let cache = PanelCache::new(panel, component, &z);
-            if cache.group_lp.iter().sum::<f64>().is_finite() {
-                return Ok(Self {
-                    panel,
-                    blocks,
-                    z,
-                    cache,
-                });
+        let mut cache = PanelCache::new(panel, component, &z);
+        let mut evaluations = 1;
+        if !cache.log_likelihood().is_finite() {
+            let mean = PanelCache::new(panel, component, &vec![0.; z.len()]);
+            evaluations += 1;
+            if !mean.log_likelihood().is_finite() {
+                return Err(numerical(
+                    "initial likelihood is not finite, not even at the prior mean; review data and prior scales",
+                ));
             }
-            z.iter_mut().for_each(|z| *z *= 0.5);
         }
-        Err(numerical(
-            "initial likelihood is not finite; review data and prior scales",
-        ))
+        // Halved often enough, the start is the prior mean.
+        while !cache.log_likelihood().is_finite() {
+            z.iter_mut().for_each(|z| *z *= 0.5);
+            cache = PanelCache::new(panel, component, &z);
+            evaluations += 1;
+        }
+        let chain = Self {
+            panel,
+            blocks,
+            z,
+            cache,
+        };
+        Ok((chain, evaluations))
     }
 
     fn sweep(&mut self, rng: &mut ChaCha8Rng) -> Result<usize, Error> {
@@ -655,7 +681,13 @@ impl<'a> PriorChain<'a> {
         Ok(evaluations)
     }
 
-    fn record(&self, draw: &mut DynamicGlmDraw) {
+    fn record(&self, draw: &mut DynamicGlmDraw) -> Result<(), Error> {
+        let log_likelihood = self.cache.log_likelihood();
+        if log_likelihood.abs() > MAX_LOG_LIKELIHOOD {
+            return Err(numerical(format!(
+                "the log likelihood is {log_likelihood:.1e}, too large for double precision to resolve the differences of about 1 that sampling needs; review data and prior scales"
+            )));
+        }
         let layout = self.panel.layout;
         let mut all = layout.decode(&self.z, self.panel.config);
         let c = self.cache.component;
@@ -663,6 +695,7 @@ impl<'a> PriorChain<'a> {
         draw.population_coefficients.push(population);
         draw.coefficients.push(all.coefficients.swap_remove(c));
         draw.states.push(all.states.swap_remove(c));
+        Ok(())
     }
 }
 
@@ -761,6 +794,10 @@ impl PanelCache {
         }
     }
 
+    fn log_likelihood(&self) -> f64 {
+        self.group_lp.iter().sum()
+    }
+
     /// One elliptical slice update of `block`; returns the likelihood
     /// evaluations it took. The slice sees only the touched groups' terms,
     /// which differ from the full panel log likelihood by a constant.
@@ -845,7 +882,7 @@ fn prior_draws(
         return Err(invalid_config("groups and steps must be positive"));
     }
     let features = exog.and_then(|x| x.first()?.first()).map_or(0, Vec::len);
-    validate_design(exog, exposure, groups, steps, features, config.family)?;
+    validate_design(exog, exposure, groups, steps, features, config)?;
     allocation(&[config.chains, config.draws, groups, steps, 4])?;
     let layout = Layout::checked(
         groups,
@@ -907,7 +944,7 @@ fn log_likelihood(
 ) -> f64 {
     match cfg.family {
         Family::Poisson | Family::NegativeBinomial => {
-            // No exposure, or a predictor so far below zero that it overflowed.
+            // No exposure, or a level so far below zero that it overflowed.
             if exposure == 0. || eta == f64::NEG_INFINITY {
                 return if y == 0. { 0. } else { f64::NEG_INFINITY };
             }
@@ -976,6 +1013,11 @@ impl DynamicGlmPosterior {
         {
             return Err(invalid_config(
                 "a version 2 dynamic GLM artifact records fitted_with_exposure and a version 1 one does not",
+            ));
+        }
+        if artifact.version == 1 && artifact.posterior.steps.is_some() {
+            return Err(invalid_config(
+                "a version 1 dynamic GLM artifact does not record steps",
             ));
         }
         artifact.posterior.validate()?;
@@ -1219,7 +1261,7 @@ impl DynamicGlmPosterior {
             self.groups,
             steps,
             self.features,
-            self.config.family,
+            &self.config,
         )?;
         if exposure.is_none() && takes_exposure(self.config.family) {
             match self.fitted_with_exposure {
@@ -1409,7 +1451,7 @@ fn validate_design(
     groups: usize,
     times: usize,
     features: usize,
-    family: Family,
+    config: &DynamicGlmConfig,
 ) -> Result<(), Error> {
     if features > 0 && exog.is_none() {
         return Err(invalid_config(
@@ -1428,8 +1470,31 @@ fn validate_design(
             "exog must have shape [group,time,feature] with finite values",
         ));
     }
+    if let Some(x) = exog.filter(|_| features > 0) {
+        let too_large = |x: &f64| x.abs() > MAX_MAGNITUDE;
+        for (g, rows) in x.iter().enumerate() {
+            for (t, row) in rows.iter().enumerate() {
+                if let Some(j) = row.iter().position(too_large) {
+                    return Err(invalid_config(format!(
+                        "exog is {:e} at group {g}, time {t}, feature {j}, beyond the limit of {MAX_MAGNITUDE:e}; scale predictors to a standard deviation near 1",
+                        row[j]
+                    )));
+                }
+            }
+        }
+        for (name, sd) in [
+            ("coefficient_sd", config.coefficient_sd),
+            ("group_sd", config.group_sd),
+        ] {
+            if too_large(&sd) {
+                return Err(invalid_config(format!(
+                    "{name} is {sd:e}, beyond the limit of {MAX_MAGNITUDE:e} for a model with predictors"
+                )));
+            }
+        }
+    }
     if let Some(e) = exposure {
-        if !takes_exposure(family) {
+        if !takes_exposure(config.family) {
             return Err(invalid_config(
                 "exposure is supported only for count families",
             ));
@@ -1553,7 +1618,7 @@ mod incremental_likelihood_tests {
                 shared_process_sd: 0.3,
                 ..Default::default()
             };
-            assert!(validate_design(Some(&exog), Some(&exposure), 3, 6, 1, family).is_ok());
+            assert!(validate_design(Some(&exog), Some(&exposure), 3, 6, 1, &config).is_ok());
             let panel = PanelLikelihood {
                 y: &counts,
                 exog: Some(&exog),
@@ -1736,10 +1801,12 @@ mod incremental_likelihood_tests {
             assert_eq!(fit.steps, Some(expected));
             // Two runs of one sampler from one seed are equal. A fit that took
             // its steps from the prior in one component would equal the one
-            // told to.
+            // told to. That one has the same posterior too, whichever steps the
+            // other component takes.
             for c in 0..components {
                 let told = fit_with_prior_steps(&panel, |component| component == c);
                 assert!(fit.chains[0] != told.chains[0], "{family:?} {c}");
+                assert_same_posterior(&told, &reference);
             }
             assert_same_posterior(&fit, &reference);
         }
@@ -1841,12 +1908,178 @@ mod incremental_likelihood_tests {
             config: &config,
             layout: &Layout::checked(1, 5, 2, 1).unwrap(),
         };
+        let mut moved = 0;
         for seed in 0..20 {
             let mut rng = ChaCha8Rng::seed_from_u64(seed);
-            let mut chain = PriorChain::new(&panel, 0, &mut rng).unwrap();
+            let (mut chain, evaluations) = PriorChain::new(&panel, 0, &mut rng).unwrap();
             assert!(chain.cache.group_lp[0].is_finite());
+            let first = 0.1 * standard_normal(&mut ChaCha8Rng::seed_from_u64(seed));
+            let halvings = (first / chain.z[0]).log2() as usize;
+            // The start, and if it moved the prior mean and every halving.
+            let expected = 1 + halvings + usize::from(halvings > 0);
+            assert_eq!(evaluations, expected, "{seed}");
+            moved += usize::from(halvings > 0);
             chain.sweep(&mut rng).unwrap();
         }
+        assert!((1..20).contains(&moved), "{moved}");
+    }
+
+    /// Every evaluation is counted, those before the first sweep too.
+    #[test]
+    fn halving_the_start_is_counted() {
+        let config = DynamicGlmConfig {
+            group_sd: 0.0,
+            process_sd: 0.0,
+            chains: 10,
+            draws: 1,
+            warmup: 0,
+            ..Default::default()
+        };
+        // The rate overflows unless the slope is negative or below 1e-37, more
+        // than a hundred halvings from the start of about half the chains.
+        let fit = fit_from_prior(&PanelLikelihood {
+            y: &vec![vec![0.0]],
+            exog: Some(&vec![vec![vec![1e40]]]),
+            exposure: None,
+            config: &config,
+            layout: &Layout::checked(1, 1, 2, 1).unwrap(),
+        });
+        let counts = &fit.likelihood_evaluations;
+        let halved = counts.iter().filter(|n| **n > 100).count();
+        assert!((1..10).contains(&halved), "{counts:?}");
+    }
+
+    /// An overflowed product hides the sign of the sum it is in, so a rate
+    /// could be zero or infinite for the wrong draws.
+    #[test]
+    fn predictors_and_scales_whose_products_could_overflow_are_refused() {
+        let fits = |x: f64, config: &DynamicGlmConfig| {
+            let exog = vec![vec![vec![1.0, 1.0], vec![0.5, x]]];
+            let y = vec![vec![0.0, 0.0]];
+            let results = [
+                fit_dynamic_glm(&y, Some(&exog), None, config).map(|_| ()),
+                prior_predictive(config, 1, 2, Some(&exog), None).map(|_| ()),
+            ];
+            let [fit, prior] = results.map(|result| result.err().map(|e| e.to_string()));
+            (fit, prior)
+        };
+        for family in [
+            Family::Gaussian,
+            Family::Poisson,
+            Family::NegativeBinomial,
+            Family::HurdleLogNormal,
+        ] {
+            let config = DynamicGlmConfig {
+                family,
+                draws: 20,
+                warmup: 20,
+                ..Default::default()
+            };
+            // At the limit the fit runs. A Gaussian one is then stopped by its
+            // log likelihood, which is near -1e100 for most slopes.
+            let error = fits(MAX_MAGNITUDE, &config).0;
+            match family {
+                Family::Gaussian => assert!(error.unwrap().contains("log likelihood is")),
+                _ => assert_eq!(error, None),
+            }
+            for x in [1.1e50, -6e307, f64::MAX] {
+                let (fit, prior) = fits(x, &config);
+                let expected = format!("exog is {x:e} at group 0, time 1, feature 1");
+                let fit = fit.unwrap();
+                assert!(fit.contains(&expected) && fit.contains("scale"), "{fit}");
+                assert_eq!(prior, Some(fit));
+            }
+            let exog = vec![vec![vec![1.0, 1.0]; 2]];
+            let y = vec![vec![1.0, 2.0]];
+            let fit = fit_dynamic_glm(&y, Some(&exog), None, &config).unwrap();
+            let future = vec![vec![vec![1.0, -1e200]]];
+            let error = fit.forecast(1, Some(&future), None, 1).unwrap_err();
+            let expected = "exog is -1e200 at group 0, time 0, feature 1";
+            assert!(error.to_string().contains(expected), "{error}");
+            for config in [
+                DynamicGlmConfig {
+                    coefficient_sd: 1e300,
+                    ..config.clone()
+                },
+                DynamicGlmConfig {
+                    group_sd: 1e300,
+                    ..config.clone()
+                },
+            ] {
+                let error = fits(1.0, &config).0.unwrap();
+                assert!(error.contains("_sd is 1e300"), "{error}");
+            }
+        }
+    }
+
+    /// With products that cannot overflow, a predictor of minus infinity is a
+    /// level that did, and its rate is zero.
+    #[test]
+    fn a_level_below_every_double_has_a_rate_of_zero() {
+        for family in [Family::Poisson, Family::NegativeBinomial] {
+            let config = DynamicGlmConfig {
+                family,
+                initial_mean: f64::MIN,
+                group_sd: 0.0,
+                process_sd: 1e300,
+                draws: 200,
+                ..Default::default()
+            };
+            let fit = fit_dynamic_glm(&vec![vec![0.0]], None, None, &config).unwrap();
+            // The zero says nothing, so the walk goes up or down alike.
+            let draws = fit.chains.iter().flatten();
+            let up = draws.filter(|d| d.states[0][0][0] > 0.0).count();
+            assert!((200..600).contains(&up), "{up}");
+        }
+    }
+
+    /// Counts have no `observation_sd`, so it cannot cost them their
+    /// approximation.
+    #[test]
+    fn the_noise_scale_of_another_family_changes_nothing() {
+        let y = vec![vec![1000.0, 990.0, 1020.0]; 2];
+        for family in [Family::Poisson, Family::NegativeBinomial] {
+            let [ordinary, huge, tiny] = [1.0, 1e60, 1e-60].map(|observation_sd| {
+                let config = DynamicGlmConfig {
+                    family,
+                    observation_sd,
+                    draws: 20,
+                    warmup: 20,
+                    ..Default::default()
+                };
+                fit_dynamic_glm(&y, None, None, &config).unwrap()
+            });
+            assert_eq!(ordinary.steps, Some(vec![Steps::Approximation]));
+            for other in [huge, tiny] {
+                assert_eq!(other.steps, ordinary.steps);
+                assert!(other.chains == ordinary.chains);
+            }
+        }
+    }
+
+    /// The first period's exposure makes its rate about 1e300 times too small
+    /// for its count, so the log likelihood is about -700 times the count
+    /// everywhere the posterior has mass. The posterior's standard deviation is
+    /// one over the square root of the count.
+    #[test]
+    fn a_log_likelihood_too_large_to_resolve_a_slice_is_an_error() {
+        let fit = |count: f64| {
+            let config = DynamicGlmConfig {
+                coefficient_sd: 1e4,
+                group_sd: 0.0,
+                process_sd: 0.0,
+                ..Default::default()
+            };
+            let y = vec![vec![count, 0.0]];
+            let exposure = vec![vec![1e-300, count]];
+            fit_dynamic_glm(&y, None, Some(&exposure), &config)
+        };
+        let good = fit(1e11).unwrap();
+        assert_eq!(good.steps, Some(vec![Steps::PriorNoApproximation]));
+        let sd = good.diagnostics().params[0].std * 1e11f64.sqrt();
+        assert!((sd - 1.0).abs() < 0.06, "{sd}");
+        let error = fit(1e15).unwrap_err().to_string();
+        assert!(error.contains("log likelihood is -7."), "{error}");
     }
 
     #[test]

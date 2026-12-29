@@ -94,6 +94,25 @@ def test_exposure_design_and_missing_validation():
         rustmc.DynamicGLMFit.from_json(json.dumps(artifact))
 
 
+@pytest.mark.parametrize("name", [
+    "BayesianDynamicPoisson", "BayesianDynamicNegativeBinomial",
+    "BayesianDynamicHurdleLogNormal", "BayesianHierarchicalDynamicRegression",
+])
+def test_predictors_and_scales_too_large_to_multiply_are_refused(name):
+    model = getattr(rustmc, name)(group_sd=0., process_sd=0.)
+    huge = float(np.finfo(float).max)
+    match = r"exog is 1.79\d*e308 at group 0, time 0, feature 0.*scale predictors"
+    with pytest.raises(ValueError, match=match):
+        model.fit([[0.]], exog=[[[huge] * 4]])
+    with pytest.raises(ValueError, match=match):
+        model.prior_predictive(groups=1, steps=1, exog=[[[huge] * 4]])
+    fit = model.fit([[1., 2.]], exog=[[[1., 1.], [2., -1.]]], chains=2, warmup=20, draws=20)
+    with pytest.raises(ValueError, match="exog is -1e60 at group 0, time 1, feature 1"):
+        fit.forecast(2, exog=[[[1., 1.], [1., -1e60]]])
+    with pytest.raises(ValueError, match="coefficient_sd is 1e300"):
+        getattr(rustmc, name)(coefficient_sd=1e300).fit([[0.]], exog=[[[1e9] * 4]])
+
+
 EXPOSED = dict(chains=2, warmup=200, draws=200)
 
 

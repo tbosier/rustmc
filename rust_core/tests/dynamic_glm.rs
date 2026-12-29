@@ -528,6 +528,11 @@ fn artifact_versions_agree_with_whether_exposure_is_recorded() {
         let result = load(&edit, V1_EXPOSURE);
         assert_eq!(result.is_ok(), loads, "version {version}, {recorded:?}");
     }
+    // Version 1 predates the record of the steps.
+    let steps = |artifact: &mut serde_json::Value| {
+        artifact["posterior"]["steps"] = serde_json::json!(["Approximation"]);
+    };
+    assert!(load(&steps, V1_EXPOSURE).is_err());
     // Only count families take exposure.
     let gaussian = |exposure: bool| {
         load(
@@ -991,7 +996,7 @@ fn an_unscaled_predictor_keeps_the_tail_of_the_posterior() {
 
 /// Below a zero count the likelihood is flat and above it there is a wall, so
 /// with a predictor this large the slope's posterior is the negative half of
-/// its prior, whose variance is 1.25. The largest of them overflows it.
+/// its prior, whose variance is 1.25.
 #[test]
 fn a_zero_count_with_a_huge_predictor_leaves_half_of_the_prior() {
     for (family, component, x) in [
@@ -1000,7 +1005,7 @@ fn a_zero_count_with_a_huge_predictor_leaves_half_of_the_prior() {
         (Family::HurdleLogNormal, 1),
     ]
     .into_iter()
-    .flat_map(|(family, component)| [1e6, 1e8, f64::MAX].map(|x| (family, component, x)))
+    .flat_map(|(family, component)| [1e6, 1e8, 1e49].map(|x| (family, component, x)))
     {
         let config = DynamicGlmConfig {
             family,
@@ -1051,7 +1056,7 @@ fn the_predictor_of_a_missing_count_is_ignored() {
     for d in &ordinary.diagnostics().params {
         assert!(d.r_hat < 1.02, "{}: {}", d.name, d.r_hat);
     }
-    for x in [1e10, 5e307] {
+    for x in [1e10, 1e49] {
         assert!(fit(x).chains == ordinary.chains, "{x}");
     }
 }

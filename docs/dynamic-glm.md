@@ -132,17 +132,23 @@ and with predictors of size 1 the same panel passes. Scaling changes the model's
 `coefficient_sd` and `group_sd` then describe the effect of one standard deviation of
 the predictor instead of one unit.
 
+Two kinds of input for which double precision fails are errors. In a model with
+predictors, `exog` values, `coefficient_sd` and `group_sd` can be at most 1e50, in
+`forecast` and `prior_predictive` too, because a product that overflows would hide the
+sign of the sum it is part of. A fit whose steps come from the prior also stops if a
+component's log likelihood is beyond 1e14 at a kept draw, where rounding would widen the
+posterior.
+
 With the approximation, the worst R-hat over 63 of that benchmark's 64 panels was
 1.008. The smallest bulk ESS of 4,000 draws was 1,953 on panels of three groups, with
 counts from 1 to 10,000, and 1,184 on 200 groups of 28 periods whose counts are mostly
 zero. Those runs use the default chain settings, but `initial_mean` is the log of the
-simulated level in all except 12 count panels. Those keep the default 0 with counts near
+simulated level in all except 12 count panels. Those use the default 0 with counts near
 100 and 1,000 over 10, 50 and 300 periods, and had a worst R-hat of 1.006 and a smallest
-bulk ESS of 2,076. The last panel has 60 predictors, 57 observations and counts near 1,
-and mixes slowly: R-hat 1.1, bulk ESS 29. Tiny panels that the prior's steps already handled, a
-few observations or counts nearly all zero, took up to 1.6 times as long per effective
-draw as before, on fits of a few milliseconds. The panels are simulated with the
-model's own random walks and say nothing about data the model does not describe.
+bulk ESS of 2,076. The panel left out, "poisson 1 T=20 sixty x", has 60 predictors, 57
+observations and counts near 1, and mixes slowly: R-hat 1.1, bulk ESS 29. The panels are
+simulated with the model's own random walks and say nothing about data the model does
+not describe.
 Inspect rank R-hat, bulk/tail ESS, and MCSE, or call `warnings()`, before using any fit.
 
 `fit.diagnostics()` and `summary()` cover population/group coefficients and terminal
