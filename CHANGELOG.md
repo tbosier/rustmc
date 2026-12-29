@@ -112,6 +112,23 @@ versioning while the public API is stabilized.
   grows with the cube of the number of categories when cohorts end at every one: 0.7 s
   instead of 0.04 s with 24, and 2.7 s with 40, on four threads. Fits whose ultimates are
   all known keep their exact sampler.
+- Binomial draws no longer hang, and match their probabilities. They split the rest of a
+  known ultimate over its open lags in `DirichletMultinomialRunoff`, and are behind
+  `Binomial::sample`, `BinomialLogit::sample` and `BetaBinomial::sample` in Rust. They
+  came from rand_distr 0.4.3, which has three faults. With fewer than 10 events expected
+  among very many, rounding could leave a draw looping forever, with a chance of up to
+  9e-8 a draw at 1e9 events and 1e-10 at 1e6. With at least 10 expected on both sides, the
+  count 0 came out about twice as often as it should (above a probability of one half, the
+  full count did), which is at most one extra in 22,000 draws. From about 1e14 events,
+  other counts were off too: in the worst case measured, one count came out 2.7 times as
+  often as it should, and in another the mean was 0.3% too high. The new draws were
+  checked against exact probabilities up to 9e15 events. **Seeded draws change** for
+  runoff fits with a known ultimate that has two or more open lag categories, if a split
+  expects at least 10 events on both sides or divides more than 2^31 - 1. Later draws in
+  the same chain can change with them, including those for unknown ultimates. The three
+  Rust samplers change when the probability they draw with gives at least 10 expected
+  successes and 10 failures. Other draws stay the same, except for up to about 3 in a
+  million at 1e9 events, where the old rounding mattered.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
