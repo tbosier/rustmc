@@ -105,32 +105,28 @@ def test_diagnostics_warn_when_seeded_chains_do_not_converge(rustmc_module):
         observation_variance_prior=rustmc_module.InverseGammaPrior(3.0, 1e-6),
         population_variance_prior=1.0,
     )
-    fit = model.fit(
-        [
-            np.array([10.0]),
-            np.array([10.0, 10.0001, 9.9999]),
-            np.array([10.0, 10.0002]),
-            np.array([10.0]),
-            np.array([10.0, 9.9998, 10.0002]),
-            np.array([10.0, 10.0001]),
-        ],
-        [0, 0, 0, 1, 1, 1],
-        chains=4,
-        draws=250,
-        warmup=100,
-        # A seeded run, not a property of every run: with 250 draws about half
-        # of seeds 90-119 trip the warning. 101 stopped doing so when
-        # chain_seed stopped being additive; 91 does.
-        seed=91,
-    )
-    diagnostics = fit.diagnostics()
-    assert any(
-        item["r_hat"] > 1.01
-        or item["ess_bulk"] < 400
-        or item["ess_tail"] < 400
-        for item in diagnostics
-    )
-    assert "WARNING:" in fit.summary()
+    values = [
+        np.array([10.0]),
+        np.array([10.0, 10.0001, 9.9999]),
+        np.array([10.0, 10.0002]),
+        np.array([10.0]),
+        np.array([10.0, 9.9998, 10.0002]),
+        np.array([10.0, 10.0001]),
+    ]
+    # With 250 draws about half of all seeds trip a threshold, and which ones do
+    # changes with the random streams. Each fit must warn exactly when its own
+    # diagnostics cross one, and ten seeds show both cases.
+    tripped = []
+    for seed in range(90, 100):
+        fit = model.fit(values, [0, 0, 0, 1, 1, 1], chains=4, draws=250, warmup=100, seed=seed)
+        tripped.append(any(
+            item["r_hat"] > 1.01 or item["ess_bulk"] < 400 or item["ess_tail"] < 400
+            for item in fit.diagnostics()
+        ))
+        failed = [record for record in fit.warnings() if record["status"] == "fail"]
+        assert bool(failed) == tripped[-1], (seed, failed)
+        assert ("WARNING:" in fit.summary()) == tripped[-1], seed
+    assert any(tripped) and not all(tripped), tripped
 
 
 def test_sparse_program_adaptively_shrinks_more(rustmc_module):

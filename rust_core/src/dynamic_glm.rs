@@ -5,14 +5,15 @@
 use crate::autodiff::softplus;
 use crate::forecast_common::BayesianForecastError as Error;
 use crate::forecast_common::{
-    checked_value_count, invalid_config, numerical, retains, run_chains, standard_normal,
-    DYNAMIC_GLM_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    checked_value_count, forecast_seed as keyed_forecast_seed, invalid_config, numerical, retains,
+    run_chains, standard_normal, DrawValues, DYNAMIC_GLM_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     DYNAMIC_GLM_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
     DYNAMIC_GLM_PRIOR_FORECAST_SEED_DOMAIN as PRIOR_FORECAST_SEED_DOMAIN,
     DYNAMIC_GLM_PRIOR_SEED_DOMAIN as PRIOR_SEED_DOMAIN, MAX_MATERIALIZED_VALUES,
 };
 use crate::graph::ObsFamily;
 use crate::observation::sigmoid;
+use crate::seeding::data_seed;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,18 @@ pub struct DynamicGlmDraw {
     pub coefficients: Vec<Panel>,
     /// [component][group][training time], excludes regression contribution.
     pub states: Vec<Panel>,
+}
+
+impl DrawValues for DynamicGlmDraw {
+    fn values(&self) -> Vec<f64> {
+        self.population_coefficients
+            .iter()
+            .chain(self.coefficients.iter().flatten())
+            .flatten()
+            .chain(self.states.iter().flatten().filter_map(|path| path.last()))
+            .copied()
+            .collect()
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -348,30 +361,38 @@ pub fn fit_dynamic_glm(
         .collect();
     // The chain's start is drawn from its sampling stream, not from a separate
     // start stream as in `run_gibbs_chains`, so seeded fits keep their draws.
-    let results = run_chains(config.chains, config.seed, FIT_SEED_DOMAIN, |_, _, rng| {
-        let mut z = vec![0.; layout.size()];
-        // Independent modest starts; ESS immediately samples prior-only blocks.
-        for x in &mut z {
-            *x = standard_normal(rng) * 0.1;
-        }
-        let mut cache = PanelCache::new(&panel, &z);
-        if !cache.group_lp.iter().sum::<f64>().is_finite() {
-            return Err(numerical(
-                "initial likelihood is not finite; review data and prior scales",
-            ));
-        }
-        let mut evaluations = 1;
-        let mut samples = Vec::with_capacity(config.draws);
-        for iteration in 0..config.warmup + config.draws * config.thin {
-            for block in &blocks {
-                evaluations += cache.update(&panel, &mut z, block, rng)?;
+    let results = run_chains(
+        config.chains,
+        data_seed(
+            config.seed,
+            std::iter::once(y.len() as f64).chain(y.iter().flatten().copied()),
+        ),
+        FIT_SEED_DOMAIN,
+        |_, _, rng| {
+            let mut z = vec![0.; layout.size()];
+            // Independent modest starts; ESS immediately samples prior-only blocks.
+            for x in &mut z {
+                *x = standard_normal(rng) * 0.1;
             }
-            if retains(config.warmup, config.thin, iteration) {
-                samples.push(layout.decode(&z, config));
+            let mut cache = PanelCache::new(&panel, &z);
+            if !cache.group_lp.iter().sum::<f64>().is_finite() {
+                return Err(numerical(
+                    "initial likelihood is not finite; review data and prior scales",
+                ));
             }
-        }
-        Ok((samples, evaluations))
-    })?;
+            let mut evaluations = 1;
+            let mut samples = Vec::with_capacity(config.draws);
+            for iteration in 0..config.warmup + config.draws * config.thin {
+                for block in &blocks {
+                    evaluations += cache.update(&panel, &mut z, block, rng)?;
+                }
+                if retains(config.warmup, config.thin, iteration) {
+                    samples.push(layout.decode(&z, config));
+                }
+            }
+            Ok((samples, evaluations))
+        },
+    )?;
     let (chains, likelihood_evaluations) = results.into_iter().unzip();
     let posterior = DynamicGlmPosterior {
         config: config.clone(),
@@ -877,7 +898,8 @@ impl DynamicGlmPosterior {
         exposure: Option<&Panel>,
         forecast_seed: u64,
     ) -> Result<DynamicGlmForecast, Error> {
-        self.forecast_in_domain(steps, exog, exposure, forecast_seed, FORECAST_SEED_DOMAIN)
+        let seed = keyed_forecast_seed(forecast_seed, &self.chains);
+        self.forecast_in_domain(steps, exog, exposure, seed, FORECAST_SEED_DOMAIN)
     }
 
     fn forecast_in_domain(
@@ -885,7 +907,7 @@ impl DynamicGlmPosterior {
         steps: usize,
         exog: Option<&Design>,
         exposure: Option<&Panel>,
-        forecast_seed: u64,
+        seed: u64,
         domain: u64,
     ) -> Result<DynamicGlmForecast, Error> {
         self.validate()?;
@@ -915,7 +937,7 @@ impl DynamicGlmPosterior {
         // Each chain has its own stream, so the result does not depend on how
         // rayon schedules chains; errors are reported in chain order for the
         // same reason.
-        let chains = run_chains(self.chains.len(), forecast_seed, domain, |chain, _, rng| {
+        let chains = run_chains(self.chains.len(), seed, domain, |chain, _, rng| {
             self.forecast_chain(&self.chains[chain], steps, exog, exposure, rng)
         })?;
         let hurdle = self.config.family == Family::HurdleLogNormal;

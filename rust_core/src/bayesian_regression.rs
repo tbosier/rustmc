@@ -8,11 +8,12 @@
 //! every forecast path retains one joint coefficient/state/variance draw.
 use crate::forecast_common::{
     check_forecast_size, overdispersed_positive, require_finite_observations, run_gibbs_chains,
-    simulate_draws, split_paths, standard_normal, GibbsSchedule, InverseGammaPrior,
+    simulate_draws, split_paths, standard_normal, DrawValues, GibbsSchedule, InverseGammaPrior,
     REGRESSION_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     REGRESSION_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
 use crate::marginal_filter::{slice_sweep, state_stream, MarginalFilter, VariancePrior};
+use crate::seeding::data_seed;
 use crate::state_space::{LinearGaussianStateSpace, StateSpaceError};
 
 /// How fit warnings name this model's sampler.
@@ -170,6 +171,18 @@ pub struct RegressionDraw {
     pub terminal_state: Vec<f64>,
 }
 
+impl DrawValues for RegressionDraw {
+    fn values(&self) -> Vec<f64> {
+        [
+            &self.variances[..],
+            &[self.observation_variance],
+            &self.coefficients,
+            &self.terminal_state,
+        ]
+        .concat()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RegressionPosterior {
     pub config: RegressionConfig,
@@ -269,7 +282,7 @@ pub fn fit_regression(
     let inferred = config.innovation_indices.len();
     let chains = run_gibbs_chains(
         &schedule,
-        config.seed,
+        data_seed(config.seed, y.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             let variances: Vec<f64> = priors

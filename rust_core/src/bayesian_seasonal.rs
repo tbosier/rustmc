@@ -26,7 +26,7 @@ use crate::forecast_common::{
     check_forecast_size, in_open_unit_interval, invalid_config, numerical, overdispersed_positive,
     overdispersed_unit_interval, path_means, path_quantiles, require_finite_observations,
     run_gibbs_chains, simulate_draws, slice_sample_positive, slice_sample_unit_interval,
-    split_paths, standard_normal, validate_positive_variance, BayesianForecastError,
+    split_paths, standard_normal, validate_positive_variance, BayesianForecastError, DrawValues,
     ForecastQuantile, GibbsSchedule, InverseGammaPrior, ShiftedBetaPrior,
     SEASONAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     SEASONAL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
@@ -34,6 +34,7 @@ use crate::forecast_common::{
 use crate::forecast_diagnostics::parameter_diagnostics;
 use crate::marginal_filter::{slice_sweep, state_stream, MarginalFilter};
 use crate::seasonal_ma1::{Ma1Parameters, SeasonalMa1Filter};
+use crate::seeding::data_seed;
 use crate::state_space::LinearGaussianStateSpace;
 
 /// How fit warnings name the independent-noise sampler.
@@ -149,6 +150,19 @@ pub struct SeasonalLocalLevelPosteriorDraw {
     /// The MA(1) coefficient and terminal innovation; `None` for independent
     /// noise.
     pub ma1: Option<Ma1NoiseDraw>,
+}
+
+impl DrawValues for SeasonalLocalLevelPosteriorDraw {
+    fn values(&self) -> Vec<f64> {
+        let variances = [
+            self.level_variance,
+            self.seasonal_variance,
+            self.observation_variance,
+        ];
+        let noise = self.ma1.map(|n| [n.coefficient, n.terminal_innovation]);
+        let noise = noise.as_ref().map_or(&[][..], |values| values);
+        [&variances[..], &self.terminal_state, noise].concat()
+    }
 }
 
 /// The MA(1) part of a posterior draw.
@@ -494,7 +508,7 @@ pub fn fit_bayesian_seasonal_local_level(
     let slice_priors = priors.map(|prior| Some(prior.into()));
     let chains = run_gibbs_chains(
         &schedule,
-        config.seed,
+        data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             Ok::<_, BayesianForecastError>((
@@ -602,7 +616,7 @@ fn fit_ma1(
     );
     let chains = run_gibbs_chains(
         schedule,
-        config.seed,
+        data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             Ok::<_, BayesianForecastError>(Ma1Chain {

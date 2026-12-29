@@ -20,8 +20,8 @@
 use crate::diagnostics::DiagnosticsReport;
 use crate::forecast_common::{
     check_forecast_size, overdispersed_positive, require_finite_observations, run_gibbs_chains,
-    simulate_draws, split_paths, standard_normal, validate_positive_variance, GibbsSchedule,
-    LOCAL_LEVEL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    simulate_draws, split_paths, standard_normal, validate_positive_variance, DrawValues,
+    GibbsSchedule, LOCAL_LEVEL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     LOCAL_LEVEL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
 /// The types every forecasting sampler shares, defined in
@@ -31,6 +31,7 @@ pub use crate::forecast_common::{
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
 use crate::marginal_filter::{slice_sweep, state_stream};
+use crate::seeding::data_seed;
 use rand_chacha::ChaCha8Rng;
 
 #[derive(Debug, Clone)]
@@ -77,6 +78,16 @@ pub struct LocalLevelPosteriorDraw {
     pub process_variance: f64,
     pub observation_variance: f64,
     pub terminal_level: f64,
+}
+
+impl DrawValues for LocalLevelPosteriorDraw {
+    fn values(&self) -> Vec<f64> {
+        vec![
+            self.process_variance,
+            self.observation_variance,
+            self.terminal_level,
+        ]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,7 +193,7 @@ pub fn fit_bayesian_local_level(
 
     let chains = run_gibbs_chains(
         &schedule,
-        config.seed,
+        data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             Ok::<_, BayesianForecastError>(

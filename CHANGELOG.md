@@ -13,20 +13,36 @@ versioning while the public API is stabilized.
   `forecast_scenarios()` used exposure 1 when `exposure` was omitted and gave no
   warning: a fit with exposure 10,000 and a true mean count of 20 forecast a mean of
   about 0.002. They now raise and ask for the future exposure. `backtest()` already
-  passed it. A fit made without exposure forecasts as before, with the same seeded
-  draws, and still accepts a forecast `exposure`, which scales its rate.
+  passed it. A fit made without exposure still forecasts without it, and still
+  accepts a forecast `exposure`, which scales its rate.
 - A `DynamicGLMFit` is saved as version 2 of its artifact, which records whether the
   fit had exposure and which 0.16.0 and earlier cannot load. Version 1 artifacts still
   load and are saved again as version 1. They do not record it, so a Poisson or
   negative binomial fit loaded from one now raises when forecast without `exposure`,
-  even if it was fitted without any. Pass all ones in that case: with the same seed,
-  they give the draws 0.16.0 gave without `exposure`.
+  even if it was fitted without any. Pass all ones in that case.
 - Negative binomial dynamic GLM forecasts and prior predictive draws no longer fail
   with "positive Gamma intensity underflowed". At a small `dispersion`, such as 0.01 or
   0.003, the Gamma intensity of some draws underflows to zero, and one such draw stopped
   the whole request. It is now a count of zero. The counts come from the sampler that
-  graph models already use, and requests that succeeded before keep the same seeded
-  draws.
+  graph models already use.
+- Separately fitted series no longer share random numbers. Every fit defaults to
+  `seed=42`, and streams were keyed by the seed alone, so two unrelated series fitted
+  with default or equal seeds got nearly the same random draws: in
+  `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
+  forecasting models, and predictions from separate graph models at 0.97. **Any total,
+  difference or probability computed across separately fitted series was affected**: in
+  those ten cases a total's standard deviation was too large and a difference's too
+  small. Forecasts of one series on its own were not affected, nor were cells of
+  `fit_batch` with different IDs, which already had their own seeds. A fit's stream is now
+  keyed to its observations too, and a forecast's or prediction's to the posterior it is made from. This covers
+  every forecasting model, `DirichletMultinomialRunoff`, `FitResult.predict()`,
+  `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` predictions and
+  `naive_forecast()`. Consequences:
+  - **Seeded draws of every forecasting fit, forecast, graph prediction and
+    `naive_forecast()` change.** The posterior draws of graph models do not: they are still
+    keyed by the seed alone.
+  - Series with identical observations still share a stream at one seed.
+  - `rustmc_core::seeding` gains `data_seed` and `posterior_seed`.
 - The forecasting samplers for Gaussian state-space models mix their variances. Every one
   but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
   variance given a sampled state path, which nearly determines it, so chains barely moved
@@ -39,8 +55,7 @@ versioning while the public API is stabilized.
   `BayesianHurdleLogNormal` and `StructuralModel` with Gaussian or Student-t errors. **Only
   the trends and the seasonal model used to warn about this, so refit any model listed here
   whose fit reported a high R-hat or low ESS.** Consequences:
-  - Seeded draws change for all of these fits except a hurdle fit without a positive
-    amount, so `seed=43` does not reproduce their forecasts from 0.16.0.
+  - Seeded draws change.
   - No new fit carries a `known_limitation` record. A `StructuralFit` saved by an earlier
     version with an inferred variance now always does, saying to refit it, and keeps its
     old sampler name. New artifacts record which sampler ran, so builds before this one
@@ -243,9 +258,7 @@ forecast noise unless the caller passed a seed.
   `DynamicGLMFit` now defaults to `seed=None`, which uses the new
   `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
   by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
-  gives identical draws. An explicit seed draws what it drew in 0.16.0 from a fit whose
-  own draws have not changed, so pass `seed=43` to reproduce a forecast made then
-  without one.
+  gives identical draws.
 - `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
   own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
   `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
@@ -264,7 +277,7 @@ forecast noise unless the caller passed a seed.
   field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
   version 1 artifact).
 
-Graph-model prediction is unchanged: `FitResult.predict()`,
+The default seed of graph-model prediction is unchanged: `FitResult.predict()`,
 `FitResult.posterior_predictive()`, `BatchResult.predict()` and
 `to_arviz(include_ppc=True)` still default to seed 42 whatever seed the fit used,
 because a graph fit and its artifact do not record that seed. `backtest()` still

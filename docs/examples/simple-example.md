@@ -138,9 +138,9 @@ print(f"  PPC p-value (std): {ppc_p:.3f}")
 
 ```text
   y_rep shape:  (500, 500)
-  y_rep mean:   0.0180  (data mean: 0.0648)
-  y_rep std:    2.7615   (data std:  2.7586)
-  PPC p-value (std): 0.508
+  y_rep mean:   0.0171  (data mean: 0.0648)
+  y_rep std:    2.7600   (data std:  2.7586)
+  PPC p-value (std): 0.514
 ```
 
 ## Plots

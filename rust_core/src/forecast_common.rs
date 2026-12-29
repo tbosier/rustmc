@@ -12,7 +12,7 @@
 //! share. [`crate::bayesian_forecast`] re-exports those types under their
 //! original paths.
 
-use crate::seeding::chain_seed;
+use crate::seeding::{chain_seed, key_draws, posterior_seed};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, Exp1, Gamma, StandardNormal};
@@ -785,11 +785,43 @@ where
     })
 }
 
+/// A posterior draw as the numbers that identify it, for [`posterior_seed`].
+pub(crate) trait DrawValues {
+    fn values(&self) -> Vec<f64>;
+}
+
+/// `seed` keyed to the posterior `chains` hold.
+pub(crate) fn forecast_seed<D: DrawValues>(seed: u64, chains: &[Vec<D>]) -> u64 {
+    let draws = chains
+        .first()
+        .into_iter()
+        .flat_map(|chain| key_draws(chain));
+    posterior_seed(seed, draws.flat_map(DrawValues::values))
+}
+
 /// Pair every posterior draw with one simulated result, one ChaCha stream per
-/// chain keyed by `(seed, chain, domain)`, preserving `[chain][draw]` order.
-/// As in [`run_chains`], an error is that of the first failing chain in chain
-/// order.
+/// chain keyed by `(seed, posterior, chain, domain)` through [`forecast_seed`],
+/// preserving `[chain][draw]` order. As in [`run_chains`], an error is that of
+/// the first failing chain in chain order.
 pub(crate) fn simulate_draws<D, P, E, F>(
+    chains: &[Vec<D>],
+    seed: u64,
+    domain: u64,
+    simulate: F,
+) -> Result<Vec<Vec<P>>, E>
+where
+    D: Sync + DrawValues,
+    P: Send,
+    E: Send,
+    F: Fn(usize, usize, &D, &mut ChaCha8Rng) -> Result<P, E> + Sync,
+{
+    simulate_draws_from(chains, forecast_seed(seed, chains), domain, simulate)
+}
+
+/// [`simulate_draws`] with a seed that is not keyed to the draws. Prior simulations
+/// use it: they have no data to be keyed to, and two priors compared at one seed
+/// should share their noise.
+pub(crate) fn simulate_draws_from<D, P, E, F>(
     chains: &[Vec<D>],
     seed: u64,
     domain: u64,
@@ -1258,6 +1290,15 @@ mod tests {
         }
     }
 
+    #[derive(Clone)]
+    struct NoValues;
+
+    impl DrawValues for NoValues {
+        fn values(&self) -> Vec<f64> {
+            vec![]
+        }
+    }
+
     #[test]
     fn the_first_failing_chain_in_chain_order_is_reported_whatever_the_pool() {
         // Every chain fails with its own index; chain 0 fails last in wall
@@ -1276,7 +1317,7 @@ mod tests {
                 .unwrap();
             let fitted = pool.install(|| run_chains(8, 1, 0x1234, |index, _, _| failing(index)));
             assert_eq!(fitted, Err(0), "{threads} threads");
-            let draws: Vec<Vec<u8>> = vec![vec![0]; 8];
+            let draws = vec![vec![NoValues]; 8];
             let simulated = pool.install(|| {
                 simulate_draws(&draws, 1, 0x1234, |chain, _, _, _| {
                     failing(chain).map(|()| 0u8)

@@ -251,12 +251,12 @@ for j in range(J):
 
 ```text
   Likelihood keys in PPC: ['obs_0', 'obs_1', 'obs_2', 'obs_3', 'obs_4', 'obs_5', 'obs_6', 'obs_7']
-  Group 0: obs mean=3.69  ppc mean=3.67  within +/-2 sd=96.67%
-  Group 1: obs mean=-0.51  ppc mean=-0.47  within +/-2 sd=100.00%
-  Group 2: obs mean=4.23  ppc mean=4.14  within +/-2 sd=100.00%
-  Group 3: obs mean=5.29  ppc mean=5.27  within +/-2 sd=100.00%
-  Group 4: obs mean=-3.56  ppc mean=-3.50  within +/-2 sd=90.00%
-  Group 5: obs mean=-1.34  ppc mean=-1.30  within +/-2 sd=100.00%
-  Group 6: obs mean=2.87  ppc mean=2.84  within +/-2 sd=96.67%
-  Group 7: obs mean=1.11  ppc mean=1.12  within +/-2 sd=93.33%
+  Group 0: obs mean=3.69  ppc mean=3.70  within +/-2 sd=100.00%
+  Group 1: obs mean=-0.51  ppc mean=-0.43  within +/-2 sd=100.00%
+  Group 2: obs mean=4.23  ppc mean=4.19  within +/-2 sd=100.00%
+  Group 3: obs mean=5.29  ppc mean=5.23  within +/-2 sd=100.00%
+  Group 4: obs mean=-3.56  ppc mean=-3.50  within +/-2 sd=93.33%
+  Group 5: obs mean=-1.34  ppc mean=-1.29  within +/-2 sd=96.67%
+  Group 6: obs mean=2.87  ppc mean=2.85  within +/-2 sd=96.67%
+  Group 7: obs mean=1.11  ppc mean=1.14  within +/-2 sd=90.00%
 ```

@@ -5,15 +5,16 @@
 //! precision mixtures with fixed df, drawn given a state path from FFBS.
 //! Initial state priors are independent of innovation variances.
 use crate::forecast_common::{
-    checked_value_count, dot, overdispersed_positive, require_finite_observations,
-    run_gibbs_chains, sample_inverse_gamma, simulate_draws, standard_normal, GibbsSchedule,
-    InverseGammaPrior, MAX_MATERIALIZED_VALUES, STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    checked_value_count, dot, forecast_seed, overdispersed_positive, require_finite_observations,
+    run_gibbs_chains, sample_inverse_gamma, simulate_draws_from, standard_normal, DrawValues,
+    GibbsSchedule, InverseGammaPrior, MAX_MATERIALIZED_VALUES,
+    STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     STRUCTURAL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN, STRUCTURAL_PRIOR_SEED_DOMAIN,
 };
 use crate::marginal_filter::{
     slice_split, slice_sweep, state_stream, MarginalFilter, VariancePrior,
 };
-use crate::seeding::chain_seed;
+use crate::seeding::{chain_seed, data_seed};
 use crate::state_space::{LinearGaussianStateSpace, StateSpaceError};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -282,6 +283,17 @@ pub struct StructuralDraw {
     pub terminal_state: Vec<f64>,
     pub states: Option<Vec<Vec<f64>>>,
 }
+
+impl DrawValues for StructuralDraw {
+    fn values(&self) -> Vec<f64> {
+        [
+            &self.variances[..],
+            &[self.observation_variance],
+            &self.terminal_state,
+        ]
+        .concat()
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructuralPosterior {
@@ -507,11 +519,11 @@ impl StructuralConfig {
             seed: None,
             states_integrated_out: true,
         }
-        // `forecast` re-keys whatever it is given through FORECAST_SEED_DOMAIN,
+        // `simulate` keys whatever it is given through FORECAST_SEED_DOMAIN,
         // so handing it the prior-predictive key rather than the caller's own
         // separates these paths from both the prior draws above and a posterior
         // forecast made with the same caller seed.
-        .forecast(steps, design, prior_seed)
+        .simulate(steps, design, prior_seed)
     }
 }
 /// Overwrite a [`StructuralConfig::template`]'s diagonal innovation variances
@@ -608,7 +620,7 @@ pub fn fit(
     let filter = MarginalFilter::new(&template, &inferred)?;
     let chains = run_gibbs_chains(
         &schedule,
-        sampling.seed,
+        data_seed(sampling.seed, y.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             let mut variances: Vec<f64> = inferred
@@ -830,6 +842,16 @@ impl StructuralPosterior {
         design: Option<&[Vec<f64>]>,
         seed: u64,
     ) -> Result<StructuralPaths> {
+        self.simulate(steps, design, forecast_seed(seed, &self.chains))
+    }
+
+    /// [`Self::forecast`] with a seed that is already keyed.
+    fn simulate(
+        &self,
+        steps: usize,
+        design: Option<&[Vec<f64>]>,
+        seed: u64,
+    ) -> Result<StructuralPaths> {
         self.validate()?;
         if steps == 0 || self.chains.is_empty() || self.chains.iter().any(Vec::is_empty) {
             return Err(invalid("steps and posterior chains must be nonempty"));
@@ -845,7 +867,7 @@ impl StructuralPosterior {
         )?;
         let rows = self.config.observation_rows(steps, design)?;
         let template = self.config.template()?;
-        let per_draw = simulate_draws(
+        let per_draw = simulate_draws_from(
             &self.chains,
             seed,
             FORECAST_SEED_DOMAIN,
@@ -1103,9 +1125,10 @@ mod tests {
     #[test]
     fn prior_predictive_forecasts_do_not_reuse_fit_or_forecast_streams() {
         // The domains themselves are checked for collisions in forecast_common.
-        // These are the keys the three sampling roles actually build, for one caller seed:
-        // `fit` and `forecast` key per chain, while `prior_predict` keys its
-        // prior draws once and then hands that key to `forecast`.
+        // These are the keys the three sampling roles build from one seed: `fit` and
+        // `forecast` key per chain, each from a seed first keyed to its data or
+        // posterior, while `prior_predict` keys its prior draws once and simulates
+        // from that key.
         for seed in [0, 1, 42, 491, u64::MAX] {
             let prior = chain_seed(seed, 0, STRUCTURAL_PRIOR_SEED_DOMAIN);
             for chain in 0..4 {

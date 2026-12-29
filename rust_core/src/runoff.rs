@@ -15,6 +15,7 @@ use crate::forecast_common::{
     checked_value_count, run_chains, MAX_MATERIALIZED_VALUES,
     RUNOFF_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
 };
+use crate::seeding::data_seed;
 
 /// Why a runoff fit or query failed. The message is the whole explanation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +74,18 @@ pub struct PaymentTriangle {
     pub valuation: i64,
     /// None infers an uncertain ultimate under the Gamma-Poisson prior.
     pub known_totals: Vec<Option<u64>>,
+}
+
+impl PaymentTriangle {
+    /// `seed` keyed to the triangle's shape, counts and known totals.
+    fn data_seed(&self, seed: u64) -> u64 {
+        let cohorts = std::iter::once(self.counts.len() as f64);
+        let values = self.counts.iter().flatten().chain(&self.known_totals);
+        data_seed(
+            seed,
+            cohorts.chain(values.map(|n| n.map_or(f64::NAN, |n| n as f64))),
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -308,104 +321,110 @@ pub fn fit_runoff(
         .collect::<Vec<_>>();
     // Each chain owns its stream, so how rayon schedules chains cannot change
     // a draw, and the first failing chain in chain order is the one reported.
-    let chains = run_chains(config.chains, config.seed, FIT_SEED_DOMAIN, |_, _, rng| {
-        let mut p = dirichlet(&config.alpha, rng)?;
-        let warmup = if exact { 0 } else { config.warmup };
-        let mut retained = Vec::with_capacity(config.draws);
-        for iteration in 0..warmup + config.draws {
-            let mut exact_hazards = Vec::new();
-            if let Some(params) = &hazards {
-                let mut rest = 1.0;
-                for (lag, (a, b)) in params.iter().enumerate() {
-                    let q = beta_draw(*a, *b, rng)?;
-                    exact_hazards.push(q);
-                    p[lag] = rest * q;
-                    rest *= 1.0 - q;
+    let chains = run_chains(
+        config.chains,
+        triangle.data_seed(config.seed),
+        FIT_SEED_DOMAIN,
+        |_, _, rng| {
+            let mut p = dirichlet(&config.alpha, rng)?;
+            let warmup = if exact { 0 } else { config.warmup };
+            let mut retained = Vec::with_capacity(config.draws);
+            for iteration in 0..warmup + config.draws {
+                let mut exact_hazards = Vec::new();
+                if let Some(params) = &hazards {
+                    let mut rest = 1.0;
+                    for (lag, (a, b)) in params.iter().enumerate() {
+                        let q = beta_draw(*a, *b, rng)?;
+                        exact_hazards.push(q);
+                        p[lag] = rest * q;
+                        rest *= 1.0 - q;
+                    }
+                    p[categories - 1] = rest;
                 }
-                p[categories - 1] = rest;
-            }
-            let mut counts = Vec::with_capacity(triangle.counts.len());
-            let mut totals = Vec::with_capacity(triangle.counts.len());
-            let mut intensities = Vec::with_capacity(triangle.counts.len());
-            for (i, row) in triangle.counts.iter().enumerate() {
-                let mut full = row.iter().map(|v| v.unwrap_or(0)).collect::<Vec<_>>();
-                if let Some(total) = triangle.known_totals[i] {
-                    let mut remaining = total - observed_sums[i];
-                    for lag in 0..categories {
-                        if row[lag].is_none() {
-                            if lag + 1 == categories {
-                                full[lag] = remaining;
-                            } else {
-                                let q = if exact {
-                                    exact_hazards[lag]
+                let mut counts = Vec::with_capacity(triangle.counts.len());
+                let mut totals = Vec::with_capacity(triangle.counts.len());
+                let mut intensities = Vec::with_capacity(triangle.counts.len());
+                for (i, row) in triangle.counts.iter().enumerate() {
+                    let mut full = row.iter().map(|v| v.unwrap_or(0)).collect::<Vec<_>>();
+                    if let Some(total) = triangle.known_totals[i] {
+                        let mut remaining = total - observed_sums[i];
+                        for lag in 0..categories {
+                            if row[lag].is_none() {
+                                if lag + 1 == categories {
+                                    full[lag] = remaining;
                                 } else {
-                                    let mass: f64 = p[lag..].iter().sum();
-                                    if mass == 0.0 && remaining > 0 {
-                                        return Err(numerical("unobserved lag probability underflow; use less extreme priors"));
-                                    }
-                                    if mass == 0.0 {
-                                        0.0
+                                    let q = if exact {
+                                        exact_hazards[lag]
                                     } else {
-                                        p[lag] / mass
-                                    }
-                                };
-                                full[lag] = binomial(remaining, q, rng)?;
+                                        let mass: f64 = p[lag..].iter().sum();
+                                        if mass == 0.0 && remaining > 0 {
+                                            return Err(numerical("unobserved lag probability underflow; use less extreme priors"));
+                                        }
+                                        if mass == 0.0 {
+                                            0.0
+                                        } else {
+                                            p[lag] / mass
+                                        }
+                                    };
+                                    full[lag] = binomial(remaining, q, rng)?;
+                                }
+                                remaining -= full[lag];
                             }
-                            remaining -= full[lag];
+                        }
+                        intensities.push(None);
+                    } else {
+                        // Marginal lambda conditional on observed cells, then regenerate
+                        // missing counts. This blocked update avoids conditioning lambda
+                        // on stale latent counts from an immature cohort.
+                        let exposure: f64 =
+                            row.iter().zip(&p).filter_map(|(n, p)| n.map(|_| p)).sum();
+                        let intensity = Gamma::new(
+                            config.total_shape + observed_sums[i] as f64,
+                            1.0 / (config.total_rate + exposure),
+                        )
+                        .map_err(|e| numerical(e.to_string()))?
+                        .sample(rng);
+                        if !intensity.is_finite() {
+                            return Err(numerical("nonfinite ultimate intensity draw"));
+                        }
+                        for lag in 0..categories {
+                            if row[lag].is_none() {
+                                full[lag] = poisson(intensity * p[lag], rng)?;
+                            }
+                        }
+                        intensities.push(Some(intensity));
+                    }
+                    let total = full
+                        .iter()
+                        .try_fold(0_u64, |sum, n| sum.checked_add(*n))
+                        .ok_or_else(|| numerical("ultimate count overflow"))?;
+                    if total > MAX_EXACT_COUNT {
+                        return Err(numerical("ultimate count exceeds 2**53 - 1"));
+                    }
+                    totals.push(total);
+                    counts.push(full);
+                }
+                if !exact {
+                    let mut posterior_alpha = config.alpha.clone();
+                    for row in &counts {
+                        for (a, n) in posterior_alpha.iter_mut().zip(row) {
+                            *a += *n as f64;
                         }
                     }
-                    intensities.push(None);
-                } else {
-                    // Marginal lambda conditional on observed cells, then regenerate
-                    // missing counts. This blocked update avoids conditioning lambda
-                    // on stale latent counts from an immature cohort.
-                    let exposure: f64 = row.iter().zip(&p).filter_map(|(n, p)| n.map(|_| p)).sum();
-                    let intensity = Gamma::new(
-                        config.total_shape + observed_sums[i] as f64,
-                        1.0 / (config.total_rate + exposure),
-                    )
-                    .map_err(|e| numerical(e.to_string()))?
-                    .sample(rng);
-                    if !intensity.is_finite() {
-                        return Err(numerical("nonfinite ultimate intensity draw"));
-                    }
-                    for lag in 0..categories {
-                        if row[lag].is_none() {
-                            full[lag] = poisson(intensity * p[lag], rng)?;
-                        }
-                    }
-                    intensities.push(Some(intensity));
+                    p = dirichlet(&posterior_alpha, rng)?;
                 }
-                let total = full
-                    .iter()
-                    .try_fold(0_u64, |sum, n| sum.checked_add(*n))
-                    .ok_or_else(|| numerical("ultimate count overflow"))?;
-                if total > MAX_EXACT_COUNT {
-                    return Err(numerical("ultimate count exceeds 2**53 - 1"));
+                if iteration >= warmup {
+                    retained.push(RunoffDraw {
+                        lag_probabilities: p.clone(),
+                        counts,
+                        totals,
+                        intensities,
+                    });
                 }
-                totals.push(total);
-                counts.push(full);
             }
-            if !exact {
-                let mut posterior_alpha = config.alpha.clone();
-                for row in &counts {
-                    for (a, n) in posterior_alpha.iter_mut().zip(row) {
-                        *a += *n as f64;
-                    }
-                }
-                p = dirichlet(&posterior_alpha, rng)?;
-            }
-            if iteration >= warmup {
-                retained.push(RunoffDraw {
-                    lag_probabilities: p.clone(),
-                    counts,
-                    totals,
-                    intensities,
-                });
-            }
-        }
-        Ok::<_, RunoffError>(retained)
-    })?;
+            Ok::<_, RunoffError>(retained)
+        },
+    )?;
     Ok(RunoffPosterior {
         triangle: triangle.clone(),
         chains,
@@ -542,6 +561,25 @@ mod tests {
     }
 
     #[test]
+    fn triangles_of_other_shapes_have_other_streams() {
+        // Both hold 2, 1, 3 and three unknowns, read row by row.
+        let two = PaymentTriangle {
+            counts: vec![vec![Some(2), Some(1)], vec![Some(3), None]],
+            origins: vec![0, 1],
+            valuation: 1,
+            known_totals: vec![None, None],
+        };
+        let one = PaymentTriangle {
+            counts: vec![vec![Some(2), Some(1), Some(3), None, None]],
+            origins: vec![0],
+            valuation: 2,
+            known_totals: vec![None],
+        };
+        assert!(two.validate(2).is_ok() && one.validate(5).is_ok());
+        assert_ne!(two.data_seed(42), one.data_seed(42));
+    }
+
+    #[test]
     fn complete_triangle_matches_dirichlet_moments() {
         let triangle = PaymentTriangle {
             counts: vec![
@@ -646,7 +684,7 @@ mod tests {
         cfg.draws = 1;
         let fit = fit_runoff(&triangle, &cfg).unwrap();
         for (chain, draws) in fit.chains.iter().enumerate() {
-            let seed = chain_seed(cfg.seed, chain, FIT_SEED_DOMAIN);
+            let seed = chain_seed(triangle.data_seed(cfg.seed), chain, FIT_SEED_DOMAIN);
             assert_eq!(
                 draws[0].lag_probabilities,
                 first_exact_draw(&triangle, &cfg.alpha, seed)

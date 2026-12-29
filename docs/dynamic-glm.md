@@ -152,8 +152,7 @@ A fit is written as version 2 of the artifact, which records whether the fit had
 exposure and which releases up to 0.16.0 cannot load. Version 1 artifacts still load,
 and are saved again as version 1. They do not say whether the fit had exposure, so a
 Poisson or negative binomial fit loaded from one raises when you forecast without
-`exposure`. Pass the future exposure, or all ones if the fit had none: with the same
-seed, ones give the draws that 0.16.0 gave without `exposure`.
+`exposure`. Pass the future exposure, or all ones if the fit had none.
 
 `to_arviz()` exports named posterior draws and observations. These artifacts resume
 forecasting; they do not resume an ESS chain.

@@ -31,10 +31,11 @@ use crate::forecast_common::{
     check_forecast_size, invalid_config, numerical, overdispersed_positive, path_means,
     path_quantiles, require_finite_observations, run_gibbs_chains, simulate_draws,
     slice_sample_positive, split_paths, standard_normal, validate_positive_variance,
-    BayesianForecastError, ForecastQuantile, GibbsSchedule, InverseGammaPrior,
+    BayesianForecastError, DrawValues, ForecastQuantile, GibbsSchedule, InverseGammaPrior,
     TREND_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN, TREND_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
+use crate::seeding::data_seed;
 use rand_chacha::ChaCha8Rng;
 
 const SYMMETRY_TOLERANCE: f64 = 1e-10;
@@ -89,6 +90,18 @@ pub struct LocalLinearTrendPosteriorDraw {
     pub observation_variance: f64,
     pub terminal_level: f64,
     pub terminal_slope: f64,
+}
+
+impl DrawValues for LocalLinearTrendPosteriorDraw {
+    fn values(&self) -> Vec<f64> {
+        vec![
+            self.level_variance,
+            self.slope_variance,
+            self.observation_variance,
+            self.terminal_level,
+            self.terminal_slope,
+        ]
+    }
 }
 
 /// Joint posterior draws indexed as `[chain][draw]`.
@@ -281,7 +294,7 @@ pub fn fit_bayesian_local_linear_trend(
     ];
     let chains = run_gibbs_chains(
         &schedule,
-        config.seed,
+        data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             Ok::<_, BayesianForecastError>(

@@ -16,8 +16,6 @@ STEPS = 5
 
 
 def series():
-    # The values pinned below were generated on unmodified main from this
-    # series, with these models and sampler settings.
     rng = np.random.default_rng(0)
     return np.cumsum(rng.normal(size=30)) + 10
 
@@ -150,29 +148,28 @@ def test_fits_with_one_posterior_but_different_seeds_forecast_with_different_noi
         np.testing.assert_array_equal(draws(other.forecast(STEPS, seed=5)), draws(fit.forecast(STEPS, seed=5)))
 
 
-def test_explicit_seeds_reproduce_the_draws_of_0_16_0():
-    # Generated on unmodified main (0.16.0) from fits with seed 7:
-    # `forecast(5, seed=1234)` and `forecast(5)`, whose seed was then 43. Each
-    # entry is the first and last path, and the sum and sum of squares of the
-    # whole (chain, draw, step) array. These two models' samplers have not
-    # changed since; the other state-space samplers have, and their posterior
-    # draws with them.
+def test_a_seeded_forecast_draws_the_pinned_values():
+    # `forecast(5, seed=1234)` and `forecast(5, seed=43)` of fits with seed 7,
+    # recorded for the release that keys streams to the data. Each entry is
+    # the first and last path, and the sum and sum of squares of the whole
+    # (chain, draw, step) array. A failure means that a release would change
+    # every user's seeded draws: do that only on purpose, and say so.
     y = series()
     pinned = {
         "ar": (autoregression().fit(y, chains=2, draws=20, seed=7), {
-            1234: ([5.862853728901711, 4.695736091361868, 5.33824987138083, 6.1512315229692724, 6.8748621624389985],
-                   [7.388665322820059, 7.701204870008072, 8.531722540550998, 9.017949487781092, 8.513349172998417],
-                   1392.2430583262822, 10310.490496488714),
-            43: ([6.892016211437379, 8.165381568399855, 8.459536077298674, 9.247011165760517, 9.294057887922019],
-                 [6.7575401171742335, 6.443333863241226, 5.876775202097862, 5.480815958877119, 4.926419452304839],
-                 1415.901066059164, 10656.754194058922)}),
+            1234: ([6.619862188178883, 6.976404117215083, 7.107392590186429, 7.602619925993597, 8.814271067278355],
+                   [6.5744366116594595, 7.07044665128197, 7.282374477744787, 7.239392638020017, 7.801167193299954],
+                   1267.419793549921, 8419.08221257972),
+            43: ([6.753547241299704, 7.384194975401959, 8.567075661079537, 9.854244481103509, 9.71467463277105],
+                 [6.556234005262123, 7.412821594842426, 6.445177804914387, 5.307076252825335, 4.405586899786699],
+                 1425.214209294752, 10531.892957510863)}),
         "trend": (local_linear_trend().fit(y, seed=7, **SMALL), {
-            1234: ([4.977723416967556, 5.182318574955954, 5.528092349771971, 4.476277617228116, 4.076280156628227],
-                   [6.24752304011496, 5.6880094846871865, 4.418592332990955, 3.31334686318245, 4.01638547735882],
-                   1154.977645246584, 7249.784248300617),
-            43: ([5.241657596302985, 5.311714276429204, 4.718097097159583, 4.166579621175071, 3.834844232853778],
-                 [4.797947332636094, 4.306701779656284, 5.1426129321015335, 5.413546285807597, 5.614420202165787],
-                 1158.7441075467, 7555.124961420164)}),
+            1234: ([5.316861107728287, 4.9114637427422245, 5.61695984859489, 5.32297707230949, 4.0772356950698905],
+                   [6.279992046600618, 5.654923834667202, 5.160334419905137, 4.491024563586009, 4.044774103383147],
+                   1075.7774220762103, 6258.984763469303),
+            43: ([4.124907203540164, 3.6014544631738845, 5.326665293637464, 3.17283047995455, 3.145974564417899],
+                 [6.2588864580898536, 5.524319656432551, 4.6262181681662895, 4.49265564940673, 4.228369647537063],
+                 1085.670256510442, 6424.175973726029)}),
     }
     for name, (fit, by_seed) in pinned.items():
         for seed, (first, last, total, squares) in by_seed.items():

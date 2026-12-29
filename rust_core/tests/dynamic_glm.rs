@@ -452,24 +452,17 @@ fn version_one_artifacts_load_but_do_not_guess_the_exposure() {
     let error = old.forecast(2, None, None, 3).unwrap_err().to_string();
     assert!(error.contains("does not record"), "{error}");
     assert!(error.contains("all ones if it had none"), "{error}");
-    let exposure = vec![vec![1e4; 2], vec![5e3; 2]];
-    let forecast = old.forecast(2, None, Some(&exposure), 3).unwrap();
-    // The first draw 0.16.0 made from the same document, exposure and seed.
-    assert_eq!(
-        forecast.observation_paths[0][0],
-        [[17., 23.], [10., 9.]],
-        "a loaded 0.16.0 fit keeps its forecast"
-    );
-    // Ones stand in for no exposure: these are the means 0.16.0 gave without it.
-    let ones = vec![vec![1.; 2]; 2];
-    let unit = old.forecast(2, None, Some(&ones), 3).unwrap();
-    let expected = [
-        [0.0018736250652071167, 0.001980699869757977],
-        [0.002700771872242628, 0.0026200102971283357],
-    ];
-    for (actual, expected) in unit.mean_paths[0][0].iter().zip(expected) {
-        for (a, b) in actual.iter().zip(expected) {
-            assert!((a / b - 1.).abs() < 1e-12, "{a} {b}");
+    // The fitted counts of about 20 and 10 at these exposures put the rate per
+    // unit of exposure near 0.002. Ones stand in for a fit that had none.
+    for exposure in [vec![vec![1e4; 2], vec![5e3; 2]], vec![vec![1.; 2]; 2]] {
+        let forecast = old.forecast(2, None, Some(&exposure), 3).unwrap();
+        for draw in forecast.mean_paths.iter().flatten() {
+            for (mean, exposure) in draw.iter().flatten().zip(exposure.iter().flatten()) {
+                assert!(
+                    (0.001..0.006).contains(&(mean / exposure)),
+                    "{mean} {exposure}"
+                );
+            }
         }
     }
     // Written back as it was, so 0.16.0 still loads it.
