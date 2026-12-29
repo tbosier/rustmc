@@ -210,12 +210,13 @@ versioning while the public API is stabilized.
   stream, and in a saved fit. Limits and consequences:
   - Names are compared only when both matrices have them. An array on either side is
     accepted as before, and columns labeled 0, 1, ... count as unnamed.
-  - Fitting to a DataFrame with two matrix columns of the same name raises.
+  - Fitting to a DataFrame with two matrix columns of the same name raises. Names are
+    compared as text, so the labels `1` and `"1"` are the same name.
   - `bind()`, `sample()` and `sample_batch()` still take a new dataset with its columns in
     another order. Its coefficients are then in that order, and its fit is checked
     against it.
   - A fit with column names is saved as version 5 of the `rustmc.graph-fit` artifact,
-    which 0.16.0 and earlier cannot load. A fit without them is still saved as version 4.
+    which 0.16.0 and earlier cannot load. A fit without them is saved as before.
     A fit saved by an earlier version has no names, so its predictions are not checked.
 
 ### Breaking changes

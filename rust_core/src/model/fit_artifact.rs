@@ -6,12 +6,14 @@
 //! `sigmoid(40)` rounds to one). Version 3 also stores each transition's
 //! energy and, for NUTS, the maximum tree depth the chains ran with, from
 //! which E-BFMI and tree-depth saturation are computed. Version 4 also stores
-//! why each NUTS transition's tree stopped. All four load. Saving writes
-//! version 4, except for a fit with less to store, which is written as the
+//! why each NUTS transition's tree stopped. Version 5 also stores the column
+//! names of the training matrices that have them. All five load. Saving writes
+//! version 5, except for a fit with less to store, which is written as the
 //! newest version that holds all of it so that older readers can still load
-//! it: version 3 for a NUTS fit without termination reasons (one loaded from
-//! a version 3 artifact), and version 2 for a fit with no energies (one
-//! loaded from a version 1 or 2 artifact).
+//! it: version 4 for a fit without column names, version 3 for a NUTS fit
+//! without termination reasons (one loaded from a version 3 artifact), and
+//! version 2 for a fit with no energies (one loaded from a version 1 or 2
+//! artifact).
 use crate::autodiff::Evaluator;
 use crate::data::{DataBinding, DataInputs, MatrixBinding};
 use crate::graph::{Graph, ParamTransform};
@@ -25,8 +27,7 @@ use super::*;
 
 const FORMAT: &str = "rustmc.graph-fit";
 const VERSION: u32 = 5;
-/// What a fit with no matrix column names is saved as, so that releases older
-/// than version 5 can still load it.
+/// What a fit without matrix column names is saved as.
 const VERSION_WITHOUT_COLUMNS: u32 = 4;
 /// What a NUTS fit without termination reasons is saved as.
 const VERSION_WITHOUT_TERMINATION: u32 = 3;
@@ -498,7 +499,7 @@ fn validate_posterior(
         .any(|transform| !matches!(transform, ParamTransform::Identity));
     if version >= 2 && transformed && posterior.unconstrained_samples.is_none() {
         return Err(invalid(
-            "versions 2 and 3 require unconstrained posterior positions for transformed parameters",
+            "version 2 and later require unconstrained posterior positions for transformed parameters",
         ));
     }
     if let Some(positions) = &posterior.unconstrained_samples {
@@ -620,7 +621,7 @@ fn validate_energy_telemetry(posterior: &Posterior, version: u32) -> ModelResult
     }
     if !all().all(|transition| transition.energy.is_some_and(f64::is_finite)) {
         return Err(invalid(
-            "version 3 requires a finite energy for every transition",
+            "version 3 and later require a finite energy for every transition",
         ));
     }
     let nuts = all().all(|transition| transition.tree_depth.is_some());
@@ -683,7 +684,7 @@ fn validate_terminations(
     }
     if all().any(|transition| transition.termination.is_some() != transition.tree_depth.is_some()) {
         return Err(invalid(
-            "version 4 stores a termination reason for every NUTS transition and none for HMC",
+            "version 4 and later store a termination reason for every NUTS transition and none for HMC",
         ));
     }
     let impossible = all().any(|transition| match transition.termination {

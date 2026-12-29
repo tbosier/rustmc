@@ -160,8 +160,8 @@ flagged divergent, or an exhausted depth on a tree below the limit or with fewer
 than `2^depth - 1` leapfrog steps.
 
 Version 5 adds the column names of matrices that were given as DataFrames, so that a
-restored fit still checks the columns it predicts from. A fit without any is saved as
-version 4, which 0.15.0 and later can load. Fits restored from versions 1 to 4 have no
-names, and their predictions accept the columns in any order. An artifact before version 5 that
-carries names is refused, and so is a version 5 artifact without any, or with repeated
-names or a number of names other than the matrix's width.
+restored fit still checks the columns it predicts from. A fit without any is saved as it
+was before, in version 4 or the older one its telemetry allows. Fits restored from
+versions 1 to 4 have no names, and their predictions accept the columns in any order. An
+artifact before version 5 that carries names is refused, and so is a version 5 artifact
+without any, or with repeated names or a number of names other than the matrix's width.

@@ -64,7 +64,7 @@ pub struct MatrixBinding {
 impl MatrixBinding {
     /// Refuse names that could not be compared with another matrix's: too few
     /// or too many, or repeated, which would hide a swap of the two columns.
-    pub(crate) fn check_columns(&self, key: &str) -> Result<(), BindError> {
+    fn check_columns(&self, key: &str) -> Result<(), BindError> {
         let Some(names) = &self.columns else {
             return Ok(());
         };
@@ -582,15 +582,17 @@ impl DataBinding {
 
     /// Name the columns of the matrices in `columns`, by data key. Every other
     /// matrix is left without names, and a key that is no matrix of this
-    /// binding is ignored.
+    /// binding is ignored. An error leaves the binding as it was.
     pub fn set_matrix_columns(
         &mut self,
         columns: &HashMap<String, Arc<[String]>>,
     ) -> Result<(), BindError> {
-        for (slot, matrix) in self.schema.matrices.iter().zip(&mut self.matrices) {
+        let mut matrices = self.matrices.clone();
+        for (slot, matrix) in self.schema.matrices.iter().zip(&mut matrices) {
             matrix.columns = columns.get(&slot.key).cloned();
             matrix.check_columns(&slot.key)?;
         }
+        self.matrices = matrices;
         Ok(())
     }
 

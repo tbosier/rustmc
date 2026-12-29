@@ -85,11 +85,12 @@ fn a_prediction_matrix_must_have_the_training_columns_in_order() {
             "{error}"
         );
         let error = predict(fit, Some(&["temp", "temp"])).unwrap_err();
-        assert!(error.contains("must be unique to be checked"), "{error}");
+        assert!(error.contains("must match training order"), "{error}");
     }
     let unnamed = fit(SamplerType::Nuts, None);
-    predict(&unnamed, TRAINED).unwrap();
-    predict(&unnamed, REVERSED).unwrap();
+    for given in [TRAINED, REVERSED, Some(&["temp", "temp"]), Some(&["temp"])] {
+        predict(&unnamed, given).unwrap();
+    }
 }
 
 #[test]
@@ -115,6 +116,8 @@ fn a_binding_refuses_names_that_cannot_be_compared() {
         let named = HashMap::from([("X".to_string(), names(columns))]);
         let error: BindError = binding.set_matrix_columns(&named).unwrap_err();
         assert!(error.to_string().contains(message), "{error}");
+        // A binding that kept them could be fitted and saved, but not loaded.
+        assert!(binding.matrix_columns().is_empty());
     }
     let mut binding = DataBinding::from_graph(&graph).unwrap();
     assert!(binding.matrix_columns().is_empty());

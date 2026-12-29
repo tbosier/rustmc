@@ -72,25 +72,29 @@ pub(crate) fn parse_data_dict(
 
 /// The column labels of a pandas or polars DataFrame, as text, or `None` for
 /// any other value. Neither library is imported: a DataFrame is a value with
-/// `columns` and `to_numpy`.
+/// `columns`, `dtypes` and `to_numpy`. An xarray `DataArray` has no `dtypes`,
+/// but has `columns` when a dimension is called that.
 ///
 /// Labels 0, 1, ... are positions rather than names, whether pandas numbered
 /// the columns by default or someone else did, so they count as none. Text,
-/// because a missing label (NaN) does not equal itself.
+/// because a missing label (NaN) does not equal itself. The text also tells
+/// 0 from `False` and from a NumPy time offset, which are integers equal to it.
 fn column_names(value: &Bound<'_, PyAny>) -> PyResult<Option<Arc<[String]>>> {
-    if !(value.hasattr("columns")? && value.hasattr("to_numpy")?) {
-        return Ok(None);
+    for attribute in ["columns", "dtypes", "to_numpy"] {
+        if !value.hasattr(attribute)? {
+            return Ok(None);
+        }
     }
     let integer_type = value.py().import("numpy")?.getattr("integer")?;
     let mut names = Vec::new();
     let mut positions = true;
     for (position, label) in value.getattr("columns")?.try_iter()?.enumerate() {
         let label = label?;
+        let name = label.str()?.to_string_lossy().into_owned();
         positions = positions
             && (label.is_instance_of::<PyInt>() || label.is_instance(&integer_type)?)
-            && !label.is_instance_of::<PyBool>()
-            && label.eq(position)?;
-        names.push(label.str()?.to_string_lossy().into_owned());
+            && name == position.to_string();
+        names.push(name);
     }
     Ok((!positions).then(|| names.into()))
 }

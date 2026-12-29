@@ -38,7 +38,9 @@ datasets against one model. Neither format checkpoints sampler state.
 
 `MatrixBinding::columns` optionally names a matrix's columns. A fit keeps the names, and
 `ModelFit::predict` refuses a matrix whose names differ from the training matrix's or are
-in another order. Either one may be `None`, and then nothing is compared.
+in another order. Either one may be `None`, and then nothing is compared. A `Graph` holds
+no names, so `ModelFit::posterior_predictive` and `deterministics` rely on the one they are
+given: `ModelFit::prediction_graph` compares the names when it builds it.
 The older data-owning `CompiledModelArtifact` format and its
 `rustmc_core::compiled_model` module have been removed, so `rustmc.graph-model` is
 the only compiled-model artifact.

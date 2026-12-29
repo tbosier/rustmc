@@ -640,8 +640,8 @@ polars DataFrame, the fit keeps its column names, in memory and when saved. `pre
 whose columns have other names or another order, and show both lists. They never reorder;
 select the training columns yourself, as in `future[["price", "temp"]]`.
 
-- Names are compared only when both matrices have them. If either one is an array, the
-  columns are used in the order given and nothing is checked.
+- Names are compared, as text, only when both matrices have them. If either one is an
+  array, the columns are used in the order given and nothing is checked.
 - Columns labeled 0, 1, ..., as pandas labels those of an array, count as unnamed.
 - Fitting to a DataFrame with two columns of the same name raises, because a change in
   their order would not show.

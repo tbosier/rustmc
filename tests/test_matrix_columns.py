@@ -14,6 +14,8 @@ import pytest
 import rustmc
 
 FIXTURES = Path(__file__).resolve().parents[1] / "rust_core" / "tests" / "fixtures"
+# Trained on a pandas frame (price, temp) by the 0.16.0 wheel on PyPI.
+V4 = (FIXTURES / "graph_fit_v4_frame.json").read_text()
 QUICK = dict(chains=1, draws=20, warmup=50, seed=3, show_progress=False)
 rng = np.random.default_rng(6)
 PRICE, TEMP = rng.normal(size=(2, 30))
@@ -22,6 +24,8 @@ Y = PRICE - 2.0 * TEMP + 0.1 * rng.normal(size=30)
 
 class Frame:
     """The parts of a pandas or polars DataFrame that a model reads."""
+    dtypes = None
+
     def __init__(self, data):
         self.columns = list(data)
         self.data = data
@@ -162,7 +166,12 @@ def test_names_on_one_side_only_are_accepted():
     unnamed = builder().compile().sample({"X": np.column_stack([PRICE, TEMP]), "y": Y}, **QUICK)
     np.testing.assert_array_equal(
         named.predict({"X": np.eye(2)})["obs"], unnamed.predict(future())["obs"])
-    unnamed.predict(future(order=REVERSED))
+    # Nor are the names of the one side held to any rule: nothing reads them.
+    for fit in [unnamed, rustmc.FitResult.from_json(V4)]:
+        for given in [future(order=REVERSED)["X"], Labeled(["price", "price"], [1, 0], [0, 1]),
+                      Labeled(["price"], [1, 0], [0, 1])]:
+            for call in [fit.predict, fit.posterior_predictive, fit.deterministics]:
+                call(data={"X": given})
 
 
 def test_a_second_dataset_may_order_its_columns_its_own_way(compiled):
@@ -174,7 +183,11 @@ def test_a_second_dataset_may_order_its_columns_its_own_way(compiled):
         swapped.predict(future())
     batch = compiled.sample_batch([training(), training(order=REVERSED)], **QUICK)
     assert_checked(batch[0])
-    batch[1].predict(future(order=REVERSED))
+    bound = compiled.sample(compiled.bind(training(order=REVERSED)), **QUICK)
+    for fit in [batch[1], bound]:
+        fit.predict(future(order=REVERSED))
+        with refused(trained=REVERSED, given=("price", "temp")):
+            fit.predict(future())
     # The model a fit gives back takes another dataset in the same way.
     swapped.model.sample(training(), **QUICK).predict(future())
 
@@ -188,8 +201,11 @@ def test_positions_are_not_names():
         fit = builder().compile().sample(positions(labels), **QUICK)
         assert json.loads(fit.to_json())["version"] == 4
         fit.predict(future(order=REVERSED))
-    # Any other labels are names, booleans and shifted integers among them.
+    # Any other labels are names, booleans and shifted integers among them, and
+    # time offsets, which NumPy counts as integers equal to their positions.
+    hours = np.timedelta64(0, "h"), np.timedelta64(1, "h")
     for labels, shown in [((1, 0), ("1", "0")), ((False, True), ("False", "True")),
+                          (hours, ("0 hours", "1 hours")),
                           (("0", "1"), ("0", "1")), ((0.0, 1.0), ("0.0", "1.0"))]:
         fit = builder().compile().sample(positions(labels), **QUICK)
         with refused(trained=shown, given=("price", "temp")):
@@ -201,6 +217,20 @@ def test_pandas_default_columns_are_not_names():
     data = {"X": pd.DataFrame(np.column_stack([PRICE, TEMP])), "y": Y}
     fit = builder().compile().sample(data, **QUICK)
     fit.predict(future(order=REVERSED))
+
+
+def test_an_array_with_a_columns_attribute_is_not_a_data_frame():
+    """xarray reads a dimension or coordinate called columns as an attribute."""
+    xr = pytest.importorskip("xarray")
+    values = np.column_stack([PRICE, TEMP])
+    for design in [
+        xr.DataArray(values, dims=("columns", "feature")),
+        xr.DataArray(values, dims=("row", "columns")),
+        xr.DataArray(values, coords={"columns": 3}, dims=("row", "feature")),
+    ]:
+        fit = builder().compile().sample({"X": design, "y": Y}, **QUICK)
+        assert json.loads(fit.to_json())["version"] == 4
+        fit.predict(future())
 
 
 def test_a_missing_label_matches_itself():
@@ -217,12 +247,13 @@ def test_repeated_names_are_refused_where_they_would_be_checked():
     repeated = {"X": Labeled(labels, PRICE, TEMP), "y": Y}
     bare = builder().compile()
     trained = bare.sample(training(), **QUICK)
+    with refused(given=labels):
+        trained.predict({"X": Labeled(labels, np.ones(2), np.ones(2))})
     for call in [
         lambda: bare.bind(repeated),
         lambda: bare.sample(repeated, **QUICK),
         lambda: rustmc.sample(builder(repeated).build(), **QUICK),
         lambda: rustmc.batch_sample([(builder().build(), repeated)], **QUICK),
-        lambda: trained.predict({"X": Labeled(labels, np.ones(2), np.ones(2))}),
         lambda: rustmc.FitResult.from_json(json.dumps(with_columns({"X": labels}))),
     ]:
         with pytest.raises(ValueError, match=re.escape(
@@ -247,7 +278,7 @@ def saved():
 
 def with_columns(columns, version=5):
     """The version 4 fixture as a later version would hold it, with `columns`."""
-    artifact = json.loads((FIXTURES / "graph_fit_v4_frame.json").read_text())
+    artifact = json.loads(V4)
     artifact["version"] = version
     artifact["training"]["columns"] = columns
     return artifact
@@ -287,15 +318,13 @@ def test_a_fit_without_names_is_saved_as_before():
 
 
 def test_a_fit_saved_by_0_16_0_from_a_frame_has_no_names():
-    """The fixture was trained on a pandas frame (price, temp) by the released
-    0.16.0 wheel, which did not keep the names. There is nothing to check."""
-    text = (FIXTURES / "graph_fit_v4_frame.json").read_text()
-    fit = rustmc.FitResult.from_json(text)
-    beta = np.array([[draw[0], draw[1]] for chain in json.loads(text)["posterior"]["samples"]
+    """0.16.0 did not keep the names, so there is nothing to check."""
+    fit = rustmc.FitResult.from_json(V4)
+    beta = np.array([[draw[0], draw[1]] for chain in json.loads(V4)["posterior"]["samples"]
                      for draw in chain])
     for order in [("price", "temp"), REVERSED]:
         design = future(order=order)["X"].to_numpy()
         np.testing.assert_allclose(
             fit.predict(future(order=order), expected=True)["obs"].reshape(-1, 2),
             beta @ design.T, rtol=1e-12)
-    assert fit.to_json() == text
+    assert fit.to_json() == V4
