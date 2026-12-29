@@ -23,7 +23,7 @@ def test_composition_joint_paths_and_persistence():
     assert len(fit.diagnostics()) == len(fit.param_names) == 19
     assert all(x.shape == (2, 8) for x in fit.get_samples_2d().values())
     assert all(x.shape == (16,) for x in fit.get_samples().values())
-    assert fit.sampler_stats["sampler"] == "gibbs_ffbs_student_t"
+    assert fit.sampler_stats["sampler"] == "gibbs_collapsed_student_t"
     assert "Gamma precision" in fit.summary()
     future = np.ones((3, 2))
     paths = fit.forecast(3, exog=future, seed=5)
@@ -112,7 +112,7 @@ def test_forecast_reusing_the_fit_seed_stays_independent_of_the_terminal_state()
     model = mc.StructuralModel([C.level("a", V.fixed(q), 0., p0),
                                 C.level("b", V.fixed(q), 0., p0)], V.fixed(r))
     # One observation of the summed levels keeps the posterior exactly Gaussian,
-    # and fixed variances make every Gibbs sweep an independent FFBS draw.
+    # and fixed variances make every retained draw independent.
     fit = model.fit([1.], chains=1, draws=draws, warmup=0, seed=seed)
     terminal = fit.terminal_states[0]
     total = terminal.sum(-1)

@@ -7,9 +7,10 @@
 //! Zeros inform occurrence only;
 //! missing values inform neither component, but both retain their time position.
 //! Occurrence is static and independent of severity a priori. This factorization
-//! permits exact Beta occurrence draws and conjugate Gaussian severity FFBS/Gibbs.
+//! permits exact Beta occurrence draws beside a Gibbs sampler over the severity's
+//! two variances with the level path integrated out.
 
-use crate::bayesian_forecast::sample_levels_ffbs;
+use crate::bayesian_forecast::local_level_marginal;
 use crate::diagnostics::DiagnosticsReport;
 use crate::forecast_common::{
     check_forecast_size, checked_value_count, invalid_config, inverse_gamma_conditional, numerical,
@@ -19,6 +20,7 @@ use crate::forecast_common::{
     HURDLE_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN, HURDLE_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
     MAX_MATERIALIZED_VALUES,
 };
+use crate::marginal_filter::{slice_sweep, state_stream, VariancePrior};
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Beta, Distribution};
@@ -217,6 +219,15 @@ pub fn fit_hurdle_lognormal(
         .map(|y| if *y > 0.0 { y.ln() } else { f64::NAN })
         .collect();
 
+    let slice_priors = [
+        (config.process_variance_prior, config.process_variance_upper),
+        (
+            config.observation_variance_prior,
+            config.observation_variance_upper,
+        ),
+    ]
+    .map(|(prior, upper)| Some(VariancePrior { prior, upper }));
+
     // With no positive amounts the severity posterior equals its prior.
     // Direct independent draws avoid an uninformative augmented Gibbs chain.
     let chains = if positive_count == 0 {
@@ -259,7 +270,7 @@ pub fn fit_hurdle_lognormal(
             FIT_SEED_DOMAIN,
             // These are starting values, not clipped draws from either prior.
             |rng| {
-                Ok::<_, BayesianForecastError>((
+                Ok::<_, BayesianForecastError>([
                     initial_variance(
                         config.process_variance_prior,
                         config.process_variance_upper,
@@ -270,56 +281,35 @@ pub fn fit_hurdle_lognormal(
                         config.observation_variance_upper,
                         rng,
                     )?,
-                ))
+                ])
             },
-            |(q, r), rng, retain| {
-                // The severity is a scalar local level on log amounts, so it
-                // uses the scalar FFBS; the general d-dimensional one gives the
-                // same draws in distribution at about twenty times the cost.
-                let levels = sample_levels_ffbs(
-                    &log_observations,
-                    config.initial_log_level,
-                    config.initial_variance,
-                    *q,
-                    *r,
+            |variances, rng, retain| {
+                // The severity is a scalar local level on log amounts.
+                let marginal = |variances: &[f64]| {
+                    local_level_marginal(
+                        &log_observations,
+                        config.initial_log_level,
+                        config.initial_variance,
+                        variances[0],
+                        variances[1],
+                    )
+                };
+                slice_sweep(
+                    variances,
+                    &slice_priors,
+                    |variances| marginal(variances).log_likelihood,
                     rng,
                 )?;
-                let process_ss: f64 = levels
-                    .windows(2)
-                    .map(|pair| (pair[1] - pair[0]).powi(2))
-                    .sum();
-                *q = inverse_gamma(
-                    InverseGammaPrior {
-                        shape: config.process_variance_prior.shape
-                            + observations.len() as f64 / 2.0,
-                        scale: config.process_variance_prior.scale + process_ss / 2.0,
-                    },
-                    config.process_variance_upper,
-                    rng,
-                )?;
-                let observation_ss: f64 = log_observations
-                    .iter()
-                    .zip(&levels[1..])
-                    .filter(|(y, _)| y.is_finite())
-                    .map(|(y, x)| (y - x).powi(2))
-                    .sum();
-                *r = inverse_gamma(
-                    InverseGammaPrior {
-                        shape: config.observation_variance_prior.shape
-                            + positive_count as f64 / 2.0,
-                        scale: config.observation_variance_prior.scale + observation_ss / 2.0,
-                    },
-                    config.observation_variance_upper,
-                    rng,
-                )?;
+                let mut state_rng = state_stream(rng);
                 if !retain {
                     return Ok(None);
                 }
+                let [process_variance, observation_variance] = *variances;
                 Ok(Some(HurdleLogNormalDraw {
-                    payment_probability: probability_draw(&occurrence, rng)?,
-                    process_variance: *q,
-                    observation_variance: *r,
-                    terminal_log_level: *levels.last().expect("nonempty input"),
+                    payment_probability: probability_draw(&occurrence, &mut state_rng)?,
+                    process_variance,
+                    observation_variance,
+                    terminal_log_level: marginal(variances).sample_terminal(&mut state_rng)?,
                 }))
             },
         )?
@@ -837,6 +827,84 @@ mod tests {
                 actual[i]
             );
         }
+    }
+
+    /// Moments of the severity's posterior on a series with zeros and missing
+    /// steps, against quadrature over the two log variances from the model as
+    /// written. The caps lie where no mass is left, which the reference needs;
+    /// `one_positive_matches_independent_truncated_prior_importance_integral`
+    /// covers caps that bind.
+    #[test]
+    fn severity_draws_match_the_exact_posterior() {
+        use crate::exact_reference::TermVariance::{Fixed, Inferred};
+        use crate::exact_reference::{
+            assert_matches, exact_posterior, seed_offset, Axis, Linear, LinearGaussianModel,
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(1511);
+        let steps = 24;
+        let mut level = 1.5;
+        let mut observations = Vec::with_capacity(steps);
+        for t in 0..steps {
+            level += standard_normal(&mut rng) * 0.7;
+            let amount = (level + standard_normal(&mut rng) * 0.35).exp();
+            observations.push(if t % 5 == 3 { 0. } else { amount });
+        }
+        observations[6] = f64::NAN;
+        observations[steps - 1] = 0.;
+        let mut cfg = config();
+        cfg.process_variance_prior = InverseGammaPrior::new(3., 0.4).unwrap();
+        cfg.observation_variance_prior = InverseGammaPrior::new(4., 1.2).unwrap();
+        cfg.process_variance_upper = 1e6;
+        cfg.observation_variance_upper = 1e6;
+        cfg.num_chains = 4;
+        cfg.num_warmup = 1000;
+        cfg.num_draws = 25_000;
+        cfg.seed = 1512 + seed_offset();
+
+        // Terms: the initial level, one innovation and one error per step.
+        let mut terms = vec![Fixed(cfg.initial_variance)];
+        terms.extend((0..steps).map(|_| Inferred(0)));
+        terms.extend((0..steps).map(|_| Inferred(1)));
+        let count = terms.len();
+        let mut state = Linear {
+            constant: cfg.initial_log_level,
+            ..Linear::term(0, count)
+        };
+        let mut observed = Vec::new();
+        for (t, &amount) in observations.iter().enumerate() {
+            state = state.plus(&Linear::term(1 + t, count));
+            if amount > 0. {
+                let error = Linear::term(1 + steps + t, count);
+                observed.push((state.plus(&error), amount.ln()));
+            }
+        }
+        let model = LinearGaussianModel {
+            terms,
+            observed,
+            latents: vec![state],
+        };
+        let priors = [cfg.process_variance_prior, cfg.observation_variance_prior];
+        let axis = Axis {
+            low: -6.0,
+            high: 4.0,
+            points: 101,
+        };
+        let exact = exact_posterior(&model, &priors, &[axis, axis]);
+        let fit = fit_hurdle_lognormal(&observations, &cfg).unwrap();
+        let draws = |name: &str, pick: &dyn Fn(&HurdleLogNormalDraw) -> f64| {
+            let chains = fit
+                .chains
+                .iter()
+                .map(|chain| chain.iter().map(pick).collect())
+                .collect();
+            (name.to_string(), chains)
+        };
+        let all = vec![
+            draws("process_variance", &|d| d.process_variance),
+            draws("observation_variance", &|d| d.observation_variance),
+            draws("terminal_log_level", &|d| d.terminal_log_level),
+        ];
+        assert_matches(&all, &exact, &priors);
     }
 
     #[test]

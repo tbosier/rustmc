@@ -27,6 +27,43 @@ versioning while the public API is stabilized.
   the whole request. It is now a count of zero. The counts come from the sampler that
   graph models already use, and requests that succeeded before keep the same seeded
   draws.
+- The forecasting samplers for Gaussian state-space models mix their variances. Every one
+  but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
+  variance given a sampled state path, which nearly determines it, so chains barely moved
+  and variance estimates and forecast intervals depended on the seed. They now update each
+  variance by a slice step with the states integrated out by a Kalman filter. In
+  `benchmarks/state_variance_mixing.py` (ten settings per model, 4 chains of 500 draws)
+  the worst R-hat of a state variance fell from 2.62 to 1.017, and the smallest bulk ESS
+  rose from 5 to 301 of 2000 draws. This covers `BayesianLocalLevel`,
+  `BayesianSeasonalLocalLevel`, any of the three models with `exog`,
+  `BayesianHurdleLogNormal` and `StructuralModel` with Gaussian or Student-t errors. **Only
+  the trends and the seasonal model used to warn about this, so refit any model listed here
+  whose fit reported a high R-hat or low ESS.** Consequences:
+  - Seeded draws change for all of these fits except a hurdle fit without a positive
+    amount, so `seed=43` does not reproduce their forecasts from 0.16.0.
+  - No new fit carries a `known_limitation` record. A `StructuralFit` saved by an earlier
+    version with an inferred variance now always does, saying to refit it, and keeps its
+    old sampler name. New artifacts record which sampler ran, so builds before this one
+    refuse them. Rust struct literals of `StructuralPosterior` need the new
+    `states_integrated_out` field.
+  - `sampler_stats["sampler"]` names the new samplers:
+    `"Gibbs over variances with states integrated out (slice steps)"`, the same with
+    `"states and coefficients"` for `exog` fits, `"gibbs_collapsed_structural"`,
+    `"gibbs_collapsed_student_t"` and `"gibbs_collapsed_hurdle_lognormal"`.
+  - Time per draw changes. On series of 400 points, against the old samplers, a structural
+    fit with a level and two harmonics took about 6 times as long, a local level or hurdle
+    fit 4 to 5 times (still under 0.05 s), trends 1.7 to 3.1 times, a drifting coefficient
+    1.4 times, and a local level with `exog` 0.7 times
+    (`benchmarks/results/2026-12-28-state-variance-mixing-timing.txt`). The smallest bulk
+    ESS rose at least 50 times in every one.
+  - A hurdle fit whose data push a variance against its cap no longer stops with a
+    "rejection exhausted" error; its draws pile up below the cap.
+- `fit_batch` no longer refuses ordinary long or seasonal series that `fit` accepts. Its
+  size guard charged each cell for a state path that no sampler keeps, so a weekly
+  seasonal model with 300 observations was over the limit. It still counts every chain's
+  working memory where `fit` counts one, so with 4 chains a period above about 1,750 is
+  refused only in a batch. `fit` itself also accepts
+  longer histories than it did, for the same reason.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
@@ -67,7 +104,7 @@ versioning while the public API is stabilized.
   same at `theta` and `-theta`. The filter loses precision when the variances are
   roughly 27 or more orders of magnitude below the initial ones and part of the state is
   never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
-  `observation_noise="iid"` gives the same seeded draws as before. In `benchmarks/state_variance_mixing.py`, simulated with
+  `observation_noise="iid"` is the model as it was. In `benchmarks/state_variance_mixing.py`, simulated with
   `theta` 0.4, the worst R-hat over the ten settings was 1.000 to 1.009 for every
   parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
   and the observation variance mixed slower (bulk ESS 148 to 497 of 2000 draws, R-hat
@@ -206,8 +243,9 @@ forecast noise unless the caller passed a seed.
   `DynamicGLMFit` now defaults to `seed=None`, which uses the new
   `default_forecast_seed` of the fit, derived from the seed the fit was sampled with
   by `rustmc_core::seeding::default_forecast_seed`. Forecasting one fit twice still
-  gives identical draws. An explicit seed draws exactly what it drew in 0.16.0, so
-  pass `seed=43` to reproduce a forecast made then without one.
+  gives identical draws. An explicit seed draws what it drew in 0.16.0 from a fit whose
+  own draws have not changed, so pass `seed=43` to reproduce a forecast made then
+  without one.
 - `ForecastBatchFit.forecast()` without a seed forecasts each cell with that cell's
   own `default_forecast_seed`, so `batch.forecast(steps)[id]` equals
   `batch[id].forecast(steps)`. It used `forecast_cell_seed(43, id, "forecast")`. With
