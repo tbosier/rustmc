@@ -29,20 +29,39 @@ versioning while the public API is stabilized.
   `seed=42`, and streams were keyed by the seed alone, so two unrelated series fitted
   with default or equal seeds got nearly the same random draws: in
   `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
-  forecasting models, and predictions from separate graph models at 0.97. **Any total,
-  difference or probability computed across separately fitted series was affected**: in
-  those ten cases a total's standard deviation was too large and a difference's too
-  small. Forecasts of one series on its own were not affected, nor were cells of
-  `fit_batch` with different IDs, which already had their own seeds. A fit's stream is now
-  keyed to its observations too, and a forecast's or prediction's to the posterior it is made from. This covers
-  every forecasting model, `DirichletMultinomialRunoff`, `FitResult.predict()`,
-  `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` predictions and
+  forecasting models, and predictions from separate graph models at 0.97. Posterior draws
+  of separate graph models could move together too: draws of a normal mean given two
+  observations correlated at 1.0 between datasets with Pathfinder or `init="pathfinder"`.
+  HMC draws moved together less. NUTS draws from random starts did so in that model, with
+  correlations up to 0.29, but not measurably in a regression, a hierarchical model or a
+  Poisson model. **Any total, difference or probability computed across separately fitted
+  series was affected**: in those cases a total's standard deviation was too large and a
+  difference's too small. Forecasts of one series on its own were not affected, nor were
+  cells of `fit_batch` with different IDs or the posterior draws of such cells of
+  `sample_batch`, which already had their own seeds. A fit's stream is now keyed to its
+  observations too, and a forecast's or prediction's to the posterior it is made from.
+  This covers every forecasting model, `DirichletMultinomialRunoff`, graph models under
+  every sampler and Pathfinder, `FitResult.predict()`, `posterior_predictive()`,
+  `to_arviz(include_ppc=True)`, `sample_batch` cells and their predictions, and
   `naive_forecast()`. Consequences:
-  - **Seeded draws of every forecasting fit, forecast, graph prediction and
-    `naive_forecast()` change.** The posterior draws of graph models do not: they are still
-    keyed by the seed alone.
+  - **Seeded draws of every fit, forecast, graph prediction and `naive_forecast()`
+    change**, except for a graph model with no data.
   - Series with identical observations still share a stream at one seed.
+  - A graph model without a likelihood is keyed to all of its data. In one with a
+    likelihood, data read only through `potential()` do not count.
+  - Prior simulations are not keyed, so that two priors can be compared at one seed.
+  - Rust targets (`sample_target`, `CompoundSampler`, `modeling::fit` and `pathfinder`) hold
+    their own data, so they are still keyed by the seed alone. Give separate fits
+    different seeds. Rust functions that take a generator, such as `nuts::run_chain_bound`,
+    use it as it is.
   - `rustmc_core::seeding` gains `data_seed` and `posterior_seed`.
+- `pit()` and the backtest methods built on it no longer break the ties of separate
+  forecasts with the same random numbers. The numbers came from the seed and the fold's
+  origin alone, so the values of series scored one by one could not be pooled. In
+  `tests/test_forecast_calibration.py` those of 400 correct forecasts of a rare count all
+  fell in one of ten histogram bins. They now depend on the forecast's draws too, so
+  **randomized PIT values change**. Without ties they move by less than `1 / (draws + 1)`.
+  Forecasts with identical draws, such as all zeros, still share them at one seed.
 - The forecasting samplers for Gaussian state-space models mix their variances. Every one
   but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
   variance given a sampled state path, which nearly determines it, so chains barely moved
@@ -394,9 +413,33 @@ versioning while the public API is stabilized.
   `None` for a matrix without column names. `data::BindError` has two new variants,
   `ColumnNameCount` and `RepeatedColumnName`, so an exhaustive `match` on it needs two
   more arms. `DataBinding::matrix_columns()` and `set_matrix_columns()` are new.
+- Rust only: struct literals of `StructuralPosterior`, `LocalLevelPosterior`,
+  `LocalLinearTrendPosterior`, `SeasonalLocalLevelPosterior`, `RegressionPosterior` or
+  `HurdleLogNormalPosterior` need the new `initial_state` field (`None` if there is no
+  result), and a `match` on `WarningCode` needs an arm for the new `PriorConflict`.
 
 ### Added
 
+- `warnings()` has a new code, `prior_conflict`, for a series that starts far outside
+  the prior of the model's initial state. `BayesianLocalLevel`,
+  `BayesianLocalLinearTrend` and `BayesianSeasonalLocalLevel` default to a level with
+  mean 0 and variance 100, so a series near 200 is 20 prior standard deviations from its
+  start. A large process variance explains such a jump best, but chains can all stay at
+  a small one, with an R-hat of 1.00 and nothing else flagged: that was 11 of 100 seeds
+  on 20 points near 200. The message gives the distance and what to set. It covers those
+  three with or without `exog`, `BayesianHurdleLogNormal` and `StructuralModel`. On
+  series simulated from the priors of ten such models it raised a false alarm on at most
+  0.15%. It can miss a start 5 prior standard deviations away in a short series or under
+  a narrow prior. Draws and forecasts do not change. Consequences:
+  - A fit that fails the check has a `"fail"` record, so `flagged()` lists its cell.
+    `ignore=["prior_conflict"]` leaves the code out.
+  - The check refits the model briefly. It took 1 to 3% of a default fit's CPU time in
+    our runs, and 9 to 20% when it had to look twice. Fits with few draws pay a larger
+    share.
+  - A `StructuralFit` saves the result. One saved by an earlier version reports the check
+    as `"unavailable"`.
+  See "Initial state far from the data" in `docs/reference.md`. The reconciliation example
+  and guide had the problem and now set `initial_mean`.
 - Rust only: `MuExpr::nodes()`, `depth()` and `validate_depth()`, and
   `model::MAX_EXPRESSION_DEPTH`.
 - `BayesianSeasonalLocalLevel(observation_noise="ma1")` fits MA(1) observation errors,
@@ -498,7 +541,7 @@ versioning while the public API is stabilized.
   Rust only; the Python bindings do not expose it yet.
 - The NUTS and HMC blocks run the crate's only NUTS and HMC code. The chain loops in
   `nuts.rs` and `hmc.rs` now drive a per-transition state (`NutsChain`, `HmcChain`)
-  that the blocks drive too. Seeded draws do not change: 48 seeded NUTS and HMC fits
+  that the blocks drive too. This does not change seeded draws: 48 seeded NUTS and HMC fits
   (graph and custom targets, every metric kind, warmups from 20 to 500, a fixed and a
   searched step size) and both experimental frozen and adapted fits give the same draws
   and transition records to the bit before and after. The ignored test

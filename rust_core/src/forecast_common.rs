@@ -620,6 +620,9 @@ pub(crate) const DYNAMIC_GLM_PRIOR_FORECAST_SEED_DOMAIN: u64 = 0x5050_4643_4447_
 /// `"RUNOFF_F"`.
 pub(crate) const RUNOFF_FIT_SEED_DOMAIN: u64 = 0x5255_4E4F_4646_5F46;
 
+/// `"PRIORCHK"`.
+pub(crate) const PRIOR_CONFLICT_CHECK_SEED_DOMAIN: u64 = 0x5052_494F_5243_484B;
+
 /// An overdispersed starting value for a positive parameter: `reference`
 /// scaled by `exp(U(-2, 2))`.
 ///
@@ -1262,6 +1265,7 @@ mod tests {
             DYNAMIC_GLM_PRIOR_SEED_DOMAIN,
             DYNAMIC_GLM_PRIOR_FORECAST_SEED_DOMAIN,
             RUNOFF_FIT_SEED_DOMAIN,
+            PRIOR_CONFLICT_CHECK_SEED_DOMAIN,
             PIT_SEED_DOMAIN,
         ]
     }

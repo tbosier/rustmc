@@ -95,6 +95,16 @@ def test_randomized_pit_is_seeded_and_ignores_missing_outcomes():
     assert r.pit_histogram(first, 2).sum() == 3
 
 
+def test_separate_series_scored_at_one_seed_do_not_share_tie_breaks():
+    # Slow movers with correct forecasts, each scored by a call of its own. Nearly every
+    # outcome is a zero among zeros, so the uniform that breaks the tie sets its value.
+    rng = np.random.default_rng(19)
+    series, bins, rate = 400, 10, 0.05
+    values = [r.pit(rng.poisson(rate, (1000, 1)).astype(float), rng.poisson(rate, 1).astype(float), seed=5)[0]
+              for _ in range(series)]
+    assert np.abs(r.pit_histogram(values, bins) - series / bins).max() < _bin_bound(series, bins)
+
+
 def _numpy_calibration(flat, actual, levels):
     """Coverage, width and Wilson bounds computed independently with NumPy."""
     observed = ~np.isnan(actual)

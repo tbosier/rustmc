@@ -229,6 +229,11 @@ def pit(samples: Any, actual: Any, *, randomized: bool = True, seed: int = 42) -
     same distribution independently, for counts, continuous amounts and mixtures
     such as hurdle forecasts alike. MCMC draws are correlated with each other, so
     even for a correct model the uniformity is approximate.
+
+    The uniforms depend on the forecast's draws too, so forecasts of separate series
+    can be scored one by one at one seed and their values pooled. Forecasts with the
+    same draws, such as all zeros, share them: score those as targets of one array, or
+    give each its own seed.
     """
     from ._rustmc import _pit_values
 
@@ -365,7 +370,8 @@ class BacktestResult:
         """PIT values shaped ``(fold, *target)``, one row per entry of ``folds``.
 
         A failed fold's row is NaN, as is a missing outcome. Randomised values
-        draw from a stream keyed by ``seed`` and the fold's origin. See ``pit``.
+        draw from a stream keyed by ``seed``, the fold's origin and its forecast
+        draws. See ``pit``.
 
         The values are not independent. Folds that overlap share outcomes and most
         of their training data, and the horizon steps of one path share its errors.

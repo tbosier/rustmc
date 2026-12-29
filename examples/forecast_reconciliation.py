@@ -36,6 +36,9 @@ def fit_nodes(history, seed):
         models.append(rmc.BayesianLocalLevel(
             process_variance_prior=rmc.InverseGammaPrior(3.0, spread),
             observation_variance_prior=rmc.InverseGammaPrior(3.0, spread),
+            # The default of 0 is 3 to 36 prior standard deviations from these
+            # series, and `warnings()` reports many of those as a prior_conflict.
+            initial_mean=column[0],
         ))
     return models[0].fit_batch(list(history.T), ids=names, models=models,
                                chains=2, draws=300, warmup=300, seed=seed, threads=4)

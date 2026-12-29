@@ -69,25 +69,25 @@ print(second.summary())
 
 Parameter        mean      std     hdi_3%    hdi_97%   ess_bulk   ess_tail    r_hat  mcse_mean
 ──────────────────────────────────────────────────────────────────────────────────────────────
-offset         0.2896   0.0155     0.2599     0.3181       3901       2953   1.0006   0.000249
-gain           1.1789   0.0132     1.1534     1.2033       4053       2940   1.0001   0.000209
-noise          0.1559   0.0111     0.1351     0.1762       3453       2648   1.0012   0.000191
+offset         0.2898   0.0154     0.2622     0.3185       3917       2606   1.0003   0.000245
+gain           1.1790   0.0135     1.1535     1.2039       3447       2391   1.0011   0.000230
+noise          0.1561   0.0114     0.1354     0.1782       3459       2679   1.0006   0.000196
 ──────────────────────────────────────────────────────────────────────────────────────────────
 Mean accept rate: 0.92  │  Divergences: 0
 4 chains × 1000 draws per chain
 
 Parameter        mean      std     hdi_3%    hdi_97%   ess_bulk   ess_tail    r_hat  mcse_mean
 ──────────────────────────────────────────────────────────────────────────────────────────────
-offset         0.3503   0.0752     0.2023     0.4827       1292       1260   1.0051   0.002115
-gain           1.2352   0.0582     1.1178     1.3369       1272       1462   1.0035   0.001645
-noise          0.1716   0.0204     0.1336     0.2081       1661       1572   1.0030   0.000501
+offset         0.3513   0.0731     0.2153     0.4898       1414       1488   1.0027   0.001939
+gain           1.2359   0.0560     1.1380     1.3494       1374       1532   1.0026   0.001504
+noise          0.1705   0.0199     0.1354     0.2081       1649       1641   1.0035   0.000498
 ──────────────────────────────────────────────────────────────────────────────────────────────
-Mean accept rate: 0.93  │  Divergences: 0
+Mean accept rate: 0.94  │  Divergences: 0
 ```
 
-That output is from running exactly that script against rustmc 0.13.0 on Linux
-x86-64. Sampling is deterministic for a given seed, build, and platform; digits in
-the last places can differ elsewhere.
+CI runs that script on Linux x86-64 and checks that it prints that output. Sampling is
+deterministic for a given seed, build, and platform; digits in the last places can
+differ elsewhere.
 
 The `hdi_3%` and `hdi_97%` columns are the shortest intervals containing 94% of the
 draws, not equal-tailed quantiles.
@@ -101,7 +101,7 @@ as well.
 
 The data were generated with offset 0.3 and gain 1.2, and both fits cover those values.
 The second is much less certain: the posterior standard deviation on `offset` goes from
-0.0155 to 0.0752. Some of that is the smaller sample and some is the narrower predictor
+0.0154 to 0.0731. Some of that is the smaller sample and some is the narrower predictor
 range, since `x[:40]` spans only part of the original sweep — the two are not separable
 here. The point is that the width is reported rather than assumed.
 

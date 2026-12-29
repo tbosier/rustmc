@@ -59,11 +59,14 @@ pub enum WarningCode {
     /// not show on a given fit. No current sampler has one; a structural fit
     /// saved by an earlier version, with an earlier sampler, does.
     KnownLimitation,
+    /// The data put the initial state of a state-space model far outside its
+    /// prior.
+    PriorConflict,
 }
 
 impl WarningCode {
     /// Every code, in the order [`fit_warnings`] reports them.
-    pub const ALL: [WarningCode; 9] = [
+    pub const ALL: [WarningCode; 10] = [
         WarningCode::RHat,
         WarningCode::EssBulk,
         WarningCode::EssTail,
@@ -73,6 +76,7 @@ impl WarningCode {
         WarningCode::EBfmi,
         WarningCode::TreeDepthSaturation,
         WarningCode::KnownLimitation,
+        WarningCode::PriorConflict,
     ];
 
     /// The code's name in records and in the Python API.
@@ -87,6 +91,7 @@ impl WarningCode {
             WarningCode::DiagnosticsUnavailable => "diagnostics_unavailable",
             WarningCode::SingleChain => "single_chain",
             WarningCode::KnownLimitation => "known_limitation",
+            WarningCode::PriorConflict => "prior_conflict",
         }
     }
 
@@ -515,5 +520,26 @@ pub(crate) fn known_limitation(message: String) -> FitWarning {
         f64::NAN,
         R_HAT_THRESHOLD,
     )
+    .message(message)
+}
+
+/// The record of a check of the initial state against its prior: a failure
+/// about `state`, or without one a check that could not be made. The check is
+/// in `crate::prior_conflict`.
+pub(crate) fn prior_conflict(
+    state: Option<&str>,
+    distance: f64,
+    threshold: f64,
+    message: String,
+) -> FitWarning {
+    let status = match state {
+        Some(_) => WarningStatus::Fail,
+        None => WarningStatus::Unavailable,
+    };
+    let record = FitWarning::new(WarningCode::PriorConflict, status, distance, threshold);
+    match state {
+        Some(state) => record.parameter(state),
+        None => record,
+    }
     .message(message)
 }

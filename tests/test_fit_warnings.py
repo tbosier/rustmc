@@ -127,7 +127,7 @@ def test_transition_diagnostics_report_e_bfmi_and_saturation():
     assert shallow["total_tree_depth_saturation"] == shallow["total_draw_transitions"]
     assert 0 < shallow["total_max_tree_depth_hits"] < shallow["total_tree_depth_saturation"]
     # One more doubling and most trees still use the last one, but they turn in
-    # it: saturation counts them, hits do not (3648 and 0 on x86-64).
+    # it: saturation counts them, hits do not (3792 and 0 on x86-64).
     third = centred_eight_schools().sample(
         INFORMATIVE, seed=1, max_tree_depth=3, show_progress=False
     ).transition_diagnostics()

@@ -16,7 +16,9 @@
 //! ([`pathfinder_graph`]). Seeded results do not depend on the thread count
 //! (given a target whose own evaluation does not): path `p` draws its start
 //! and its Monte Carlo draws from streams keyed by the seed and `p`
-//! ([`crate::seeding`]), and the resampling has a stream of its own.
+//! ([`crate::seeding`]), and the resampling has a stream of its own. A graph
+//! model's seed is first keyed to its data; a [`LogDensity`] holds its data
+//! where this module cannot see them, so give separate fits different seeds.
 //! L-BFGS needs finite gradients; scoring a draw needs only a finite `log p`,
 //! as in Stan.
 //!
@@ -446,7 +448,8 @@ pub fn pathfinder<T: LogDensity + ?Sized>(
 }
 
 /// Pathfinder on a graph model bound to `binding`, in the graph's
-/// unconstrained coordinates. See [`pathfinder`].
+/// unconstrained coordinates. See [`pathfinder`]. Its streams are keyed by
+/// `config.seed` and the data, as the samplers' are.
 pub fn pathfinder_graph(
     graph: &Graph,
     binding: &DataBinding,
@@ -455,10 +458,14 @@ pub fn pathfinder_graph(
 ) -> Result<PathfinderResult, String> {
     reject_discrete_latent_parameters(graph)?;
     binding.validate_for(graph).map_err(|e| e.to_string())?;
+    let config = PathfinderConfig {
+        seed: binding.fit_seed(config.seed),
+        ..config.clone()
+    };
     run(
         graph.param_count,
         graph.param_names.clone(),
-        config,
+        &config,
         initial,
         || {
             let evaluator = Evaluator::try_with_binding(graph, binding.clone())

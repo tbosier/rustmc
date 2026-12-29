@@ -576,6 +576,13 @@ impl LinearGaussianStateSpace {
     pub(crate) fn initial_covariance(&self) -> &[f64] {
         &self.initial_covariance
     }
+    /// This model with another initial covariance, which must be positive
+    /// definite.
+    pub(crate) fn with_initial_covariance(mut self, covariance: Vec<f64>) -> Self {
+        debug_assert_eq!(covariance.len(), self.initial_covariance.len());
+        self.initial_covariance = covariance;
+        self
+    }
     pub(crate) fn set_variances(&mut self, indices: &[usize], variances: &[f64], observation: f64) {
         for (&index, &variance) in indices.iter().zip(variances) {
             self.process_covariance[index * self.dimension + index] = variance;
