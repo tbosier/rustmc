@@ -144,9 +144,12 @@ Models and fits support `to_json()` and class-level `from_json(text)` with
 versioned, validated formats. A fit includes model priors, posterior variances,
 paired terminal states, training observation rows, optional state history, and the
 seed it was fitted with, so a restored fit's `forecast()` without a seed draws what
-the original's did. A fit is written as version 2 of the `rustmc.structural` format,
-which releases up to 0.16.0 cannot load. Version 1 artifacts still load; they do not
-record a seed, so their forecasts default to `seed=43`, and they are saved again as version 1.
+the original's did. A fit is written as version 3 of the `rustmc.structural` format,
+which releases up to 0.16.0 cannot load. It records the number of chains and draws, and
+`from_json` refuses an artifact that holds a different number. Version 1 artifacts still
+load; they do not record a seed, so their forecasts default to `seed=43`, and they are
+saved again as version 1. They do not record the counts either, so a missing chain in
+one goes unnoticed.
 Loading preserves floating-point values and seeded forecasts exactly within one
 version of rustmc; seeded draws are not promised to be stable across versions. The native
 fit intentionally does not store original observed values; retain those in your
