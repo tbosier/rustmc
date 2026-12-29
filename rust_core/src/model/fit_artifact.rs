@@ -292,7 +292,14 @@ impl ModelFit {
     /// whose energies are not all finite, which is only a fit loaded from a
     /// version 1 or 2 artifact, has none to store and is written as version 2.
     pub fn to_json(&self) -> ModelResult<String> {
+        // Refuses a model that could not be loaded with the fit.
+        self.model().to_json()?;
         let raw = self.raw_samples();
+        if raw.param_names.is_empty() || raw.samples.iter().all(Vec::is_empty) {
+            return Err(invalid(
+                "this fit cannot be saved: it has no parameters or no draws",
+            ));
+        }
         if raw
             .samples
             .iter()
@@ -304,6 +311,11 @@ impl ModelFit {
             })
         {
             return Err(invalid("posterior positions must be finite"));
+        }
+        if !raw.step_sizes.iter().all(|x| x.is_finite() && *x > 0.0) {
+            return Err(invalid(
+                "this fit cannot be saved: its step sizes must be finite and positive",
+            ));
         }
         let has_energy = raw
             .transitions
@@ -351,7 +363,8 @@ impl ModelFit {
             training: self.training()?,
             posterior,
         };
-        serde_json::to_string(&artifact).map_err(|error| invalid(&error.to_string()))
+        json::write(&artifact, &self.model().definition)
+            .map_err(|error| invalid(&error.to_string()))
     }
 
     /// Load and fully validate a version 1, 2, 3 or 4 `rustmc.graph-fit` artifact.
@@ -361,8 +374,10 @@ impl ModelFit {
     /// stored draws, and the telemetry to agree with both. A discrete prior
     /// is refused: no gradient sampler can have produced its posterior.
     pub fn from_json(text: &str) -> ModelResult<Self> {
-        let artifact: Artifact =
-            serde_json::from_str(text).map_err(|error| invalid(&error.to_string()))?;
+        let artifact: Artifact = json::read(text, |artifact: &Artifact| {
+            artifact.model.definition.validate_depth()
+        })
+        .map_err(|error| invalid(&error.to_string()))?;
         if artifact.format != FORMAT || !matches!(artifact.version, 1..=4) {
             return Err(invalid("unsupported format/version"));
         }

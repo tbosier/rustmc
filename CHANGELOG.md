@@ -127,6 +127,26 @@ versioning while the public API is stabilized.
   beside dict datasets fitted to the shared data. A `BoundModel` already holds every
   key, so any `shared` key is now an error for that dataset: it raises, or is collected
   with `errors="collect"`. Bind the shared data into it, or pass the dataset as a dict.
+- A model or fit with 61 or more added terms, such as `mu = mu + b * "x"` in a loop, now
+  loads. `CompiledModel.to_json()` and `FitResult.to_json()` saved it, but `from_json()`
+  failed with `recursion limit exceeded`. The format has not changed, so files saved
+  before load too. An expression may now nest at most 12,000 operations: going past that
+  raises `ValueError` when the expression is built or compiled, where about 12,000 nested
+  operations used to crash the interpreter in `compile()`. Text nested deeper than an
+  artifact can need is refused before it is parsed. One case is newly refused: a plain
+  sum of `b * "x"` terms could be compiled and saved with up to about 35,000 terms, and
+  past 12,000 it now raises, as does loading its file, which never loaded.
+- `to_json()` raises for a model that `from_json()` would refuse, such as one with a
+  matrix of more than 1,000,000 columns, instead of writing a file that cannot be loaded.
+  `FitResult.to_json()` also raises for a fit without parameters, and Rust's
+  `ModelFit::to_json()` for one whose step sizes are not finite and positive, such as one
+  made from a compound sampler's result.
+- A model that uses the response of a log-normal likelihood as a predictor in another
+  likelihood now loads and compiles without data whatever the order of the two. With the
+  log-normal likelihood second, `compile()` raised that its response was not positive, and
+  a fit was saved but could not be loaded. Fits saved that way now load.
+- The Rust example `load_model` works for a model with 61 or more added terms. Its
+  `artifact` output is now the model's JSON as a string, where it was an object.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
@@ -193,6 +213,8 @@ versioning while the public API is stabilized.
 
 ### Added
 
+- Rust only: `MuExpr::nodes()`, `depth()` and `validate_depth()`, and
+  `model::MAX_EXPRESSION_DEPTH`.
 - `BayesianSeasonalLocalLevel(observation_noise="ma1")` fits MA(1) observation errors,
   `e[t] = eps[t] + theta * eps[t-1]`, with a prior on `theta` from the new
   `ShiftedBetaPrior(alpha, beta)` (default `ShiftedBetaPrior(2.0, 2.0)`, density
