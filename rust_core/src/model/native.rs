@@ -371,6 +371,12 @@ pub fn sample_model_batch(
     Ok(fits)
 }
 
+fn inconsistent_lengths(dimension: &str) -> ModelError {
+    ModelError::invalid(format!(
+        "prediction dimension '{dimension}' has inconsistent lengths"
+    ))
+}
+
 pub(crate) fn bind_prediction(
     graph: &Graph,
     mut inputs: DataInputs,
@@ -403,12 +409,25 @@ pub(crate) fn bind_prediction(
             .insert(slot.dim.clone(), len)
             .is_some_and(|n| n != len)
         {
-            return Err(ModelError::invalid(format!(
-                "prediction dimension '{}' has inconsistent lengths",
-                slot.dim
-            )));
+            return Err(inconsistent_lengths(&slot.dim));
         }
     }
+    // The values of a supplied response are not read, but its length is the
+    // size of a dimension that neither a predictor nor `lengths` gives.
+    let mut from_responses: HashMap<String, usize> = HashMap::new();
+    for slot in &graph.schema.observations {
+        let Some(len) = inputs.vectors.get(&slot.key).map(|v| v.len()) else {
+            continue;
+        };
+        if !lengths.contains_key(&slot.dim)
+            && from_responses
+                .insert(slot.dim.clone(), len)
+                .is_some_and(|n| n != len)
+        {
+            return Err(inconsistent_lengths(&slot.dim));
+        }
+    }
+    lengths.extend(from_responses);
     for (i, slot) in graph.schema.observations.iter().enumerate() {
         if graph.schema.vectors.iter().any(|s| s.key == slot.key) {
             continue;

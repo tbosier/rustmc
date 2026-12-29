@@ -147,6 +147,14 @@ versioning while the public API is stabilized.
   a fit was saved but could not be loaded. Fits saved that way now load.
 - The Rust example `load_model` works for a model with 61 or more added terms. Its
   `artifact` output is now the model's JSON as a string, where it was an object.
+- `FitResult.predict()`, `posterior_predictive()` and `deterministics()` no longer drop
+  the length of a response passed in `data`. On a model with no predictors trained on
+  100 rows, `fit.predict({"y": np.zeros(12)})` returned 100 predictions; it now returns
+  12. The length counts only for a dimension that neither a predictor nor `sizes` gives,
+  and responses that disagree about such a dimension raise. Their values still do not
+  affect the predictions, except those of a response that the model also reads as a
+  predictor or in a deterministic or potential: it is still required, and
+  `docs/custom-models.md` now warns against passing its later observations in a backtest.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
