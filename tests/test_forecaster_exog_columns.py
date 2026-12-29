@@ -7,6 +7,7 @@ no error. `tests/test_matrix_columns.py` covers the same rule for graph models, 
 """
 import json
 import re
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -305,3 +306,19 @@ def test_state_space_rows_are_checked_against_those_of_the_model(frame):
             [], 2, future_observation_rows=rows(FUTURE, SWAPPED))
     with pytest.raises(ValueError, match="matrix 'observation_rows': DataFrame column names must be unique"):
         model.with_observation_rows(Frame(empty, labels=["price", "price"]))
+
+
+def test_a_backtest_refuses_a_panel_whose_frames_differ(frame):
+    """Its folds are arrays, so the model cannot see that the columns changed places."""
+    rng = np.random.default_rng(0)
+    y = rng.poisson(3.0, (2, 12))
+    price, holiday = rng.normal(size=(2, 12))
+    ordered = frame({"price": price, "holiday": holiday})
+    reordered = frame({"holiday": holiday, "price": price})
+    options = dict(horizon=2, origins=[10], fit_kwargs=dict(chains=1, draws=5, warmup=5))
+    model = mc.BayesianDynamicPoisson()
+    mc.backtest(model, y, exog=[ordered, ordered], **options)
+    mc.backtest(model, y, exog=np.zeros((2, 12, 2)).tolist(), **options)
+    for panel in ([ordered, reordered], deque([ordered, np.zeros((12, 2))]), [ordered, frame({"price": price})]):
+        with pytest.raises(ValueError, match="every design of a panel must have the same column names"):
+            mc.backtest(model, y, exog=panel, **options)

@@ -1491,8 +1491,8 @@ Nothing checks the order of a coefficient prior: give its mean and covariance in
 order of the training columns, also when the covariance is a DataFrame. `ForecastSession`
 has its own, stricter check ([named predictors](forecasting-workflows.md#named-predictors-scenarios-and-updates))
 and gives its model arrays, so `session.fit` has no names; forecast through the session.
-`backtest()` also turns `exog` into arrays, and does not compare the DataFrames of a
-panel with each other.
+`backtest()` cuts both designs from one `exog`, and raises if the DataFrames of a panel do
+not all have the same columns in the same order.
 
 ## Result types
 

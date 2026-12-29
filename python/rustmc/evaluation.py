@@ -580,6 +580,9 @@ def backtest(
         isinstance(o, bool) or not isinstance(o, (int, np.integer)) or o < 1 or o + horizon > y.shape[-1] for o in origins
     ):
         raise ValueError("origins must be unique positive training lengths with complete test horizons")
+    if isinstance(exog, abc.Sequence):
+        from .forecasting import _feature_names  # which imports this module
+        _feature_names(exog)  # refuses a panel whose DataFrames have other columns or another order
     x = None if exog is None else _floats(exog, "exog")
     e = None if exposure is None else _floats(exposure, "exposure")
     if x is not None and (x.ndim != y.ndim + 1 or x.shape[:-2] != y.shape[:-1] or x.shape[-2] != y.shape[-1] or not np.isfinite(x).all()):

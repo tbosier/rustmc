@@ -346,7 +346,7 @@ versioning while the public API is stabilized.
     training on two columns of the same name raises.
   - A dynamic GLM takes one DataFrame per series. `fit()`, `forecast()` and
     `prior_predictive()` raise unless all of them have the same columns in the same order,
-    or none has names.
+    or none has names. So does `backtest()` with a panel.
   - `LinearGaussianStateSpace` checks `future_observation_rows` in the same way, against
     the rows given to `with_observation_rows()`.
   - `to_json()` of a structural or dynamic GLM fit saves the names, in versions 3 and 2 of
