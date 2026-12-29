@@ -89,24 +89,29 @@ versioning while the public API is stabilized.
   exact rational arithmetic at levels up to 1e11. A forecast is still a sum of terms as
   large as the series, so it carries rounding of that size. The model is the same, but
   seeded draws change.
-- `DirichletMultinomialRunoff` fits with an unknown ultimate no longer stop mixing as
-  counts grow. The old sampler alternated between drawing the missing counts and drawing
-  the lag probabilities. Its steps shrank as counts grew, so with more than a few dozen
-  events per cohort and a tail that is mostly unobserved, the tail and the reserve were
-  unreliable. On a simulated six-cohort triangle with about 2,000 events per cohort, the
-  exact reserve has mean 1,810 and standard deviation 1,019. Over ten seeds at the
-  default settings the old fits' means ran from 1,336 to 2,525, with R-hat up to 2.6 and
-  a bulk ESS as low as 5 of 4,000 draws. The new sampler integrates the missing counts
-  and the intensities out and slice-samples the lag probabilities. Its means run from
-  1,787 to 1,830, with R-hat at most 1.002 and bulk ESS at least 2,600. `warnings()`
-  flagged the bad fits. **Seeded draws change** for every fit with an unknown ultimate,
-  and `sampler` and `sampler_stats["sampler"]` report `collapsed_slice` instead of
+- `DirichletMultinomialRunoff` fits with an unknown ultimate now mix at large counts. The
+  old sampler alternated between drawing the missing counts and drawing the lag
+  probabilities. Its steps shrank as counts grew, so with more than a few dozen events per
+  cohort and a tail that is mostly unobserved, the tail and the reserve were unreliable.
+  On a simulated six-cohort triangle with about 2,000 events per cohort, the exact reserve
+  has mean 1,810 and standard deviation 1,019. Over ten seeds at the default settings the
+  old fits' means ran from 1,336 to 2,525, with R-hat up to 2.6 and a bulk ESS as low as 5
+  of 4,000 draws. `warnings()` flagged the bad fits. The new sampler integrates the
+  missing counts and the intensities out and slice-samples the lag probabilities. Its
+  means run from 1,781 to 1,846, with R-hat at most 1.004 and bulk ESS at least 2,500. In
+  7,561 random triangles with 2 to 40 lag categories, up to 1e9 events in a cohort and
+  `alpha` of at least 0.05, more than half of them made lopsided on purpose, R-hat was
+  below 1.01 and bulk ESS at least 600. In three other triangles with `alpha` of 0.05 the
+  bulk ESS ended as low as 298, which `warnings()` flags, and four times the draws gave at
+  least 1,700. **Seeded draws change** for every fit with an unknown ultimate, and
+  `sampler` and `sampler_stats["sampler"]` report `collapsed_slice` instead of
   `latent_count_gibbs`. Refit any such triangle with more than a few dozen events per
   cohort. An `alpha` entry below about 0.01 at a lag with no observed events can still
-  give a poor reserve without a warning; see `docs/runoff.md`. These fits take longer
-  for the same number of draws: about 6 ms instead of 2 ms with three lag categories,
-  and 0.16 s instead of 0.04 s with 24. Fits whose ultimates are all known give the same
-  draws as before.
+  give a poor reserve without a warning; see `docs/runoff.md`. These fits take longer for
+  the same number of draws: about 6 ms instead of 2 ms with three lag categories. The time
+  grows with the cube of the number of categories when cohorts end at every one: 0.7 s
+  instead of 0.04 s with 24, and 2.7 s with 40, on four threads. Fits whose ultimates are
+  all known keep their exact sampler.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a
