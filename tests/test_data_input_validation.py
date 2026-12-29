@@ -75,6 +75,9 @@ Y = np.array([0.5, -1.0, 2.0])
         (UserList([0.5, 2**53 + 1, 1.0]), "2**53"),
         ([deque([np.True_, 0.5]), UserList([1.0, 2.0]), (3.0, 4.0)], "bool"),
         (deque(["1.5", "2.5", "3.5"]), "str"),
+        # Next to floats, NumPy converts these too before their type can be checked.
+        ([range(2**53 + 1, 2**53 + 3), [0.5, 1.0], [1.0, 2.0]], "2**53"),
+        (deque([memoryview(np.array([True, False])), [0.5, 1.0], [1.0, 2.0]]), "bool"),
     ],
 )
 def test_inexact_or_non_numeric_data_is_refused_naming_the_key(value, message):
@@ -84,6 +87,13 @@ def test_inexact_or_non_numeric_data_is_refused_naming_the_key(value, message):
     compiled = compiled_regression()
     with pytest.raises(ValueError, match="'x'"):
         compiled.bind({"x": value, "y": Y})
+
+
+def test_rows_of_ranges_and_memoryviews_bind_as_numbers():
+    rows = [range(1, 3), memoryview(np.array([3.0, 4.0])), [5, 6.0]]
+    compiled = compiled_matrix()
+    value, reference = [compiled.log_density({"X": x, "y": Y}, [0.3, -0.2])[0] for x in (rows, X)]
+    assert value == reference
 
 
 def test_complex_data_is_refused_without_a_numpy_warning(recwarn):
