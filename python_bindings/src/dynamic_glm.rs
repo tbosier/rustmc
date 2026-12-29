@@ -1,11 +1,13 @@
 //! Python conversion for the native joint dynamic GLM kernel.
+use crate::data_input::{column_names, holds_elements};
 use crate::forecast_support::{
-    bayesian_forecast_error, forecast_seed, interval_probabilities, optional_matrix, real_cube,
-    real_matrix,
+    bayesian_forecast_error, forecast_seed, interval_probabilities, match_columns, optional_matrix,
+    real_cube, real_matrix, training_columns, Columns,
 };
 use crate::{arviz_from_groups, forecast_diagnostics};
 use ndarray::{Array2, Array4};
 use numpy::{IntoPyArray, PyArray4};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rustmc_core::dynamic_glm::{
@@ -49,7 +51,7 @@ impl PyDynamicGLM {
         draws: usize,
         seed: u64,
     ) -> PyResult<PyDynamicGLMForecast> {
-        let (exog, exposure) = panel_inputs(exog, exposure)?;
+        let (exog, _, exposure) = training_panel(exog, exposure)?;
         let config = DynamicGlmConfig {
             chains,
             draws,
@@ -67,7 +69,10 @@ impl PyDynamicGLM {
                 )
             })
             .map_err(bayesian_forecast_error)?;
-        Ok(PyDynamicGLMForecast { inner })
+        Ok(PyDynamicGLMForecast {
+            inner,
+            uncertainty_kind: "parameter_integrated_prior_predictive_conditional_on_fixed_scales",
+        })
     }
     #[new]
     #[pyo3(signature=(family="poisson", *, initial_mean=0.0, occurrence_initial_mean=0.0, coefficient_sd=1.0, group_sd=0.5, process_sd=0.1, shared_process_sd=0.0, observation_sd=1.0, dispersion=5.0))]
@@ -124,7 +129,7 @@ impl PyDynamicGLM {
         seed: u64,
     ) -> PyResult<PyDynamicGLMFit> {
         let y = real_matrix(y, "y")?;
-        let (exog, exposure) = panel_inputs(exog, exposure)?;
+        let (exog, columns, exposure) = training_panel(exog, exposure)?;
         let config = DynamicGlmConfig {
             chains,
             draws,
@@ -133,11 +138,12 @@ impl PyDynamicGLM {
             seed,
             ..self.config.clone()
         };
-        let posterior = py
+        let mut posterior = py
             .allow_threads(|| {
                 dynamic_glm::fit_dynamic_glm(&y, exog.as_ref(), exposure.as_ref(), &config)
             })
             .map_err(bayesian_forecast_error)?;
+        posterior.exog_columns = columns.map(|names| names.to_vec());
         Ok(PyDynamicGLMFit {
             posterior,
             observations: y,
@@ -154,6 +160,49 @@ fn panel_inputs(
         exog.map(|exog| real_cube(exog, "exog")).transpose()?,
         optional_matrix(exposure, "exposure")?,
     ))
+}
+
+/// [`panel_inputs`] with the names of the design's columns. A panel can be a
+/// sequence with one frame per series. Their columns share coefficients by
+/// position, so every series must have the same ones in the same order.
+fn training_panel(
+    exog: Option<&Bound<'_, PyAny>>,
+    exposure: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(Option<Design>, Columns, Option<Panel>)> {
+    let (design, exposure) = panel_inputs(exog, exposure)?;
+    let mut series = Vec::new();
+    if let (Some(exog), Some(design)) = (exog.filter(|exog| holds_elements(exog)), &design) {
+        for (index, (frame, rows)) in exog.try_iter()?.zip(design).enumerate() {
+            series.push(training_columns(&frame?, rows, &format!("exog[{index}]"))?);
+        }
+    }
+    require_same_columns(&series)?;
+    Ok((design, series.into_iter().next().flatten(), exposure))
+}
+
+fn require_same_columns(series: &[Columns]) -> PyResult<()> {
+    if series.windows(2).any(|pair| pair[0] != pair[1]) {
+        return Err(PyValueError::new_err(
+            "every design of a panel must have the same column names in the same order",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a future panel with a series whose columns are not the `trained`
+/// ones, or, as in training, whose series do not all have the same names. The
+/// second also holds for a fit without names.
+fn match_panel_columns(trained: Option<&[String]>, exog: &Bound<'_, PyAny>) -> PyResult<()> {
+    if !holds_elements(exog) {
+        return Ok(());
+    }
+    let mut series = Vec::new();
+    for (index, frame) in exog.try_iter()?.enumerate() {
+        let frame = frame?;
+        match_columns(trained, &frame, &format!("exog[{index}]"))?;
+        series.push(column_names(&frame)?);
+    }
+    require_same_columns(&series)
 }
 
 macro_rules! constructor {
@@ -281,7 +330,7 @@ impl PyDynamicGLMFit {
             self.posterior.sampler_description()
         );
         let diagnostics = self.posterior.diagnostics();
-        diagnostics.to_table_with_sampler(Some(&sampler))
+        diagnostics.to_table_with_warnings(Some(&sampler), &self.posterior.warnings())
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -330,14 +379,22 @@ impl PyDynamicGLMFit {
         seed: Option<u64>,
     ) -> PyResult<PyDynamicGLMForecast> {
         let seed = forecast_seed(seed, Some(self.posterior.config.seed));
-        let (exog, exposure) = panel_inputs(exog, exposure)?;
+        // First, because series with columns of their own may not form an array.
+        if let Some(exog) = exog {
+            match_panel_columns(self.posterior.exog_columns.as_deref(), exog)?;
+        }
+        let (design, exposure) = panel_inputs(exog, exposure)?;
         let inner = py
             .allow_threads(|| {
                 self.posterior
-                    .forecast(steps, exog.as_ref(), exposure.as_ref(), seed)
+                    .forecast(steps, design.as_ref(), exposure.as_ref(), seed)
             })
             .map_err(bayesian_forecast_error)?;
-        Ok(PyDynamicGLMForecast { inner })
+        Ok(PyDynamicGLMForecast {
+            inner,
+            uncertainty_kind:
+                "parameter_integrated_posterior_predictive_conditional_on_fixed_scales",
+        })
     }
     fn to_arviz<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let kwargs = PyDict::new(py);
@@ -356,6 +413,7 @@ impl PyDynamicGLMFit {
 #[derive(Clone)]
 pub(crate) struct PyDynamicGLMForecast {
     inner: DynamicGlmForecast,
+    uncertainty_kind: &'static str,
 }
 #[pymethods]
 impl PyDynamicGLMForecast {
@@ -413,7 +471,7 @@ impl PyDynamicGLMForecast {
         (!self.inner.positive_mean_paths.is_empty())
             .then(|| path_array(py, &self.inner.positive_mean_paths))
     }
-    /// Sum groups within each aligned posterior draw, preserving dependence.
+    /// Sum groups within each aligned draw, preserving dependence.
     #[getter]
     fn aggregate_observation_samples<'py>(
         &self,
@@ -433,7 +491,7 @@ impl PyDynamicGLMForecast {
     }
     #[getter]
     fn uncertainty_kind(&self) -> &'static str {
-        "parameter_integrated_posterior_predictive_conditional_on_fixed_scales"
+        self.uncertainty_kind
     }
 }
 fn path_array<'py>(py: Python<'py>, paths: &Paths) -> Bound<'py, PyArray4<f64>> {

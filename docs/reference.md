@@ -71,7 +71,8 @@ Some of the system may vary with time and some may not. The observation row may 
 `with_observation_rows(rows)` supplies one row per training time. A model built that
 way then *requires* `forecast(y, steps, future_observation_rows=R)`: calling
 `forecast(y, steps)` on it raises rather than silently reusing the constant row, and `R`
-must have exactly `steps` rows. See
+must have exactly `steps` rows. If both are DataFrames, their
+[column names](#exog-column-names) must agree. See
 [time-varying observation rows](regression-forecasting.md#fixed-parameter-time-varying-observation-rows).
 The transition matrix, the process covariance, and the initial mean and covariance are
 constant for the whole series and horizon; there is no API to vary them. In the Rust
@@ -173,36 +174,52 @@ pool trends or seasonal shapes and is not a stochastic local-level model. A comm
 within-program observation variance and shared group/program variances are assumed;
 variance priors can materially influence singleton programs and weakly populated groups.
 
+## Limits on the sampling schedule
+
+A forecasting fit is limited to 25 million iterations over all of its chains, where each
+chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
+sampling starts. `fit_batch` applies the limit to each cell; with `errors="collect"` the
+error is in the batch's `.errors` instead of being raised. A fit that is sampled exactly
+runs neither its warmup nor its thinned iterations, so they do not count: this is the
+case for a runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no
+positive amount.
+
+`sample()`, `CompiledModel.sample()` and the graph-model batch calls have the same limit
+on `chains * (warmup + draws)` and raise `ValueError`. An HMC transition can take at most
+25 million leapfrog steps. A graph model may have at most 25 million parameters, counting
+each element of a vector prior and each column of a matrix that multiplies a scalar one.
+
 ## Forecast seeds
 
 Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix the
 draws: the same fit, horizon, inputs and seed give the same draws on one build and
 platform.
 
-You can use one seed for a whole run of forecasting models. A fit's random stream is
-keyed to its observations as well as its seed, and a forecast's or graph prediction's to
-the posterior it is made from, so series fitted separately get unrelated draws whether
-you pass one seed for all of them or none. You can add their forecast draws up for a
-total, or subtract them for a comparison, and the spread is what independent forecasts
-give. Five things to know:
+You can use one seed for a whole run, for graph models as well as forecasting models. A
+fit's random stream is keyed to its observations as well as its seed, Pathfinder runs
+included, and a forecast's or graph prediction's to the posterior it is made from, so
+series fitted separately get unrelated draws whether you pass one seed for all of them
+or none. You can add their forecast draws up for a total, or subtract them for a
+comparison, and the spread is what independent forecasts give. The same goes for the
+posterior draws of a parameter. Five things to know:
 
 - Series with identical observations, such as two products that never sold, still share
   a stream at one seed, even when their predictors or exposure differ. Give them
-  different seeds, or fit them with `fit_batch`, which derives a seed from each cell's
-  ID.
-- **The posterior draws of graph models are keyed by the seed alone.** Two models with
-  different data can then get draws that move together, most of all with Pathfinder or
-  `init="pathfinder"`. Give separate graph fits different seeds before comparing their
-  parameters.
+  different seeds, or fit them with `fit_batch` or `sample_batch`, which derive a seed
+  from each cell's ID.
+- A graph model with a likelihood is keyed to its responses only. If two fits differ only
+  in data they read through `potential()`, give them different seeds. A model without a
+  likelihood is keyed to all of its data. Numbers written into an expression are not data
+  and never count.
 - Forecasts of one fit at one seed and horizon draw from one stream, so two sets of
   future inputs to a Gaussian model can be compared draw by draw. Count and hurdle
   models use up random numbers at a rate that depends on the inputs, so their draws do
   not stay paired. `forecast_scenarios()` instead gives each scenario label its own
   seed.
 - `ScenarioForecast.mixture()` picks scenarios by its own seed alone. Mixtures of
-  separate series whose scenarios have the same probabilities in the same order pick the
-  same one in each draw, which is right when the scenarios are the same events. Pass
-  different seeds when they are not, and list them in the same order when they are.
+  separate series with the same scenario labels and probabilities pick the same one in
+  each draw, which is right when the scenarios are the same events. Pass different seeds
+  when they are not.
 - Independent draws are not a claim that the series are independent. If their errors
   move together, model them together.
 
@@ -615,13 +632,41 @@ Constructs a model. Data can be bound at build time or passed later to `rmc.samp
 `rmc.batch_sample()`, or `rmc.sample_prior_predictive()`. `dims` maps a data key to a
 named population dimension; keys left out use the compatibility dimension `"obs"`.
 
+Bound data may hold columns the model does not use. A key passed to one of those three
+functions must be one the model reads, as an observed value, index, vector or matrix; it
+replaces the bound column of the same name. Any other key raises `ValueError`, with the
+closest key the model reads when there is a near one. That includes a column the builder
+has bound but the model does not use, since replacing it could not change the result.
+Select the columns before passing a dict that holds more. A `CompiledModel` checks the
+columns bound in the builder as well, so there a spare one raises at the first `sample()`
+or `bind()`. Only `bind(data, strict=False)` skips the check: it ignores every key the
+model does not read, a misspelled one included.
+
 Data values must be 1-D or 2-D arrays (or lists) of real numbers. Integer arrays are
 accepted when every value is exactly representable as a float64. Scalars, arrays
 with more than two dimensions, boolean, string, bytes, object or complex arrays,
-`True`/`False` inside a list, masked arrays with a masked entry, and long doubles or
-integers that float64 would round are rejected with an error naming the key rather
-than converted. Convert an object column with `.astype(float)`; mark a missing value
-with `NaN` where the model allows one.
+`True`/`False` inside a list or another sequence, masked arrays with a masked entry, and
+long doubles or integers that float64 would round are rejected with an error naming the
+key rather than converted. Convert an object column with `.astype(float)`; mark a missing
+value with `NaN` where the model allows one.
+
+<a id="matrix-column-names"></a>
+**Matrix columns.** `beta @ "X"` multiplies columns by position. When `X` is a pandas or
+polars DataFrame, the fit keeps its column names, in memory and when saved. `predict()`,
+`posterior_predictive()` and `deterministics()` then raise `ValueError` for a DataFrame
+whose columns have other names or another order, and show both lists. They never reorder;
+select the training columns yourself, as in `future[["price", "temp"]]`.
+
+- Names are compared only when both matrices have them. If either one is an array, the
+  columns are used in the order given and nothing is checked.
+- Names are compared as text, and the labels `1` and `1.0` are the same name.
+- Columns labeled 0, 1, ..., as pandas labels those of an array, count as unnamed.
+- Fitting to a DataFrame with two columns of the same name raises, because a change in
+  their order would not show.
+- Each fit is checked against the data it was fitted to. Another dataset with its columns
+  in another order is a valid dataset for `bind()`, `sample()` and `sample_batch()`, and
+  its coefficients are in that order: `beta[0]` belongs to its first column. Keep one
+  order across datasets whose coefficients you compare.
 
 The builder also has `data(name, dim=None)`, `potential(name, expression)` for a bare
 log-density term (the expression must be scalar), and `deterministic(name, expression)`
@@ -726,8 +771,9 @@ the observation row count belongs to each binding.
 
 `BoundModel` exposes `id` and `n_obs` and can be reused only with the `CompiledModel`
 that created it. In `sample_batch()`, keys supplied through `shared` are converted once
-and cannot be shadowed by a per-dataset dictionary. Dataset IDs must be unique and match
-the number of datasets.
+and cannot be shadowed by a per-dataset dictionary. A dataset given as a `BoundModel`
+already holds every key, so any `shared` key is an error for that dataset. Dataset IDs
+must be unique and match the number of datasets.
 
 `BatchFit.ids` preserves caller order; `len(batch_fit)` returns the dataset count and
 `batch_fit[i]` returns a `BatchResult`. `batch_fit.flagged()` lists the successful
@@ -807,9 +853,10 @@ Notes:
   a [Pathfinder](#compiledmodelpathfinder) run on the same data, with the default
   Pathfinder settings and this call's `seed` and `threads`. `CompiledModel.sample()`
   accepts the same values.
-- Chain `c` draws from a stream derived from `seed` and `c` through separate mixing
-  rounds, so neither neighbouring seeds nor any fixed offset of the seed reproduce
-  another fit's chains.
+- Chain `c` draws from a stream derived from `seed`, the observations and `c` through
+  separate mixing rounds, so neither neighbouring seeds nor any fixed offset of the seed
+  reproduce another fit's chains, and fits of different observations at one seed get
+  unrelated draws (see [forecast seeds](#forecast-seeds)).
 - `metric` sets how warmup adapts the metric of vector parameters. `"diag"` is Stan's
   default diagonal metric. `"dense"` estimates a full covariance for each vector
   parameter of at most 512 elements, shrinking its correlations when a window has
@@ -831,7 +878,7 @@ Notes:
   not fit at twice its size is stretched to the terminal buffer, so no window after
   the first is shorter than 25 draws. Below 41 warmup iterations only the step size
   adapts.
-- `threads=0` uses Rayon defaults.
+- `threads=0` uses Rayon defaults. No call that takes `threads` accepts more than 4,096.
 - `max_tree_depth` applies to NUTS.
 - `num_leapfrog_steps` applies to HMC.
 - `step_size=0.0` means auto-tune.
@@ -1084,7 +1131,7 @@ than absolute batch throughput.
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `summary()` | `str` | Formatted diagnostics table |
+| `summary()` | `str` | Formatted diagnostics table, ending with the checks `warnings()` reports as failed |
 | `mean()` | `dict[str, float]` | Posterior mean per parameter |
 | `std()` | `dict[str, float]` | Posterior std per parameter |
 | `get_samples()` | `dict[str, np.ndarray]` | Flattened samples across chains |
@@ -1095,8 +1142,8 @@ than absolute batch throughput.
 | `accept_rates()` | `list[float]` | Per-chain accept rates |
 | `step_sizes()` | `list[float]` | Per-chain adapted step sizes |
 | `divergences()` | `list[int]` | Per-chain divergence counts |
-| `posterior_predictive(n_samples=None, seed=42, data=None, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Posterior predictive samples shaped `(n_samples, n_obs)` per likelihood. `data` substitutes new predictors; `expected=True` returns conditional means instead of sampled draws |
-| `predict(data=None, seed=42, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Predictive draws on `(chain, draw, obs)` axes |
+| `posterior_predictive(n_samples=None, seed=42, data=None, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Posterior predictive samples shaped `(rows, n_obs)` per likelihood, one row per posterior draw used: every draw by default, or `n_samples` of them chosen without replacement. A request for more than `chains * draws` returns one row per draw. `data` substitutes new predictors; `expected=True` returns conditional means instead of sampled draws |
+| `predict(data=None, seed=42, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Predictive draws on `(chain, draw, obs)` axes. [Custom models](custom-models.md) explains what sets the length of `obs`, and [matrix columns](#matrix-column-names) what is checked of a DataFrame |
 | `deterministics(data=None, sizes=None)` | `dict[str, np.ndarray]` | Draws of each declared `deterministic()`, on `(chain, draw)` or `(chain, draw, obs)` axes |
 | `log_likelihood()` | `dict[str, np.ndarray]` | Pointwise log-likelihood shaped `(chain, draw, obs)` per likelihood |
 | `to_arviz(include_ppc=False, ppc_samples=None, ppc_seed=42, include_log_likelihood=True)` | ArviZ inference container | Convert to ArviZ's version-native container (`InferenceData` on 0.x, `DataTree` on 1.x) with observed data, optionally including predictive draws and pointwise log-likelihood. `sample_stats` holds `diverging`, `step_size`, `energy` and, for NUTS, `tree_depth` and `reached_max_treedepth`, so `az.bfmi()` works on it |
@@ -1111,7 +1158,7 @@ draw `(c, d)`. `ppc_samples` thins the draw axis rather than a flattened pool: t
 written onto the predictive group's `draw` coordinate, so
 `idata.posterior.sel(draw=idata.posterior_predictive.draw)` recovers the parameter draws
 that produced each predictive draw. `fit.posterior_predictive()` is unaffected and still
-returns `(n_samples, n_obs)`.
+returns a flat `(rows, n_obs)`.
 
 ## `rmc.sample_prior_predictive()`
 
@@ -1167,12 +1214,18 @@ E-BFMI only), `value` (`None` when there is none), `threshold`, and a one-line
 `message` that states the threshold. A check that passes adds nothing, so an empty
 list means every check ran and passed.
 
+`summary()` ends with a `WARNING:` line for each code that has a `"fail"` record. The
+line is that record's message; when a code has several, it is the one furthest past the
+threshold, followed by how many there are. `summary()` does not print `"unavailable"`
+records, so read `warnings()` to see which checks were not made.
+
 | Code | Status `"fail"` when | Where the threshold comes from |
 |------|----------------------|--------------------------------|
 | `r_hat` | a parameter's rank-normalized split R-hat is above 1.01 | Vehtari et al. (2021) |
 | `ess_bulk` | a parameter's bulk ESS is below 400 | Vehtari et al. (2021): 100 per chain at 4 chains |
 | `ess_tail` | a parameter's tail ESS is below 400 | Vehtari et al. (2021) |
 | `diagnostics_unavailable` | R-hat and ESS cannot be computed: fewer than 4 draws per chain, a non-finite draw, or draws that do not vary for a quantity the model does not hold constant | 4 is two draws per split half, the fewest the split statistics use |
+| `single_chain` | never: a fit with one chain reports it as `"unavailable"` | 2 is the fewest chains that can be compared |
 | `divergences` | any draw transition diverged (more than 0) | Stan's divergence check |
 | `e_bfmi` | a chain's E-BFMI is below 0.3 | Betancourt (2016); 0.3 is where Stan and ArviZ warn |
 | `tree_depth_saturation` | any draw transition's NUTS tree reached `max_tree_depth` (more than 0) | Stan's tree-depth check |
@@ -1201,6 +1254,12 @@ tree-depth saturation that way. A fit restored from an artifact older than versi
 has no energies or tree-depth limit and reports those two checks as unavailable.
 Unavailable is never a pass.
 
+A fit with one chain, which is the default of `sample_batch` and `batch_sample`, reports
+`single_chain` with status `"unavailable"`. Its R-hat compares the two halves of that
+chain, so a chain that stays in one of two modes can pass every other check. The record
+does not flag the fit. Run more chains, which start from different points unless `init`
+says otherwise, to have the comparison made.
+
 The state-space models also compare the initial state with its prior, which is
 `prior_conflict`: see [initial state far from the data](#initial-state-far-from-the-data).
 
@@ -1219,7 +1278,7 @@ the depth limit. `transition_diagnostics()` reports, per chain and in total,
 `max_tree_depth_hits`: the draw transitions whose tree stopped at the limit rather
 than turning or diverging in its last doubling. It is at most the saturation count
 and can be far below it. On the informative eight-schools data of
-`tests/test_fit_warnings.py`, with seed 1 and `max_tree_depth=3`, 3648 of 4000 draw
+`tests/test_fit_warnings.py`, with seed 1 and `max_tree_depth=3`, 3792 of 4000 draw
 transitions were saturated and none hit the limit: every one of them turned in its
 third doubling. The `tree_depth_saturation` warning still counts saturation, as Stan's
 check does. `to_arviz()` exports the per-draw flag as `reached_max_treedepth`, PyMC's
@@ -1472,7 +1531,7 @@ catches any of them.
 - `rustmc.ParameterError`: an invalid parameter or expression in `ModelBuilder`,
   including mixing references from two builders.
 - Plain `ValueError`: argument checks every model shares, such as array conversion,
-  interval levels, quantile probabilities, batch options, `fourier_design`,
+  column names, interval levels, quantile probabilities, batch options, `fourier_design`,
   `DesignTerm` and `TimeDesign` ([interventions and changepoints](interventions.md)),
   and every refusal from forecast reconciliation (`Hierarchy`, `reconcile`).
 
@@ -1480,7 +1539,37 @@ Forecasting models accept any real numeric array-like for observations, `exog` a
 priors: float or integer NumPy arrays in any memory layout, or lists. They follow the
 same exact-conversion rule as `ModelBuilder` data above, so boolean, complex, string
 and object arrays, masked entries, values float64 would round, ragged lists and the
-wrong number of dimensions raise a `ValueError` naming the argument.
+wrong number of dimensions raise a `ValueError` naming the argument. The Python layer
+around them (`ForecastSession`, `NamedDesign`, `ForecastDraws`, `backtest()`,
+`naive_forecast()` and the scores) refuses masked entries too.
+
+<a id="exog-column-names"></a>
+**Columns of `exog`.** A coefficient belongs to a position in the design. When the
+training `exog` is a pandas or polars DataFrame, the fit keeps its column names, and a
+forecast from a DataFrame whose columns have other names or another order raises
+`ValueError` and shows both lists. Columns are never reordered. The rules for names are
+those of a [matrix in a graph model](#matrix-column-names): an array on either side is
+used in the order given and nothing is checked, columns labeled 0, 1, ... count as
+unnamed, and training on two columns of the same name raises. These calls check:
+
+- `forecast()` of a fit from `BayesianLocalLevel`, `BayesianSeasonalLocalLevel`,
+  `BayesianLocalLinearTrend`, `StructuralModel` or a dynamic GLM. For a dynamic GLM,
+  pass a list with one DataFrame per series. `fit()`, `forecast()` and
+  `prior_predictive()` raise if their columns differ, or if only some of the designs have
+  names, also for a fit without names.
+- `forecast()` of a `fit_batch()` result, each cell against its own training DataFrame.
+- `LinearGaussianStateSpace.forecast(future_observation_rows=...)`, against the rows given
+  to `with_observation_rows()`, which have one column per state.
+
+`to_json()` of a structural or dynamic GLM fit saves the names. A fit saved by 0.16.0 or
+earlier has none, so its forecasts are not checked.
+
+Nothing checks the order of a coefficient prior: give its mean and covariance in the
+order of the training columns, also when the covariance is a DataFrame. `ForecastSession`
+has its own, stricter check ([named predictors](forecasting-workflows.md#named-predictors-scenarios-and-updates))
+and gives its model arrays, so `session.fit` has no names; forecast through the session.
+`backtest()` cuts both designs from one `exog`, and raises if the DataFrames of a panel do
+not all have the same columns in the same order.
 
 ## Result types
 

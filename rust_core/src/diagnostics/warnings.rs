@@ -25,6 +25,10 @@
 //!   model declares it can hold that quantity constant (see
 //!   [`SamplerTelemetry::NonHamiltonian`]); then the check is only
 //!   unavailable and does not flag the fit.
+//! - Agreement between chains needs [`MIN_CHAINS_TO_COMPARE`] of them. The
+//!   R-hat of a fit with one chain compares the halves of that chain, so it
+//!   cannot show a mode the chain never visited; such a fit reports the
+//!   check as unavailable.
 use super::{DiagnosticsReport, TransitionDiagnosticsReport, MIN_DIAGNOSTIC_DRAWS_PER_CHAIN};
 
 /// Rank-normalized split R-hat above this fails.
@@ -33,6 +37,8 @@ pub const R_HAT_THRESHOLD: f64 = 1.01;
 pub const ESS_THRESHOLD: f64 = 400.0;
 /// A chain's E-BFMI below this fails.
 pub const E_BFMI_THRESHOLD: f64 = 0.3;
+/// The fewest chains that can be compared with each other.
+pub const MIN_CHAINS_TO_COMPARE: usize = 2;
 /// Divergences and saturated trees above this count fail.
 const COUNT_THRESHOLD: f64 = 0.0;
 
@@ -47,6 +53,8 @@ pub enum WarningCode {
     TreeDepthSaturation,
     /// R-hat and ESS could not be computed for a parameter.
     DiagnosticsUnavailable,
+    /// The fit has one chain, so no chains could be compared.
+    SingleChain,
     /// A documented problem of the model's sampler that its diagnostics may
     /// not show on a given fit. No current sampler has one; a structural fit
     /// saved by an earlier version, with an earlier sampler, does.
@@ -58,11 +66,12 @@ pub enum WarningCode {
 
 impl WarningCode {
     /// Every code, in the order [`fit_warnings`] reports them.
-    pub const ALL: [WarningCode; 9] = [
+    pub const ALL: [WarningCode; 10] = [
         WarningCode::RHat,
         WarningCode::EssBulk,
         WarningCode::EssTail,
         WarningCode::DiagnosticsUnavailable,
+        WarningCode::SingleChain,
         WarningCode::Divergences,
         WarningCode::EBfmi,
         WarningCode::TreeDepthSaturation,
@@ -80,6 +89,7 @@ impl WarningCode {
             WarningCode::EBfmi => "e_bfmi",
             WarningCode::TreeDepthSaturation => "tree_depth_saturation",
             WarningCode::DiagnosticsUnavailable => "diagnostics_unavailable",
+            WarningCode::SingleChain => "single_chain",
             WarningCode::KnownLimitation => "known_limitation",
             WarningCode::PriorConflict => "prior_conflict",
         }
@@ -175,8 +185,9 @@ pub enum SamplerTelemetry<'a> {
 }
 
 /// Every failed or unavailable check of one fit, in a fixed order: each
-/// parameter's R-hat, bulk ESS, tail ESS and availability records, then
-/// divergences, E-BFMI per chain and tree-depth saturation.
+/// parameter's R-hat, bulk ESS, tail ESS and availability records, then the
+/// record of a single chain, divergences, E-BFMI per chain and tree-depth
+/// saturation.
 pub fn fit_warnings(
     report: &DiagnosticsReport,
     telemetry: SamplerTelemetry<'_>,
@@ -187,8 +198,9 @@ pub fn fit_warnings(
         SamplerTelemetry::NonHamiltonian { constant, .. } => (false, constant),
     };
     for parameter in &report.params {
-        let held_constant = constant.contains(&parameter.name);
+        let held_constant = Some(constant.contains(&parameter.name));
         parameter_warnings(
+            report.num_chains,
             report.num_draws,
             parameter,
             hamiltonian,
@@ -196,6 +208,7 @@ pub fn fit_warnings(
             &mut warnings,
         );
     }
+    warnings.extend(single_chain_warning(report.num_chains));
     match telemetry {
         SamplerTelemetry::Hamiltonian(transitions) => {
             hamiltonian_warnings(transitions, &mut warnings);
@@ -207,11 +220,31 @@ pub fn fit_warnings(
     warnings
 }
 
+/// The record of a fit whose only chain could not be compared with another.
+pub(crate) fn single_chain_warning(num_chains: usize) -> Option<FitWarning> {
+    (num_chains == 1).then(|| {
+        FitWarning::new(
+            WarningCode::SingleChain,
+            WarningStatus::Unavailable,
+            num_chains as f64,
+            MIN_CHAINS_TO_COMPARE as f64,
+        )
+        .message(format!(
+            "agreement between chains is not checked: the fit has 1 chain, and comparing \
+             chains needs at least {MIN_CHAINS_TO_COMPARE} of them; its R-hat compares the \
+             halves of that chain, so a mode it never visited would not show"
+        ))
+    })
+}
+
+/// `held_constant` is whether the model can hold the parameter constant, or
+/// `None` if the caller cannot tell.
 pub(crate) fn parameter_warnings(
+    num_chains: usize,
     num_draws: usize,
     parameter: &super::ParamDiagnostics,
     hamiltonian: bool,
-    held_constant: bool,
+    held_constant: Option<bool>,
     warnings: &mut Vec<FitWarning>,
 ) {
     use WarningCode::*;
@@ -263,16 +296,18 @@ pub(crate) fn parameter_warnings(
                 1 => format!("{} is", missing[0]),
                 _ => format!("{} are", missing.join(" and ")),
             };
-            let (status, cause) = if held_constant {
-                (Unavailable, "as the model can hold it constant")
-            } else if hamiltonian {
-                (Fail, "so a chain is stuck")
-            } else {
-                (
+            let (status, cause) = match held_constant {
+                Some(true) => (Unavailable, "as the model can hold it constant"),
+                None => (
+                    Fail,
+                    "so either the model holds it constant or a chain is stuck",
+                ),
+                Some(false) if hamiltonian => (Fail, "so a chain is stuck"),
+                Some(false) => (
                     Fail,
                     "although the sampler draws it, so a chain is stuck or its draws \
                      collapsed below floating-point resolution",
-                )
+                ),
             };
             warnings.push(
                 FitWarning::new(DiagnosticsUnavailable, status, f64::NAN, minimum as f64)
@@ -290,12 +325,16 @@ pub(crate) fn parameter_warnings(
     // chains stuck at different values have no ESS but an infinite R-hat.
     let r_hat = parameter.r_hat;
     if r_hat > R_HAT_THRESHOLD {
+        let compared = match num_chains {
+            1 => "the two halves of the only chain",
+            _ => "the chains",
+        };
         warnings.push(
             FitWarning::new(RHat, Fail, r_hat, R_HAT_THRESHOLD)
                 .parameter(name)
                 .message(format!(
                     "R-hat of '{name}' is {r_hat:.4}, above the {R_HAT_THRESHOLD} threshold; \
-                     the chains do not agree"
+                     {compared} do not agree"
                 )),
         );
     }
@@ -316,6 +355,48 @@ pub(crate) fn parameter_warnings(
     }
 }
 
+/// The record of a fit with `divergences` diverged transitions among `draws`.
+pub(super) fn divergence_warning(divergences: usize, draws: usize) -> Option<FitWarning> {
+    (divergences > 0).then(|| {
+        FitWarning::new(
+            WarningCode::Divergences,
+            WarningStatus::Fail,
+            divergences as f64,
+            COUNT_THRESHOLD,
+        )
+        .message(format!(
+            "{divergences} of {draws} draw transitions diverged, above the threshold of \
+             {COUNT_THRESHOLD}; the sampler could not follow the posterior's curvature, so the \
+             draws may be biased"
+        ))
+    })
+}
+
+/// The end of a summary table: a line for each code that failed, with the
+/// message of its record furthest past the threshold and, when there are
+/// more, how many.
+pub(super) fn failure_lines(warnings: &[FitWarning]) -> Vec<String> {
+    let past = |warning: &FitWarning| (warning.value - warning.threshold).abs();
+    WarningCode::ALL
+        .into_iter()
+        .filter_map(|code| {
+            let failed = warnings
+                .iter()
+                .filter(|w| w.code == code && w.status == WarningStatus::Fail);
+            let count = failed.clone().count();
+            let worst = failed.reduce(|a, b| if past(b) > past(a) { b } else { a })?;
+            Some(match count {
+                1 => format!("WARNING: {}", worst.message),
+                _ => format!(
+                    "WARNING: {} (worst of {count} {} warnings)",
+                    worst.message,
+                    code.as_str()
+                ),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn hamiltonian_warnings(
     transitions: &TransitionDiagnosticsReport,
     warnings: &mut Vec<FitWarning>,
@@ -324,18 +405,7 @@ pub(crate) fn hamiltonian_warnings(
     use WarningStatus::*;
     let draws = transitions.total_draw_transitions;
 
-    let divergences = transitions.total_divergences;
-    if divergences > 0 {
-        warnings.push(
-            FitWarning::new(Divergences, Fail, divergences as f64, COUNT_THRESHOLD).message(
-                format!(
-                    "{divergences} of {draws} draw transitions diverged, above the threshold \
-                     of {COUNT_THRESHOLD}; the sampler could not follow the posterior's \
-                     curvature, so the draws may be biased"
-                ),
-            ),
-        );
-    }
+    warnings.extend(divergence_warning(transitions.total_divergences, draws));
 
     for chain in &transitions.chains {
         let index = chain.chain_index;

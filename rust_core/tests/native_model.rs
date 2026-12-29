@@ -1,5 +1,5 @@
 use rustmc_core::data::{DataInputs, MatrixBinding};
-use rustmc_core::model::GraphModel;
+use rustmc_core::model::{compile, template_data_for_spec, GraphModel, ModelSpec};
 use rustmc_core::sampler::SamplerConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,6 +16,7 @@ fn inputs(rows: usize, observed: bool) -> DataInputs {
             ),
             n_rows: rows,
             n_cols: 2,
+            columns: None,
         },
     );
     if observed {
@@ -155,4 +156,46 @@ fn bounded_tail_fit_keeps_raw_positions_for_native_prediction() {
         )
         .unwrap();
     assert_eq!(predictions["obs"], vec![vec![vec![1.0; 2]; 3]]);
+}
+
+/// A joint model can use one likelihood's response as another's predictor. The
+/// data made up to compile it without any must suit both, in either order.
+#[test]
+fn a_response_that_is_also_a_predictor_compiles_in_either_order() {
+    let normal = |name: &str, mu: serde_json::Value, key: &str| {
+        serde_json::json!({
+            "family": "Normal", "name": name, "mu_expr": mu,
+            "sigma": {"Const": 1.0}, "observed_key": key
+        })
+    };
+    let response = |family: &str| {
+        let mut likelihood = normal("amount", serde_json::json!({"Param": "a"}), "y");
+        likelihood["family"] = family.into();
+        likelihood
+    };
+    let read_y = normal("cost", serde_json::json!({"Data": "y"}), "z");
+    let index_y = normal(
+        "level",
+        serde_json::json!({"Gather": {"param_name": "v", "data_key": "y"}}),
+        "z",
+    );
+    for (first, second) in [
+        (response("LogNormal"), read_y),
+        // One level, so 0 is the only index there is.
+        (response("PoissonLog"), index_y),
+    ] {
+        for likelihoods in [[&first, &second], [&second, &first]] {
+            let definition: ModelSpec = serde_json::from_value(serde_json::json!({
+                "dimensions": {}, "potentials": [], "deterministics": [],
+                "priors": [
+                    {"Normal": {"name": "a", "mu": {"Const": 0.0}, "sigma": {"Const": 1.0}}},
+                    {"VectorNormal": {"name": "v", "n": 1, "mu": 0.0, "sigma": 1.0}}
+                ],
+                "likelihoods": likelihoods
+            }))
+            .unwrap();
+            let (vectors, matrices) = template_data_for_spec(&definition).unwrap();
+            compile(&definition, &vectors, &matrices).unwrap();
+        }
+    }
 }

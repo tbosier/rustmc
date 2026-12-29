@@ -8,8 +8,8 @@ use rustmc_core::data::DataInputs;
 /// training data.
 pub(crate) fn prediction_inputs(data: Option<&Bound<'_, PyDict>>) -> PyResult<Option<DataInputs>> {
     data.map(|data| {
-        let (one_d, two_d) = parse_data_dict(data)?;
-        Ok(data_inputs_from_maps(&one_d, &two_d))
+        let (one_d, two_d, columns) = parse_data_dict(data)?;
+        Ok(data_inputs_from_maps(&one_d, &two_d, &columns))
     })
     .transpose()
 }

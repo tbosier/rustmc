@@ -221,7 +221,7 @@ def test_batch_default_seeds_survive_a_failed_cell():
 def test_structural_artifacts_record_the_seed_and_old_ones_keep_the_old_default():
     fit = structural_model().fit(series(), seed=7, **SMALL)
     artifact = json.loads(fit.to_json())
-    assert (artifact["version"], artifact["posterior"]["seed"]) == (2, 7)
+    assert (artifact["version"], artifact["posterior"]["seed"]) == (3, 7)
     restored = mc.StructuralFit.from_json(fit.to_json())
     assert restored.default_forecast_seed == fit.default_forecast_seed
     np.testing.assert_array_equal(draws(restored.forecast(STEPS)), draws(fit.forecast(STEPS)))
@@ -229,6 +229,7 @@ def test_structural_artifacts_record_the_seed_and_old_ones_keep_the_old_default(
     # without a seed with 43, the 0.16.0 default.
     for field in ("seed", "states_integrated_out", "initial_state"):
         del artifact["posterior"][field]
+    del artifact["chains"], artifact["draws"]
     artifact["version"] = 1
     old = mc.StructuralFit.from_json(json.dumps(artifact))
     assert old.default_forecast_seed == 43

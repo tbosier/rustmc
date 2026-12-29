@@ -124,6 +124,10 @@ impl<T: LogDensity + ?Sized> GradientEvaluator for TargetEvaluator<'_, T> {
 /// `None` draws each chain's start uniformly from (-2, 2) as graph fits do.
 /// Result draws remain raw; apply the model's transforms for presentation.
 ///
+/// The streams are keyed by the seed alone, because the target holds its data
+/// where the sampler cannot see them. Give separate fits different seeds, for
+/// example with [`crate::seeding::data_seed`], or their draws can move together.
+///
 /// Every parameter is a scalar here, so `MetricKind::Dense` and
 /// `MetricKind::Auto` adapt a diagonal metric; see the module docs for how
 /// non-finite values are treated.

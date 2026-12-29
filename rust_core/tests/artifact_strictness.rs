@@ -286,3 +286,115 @@ fn a_dynamic_glm_fit_artifact_still_round_trips() {
     // Missing observations survive the null encoding as NaN, not as zeros.
     assert!(observations[0][3].is_nan());
 }
+
+// ---------------------------------------------------------------------------
+// The column names of a structural or dynamic GLM fit's regressors.
+// ---------------------------------------------------------------------------
+
+/// Each case is `encoded` with names a fit could not have, and part of the
+/// message that refuses it.
+fn refuses_names_a_fit_cannot_have(
+    encoded: &str,
+    load: impl Fn(&str) -> Result<(), String>,
+    unnamed_versions: &[u32],
+) {
+    let named = |names: Value| {
+        mutated(encoded, |artifact| {
+            artifact["posterior"]["exog_columns"] = names;
+        })
+    };
+    let good = named(json!(["price", "holiday"]));
+    load(&good).unwrap();
+    for (names, reason) in [
+        (json!(["price"]), "has 2 columns but 1 column names"),
+        (json!(["price", "price"]), "must be unique"),
+        // A null is not an absent list.
+        (Value::Null, "invalid type: null"),
+    ] {
+        let error = load(&named(names)).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+    // Only the current version has them.
+    for &version in unnamed_versions {
+        let error = load(&mutated(&good, |artifact| {
+            artifact["version"] = json!(version);
+            let fields = artifact.as_object_mut().unwrap();
+            fields.remove("chains");
+            fields.remove("draws");
+            let posterior = fields["posterior"].as_object_mut().unwrap();
+            posterior.remove("fitted_with_exposure");
+            if version == 1 {
+                posterior.remove("seed");
+            }
+        }))
+        .unwrap_err();
+        assert!(error.contains("column names need"), "{error}");
+    }
+}
+
+#[test]
+fn a_structural_artifact_refuses_column_names_no_fit_has() {
+    let mut config = structural_config();
+    config.components.push(Component::regression(
+        "x".into(),
+        vec![0.0; 2],
+        vec![1.0, 0.0, 0.0, 1.0],
+        vec![VarianceParameter::Fixed(0.0); 2],
+    ));
+    let design = [[0.0, 1.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]].map(Vec::from);
+    let sampling = SamplingConfig {
+        chains: 1,
+        draws: 2,
+        warmup: 2,
+        thinning: 1,
+        seed: 1,
+        store_states: false,
+    };
+    let mut posterior =
+        structural::fit(&[0.1, 0.2, 0.15, 0.3], Some(&design), &config, &sampling).unwrap();
+    refuses_names_a_fit_cannot_have(
+        &posterior.to_json().unwrap(),
+        |text| {
+            let loaded = StructuralPosterior::from_json(text).map_err(|error| error.to_string())?;
+            assert_eq!(
+                serde_json::from_str::<Value>(&loaded.to_json().unwrap()).unwrap(),
+                serde_json::from_str::<Value>(text).unwrap()
+            );
+            Ok(())
+        },
+        &[1, 2],
+    );
+    // Without a seed it would be saved as version 1, which nothing could load.
+    posterior.exog_columns = Some(vec!["price".into(), "holiday".into()]);
+    assert!(posterior.to_json().is_ok());
+    posterior.seed = None;
+    assert!(posterior.to_json().is_err());
+}
+
+#[test]
+fn a_dynamic_glm_artifact_refuses_column_names_no_fit_has() {
+    let config = DynamicGlmConfig {
+        chains: 1,
+        draws: 2,
+        warmup: 2,
+        ..Default::default()
+    };
+    let y = vec![vec![0., 1., 4., 2.]];
+    let design = vec![[[0.0, 1.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]
+        .map(Vec::from)
+        .to_vec()];
+    let posterior = fit_dynamic_glm(&y, Some(&design), None, &config).unwrap();
+    refuses_names_a_fit_cannot_have(
+        &posterior.to_json(&y).unwrap(),
+        |text| {
+            let (loaded, y) =
+                DynamicGlmPosterior::from_json(text).map_err(|error| error.to_string())?;
+            assert_eq!(
+                serde_json::from_str::<Value>(&loaded.to_json(&y).unwrap()).unwrap(),
+                serde_json::from_str::<Value>(text).unwrap()
+            );
+            Ok(())
+        },
+        &[1],
+    );
+}

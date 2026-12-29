@@ -223,7 +223,11 @@ impl PyStructuralModel {
         store_states: bool,
     ) -> PyResult<PyStructuralFit> {
         let observations = real_vector(observations, "observations")?;
-        let exog = optional_matrix(exog, "exog")?;
+        let design = optional_matrix(exog, "exog")?;
+        let columns = match (exog, &design) {
+            (Some(exog), Some(design)) => training_columns(exog, design, "exog")?,
+            _ => None,
+        };
         let config = SamplingConfig {
             chains,
             draws,
@@ -232,9 +236,10 @@ impl PyStructuralModel {
             seed,
             store_states,
         };
-        let inner = py
-            .allow_threads(|| core::fit(&observations, exog.as_deref(), &self.inner, &config))
+        let mut inner = py
+            .allow_threads(|| core::fit(&observations, design.as_deref(), &self.inner, &config))
             .map_err(inference_error)?;
+        inner.exog_columns = columns.map(|names| names.to_vec());
         Ok(PyStructuralFit { inner })
     }
     #[pyo3(signature=(steps,*,exog=None,draws=1000,seed=43))]
@@ -255,6 +260,7 @@ impl PyStructuralModel {
             .map_err(inference_error)?;
         Ok(PyStructuralForecast {
             inner,
+            uncertainty_kind: "parameter_integrated_prior_predictive",
             names: self.component_names(),
         })
     }
@@ -313,9 +319,10 @@ impl PyStructuralFit {
             (true, false) => "Gibbs over variances with states integrated out (slice steps)",
             (false, _) => "an earlier version's Gibbs over variances given sampled states",
         };
+        let sampler = format!("Sampler: {name}: {steps}");
         self.inner
             .diagnostics()
-            .to_table_with_sampler(Some(&format!("Sampler: {name}: {steps}")))
+            .to_table_with_warnings(Some(&sampler), &self.inner.warnings())
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -408,12 +415,16 @@ impl PyStructuralFit {
         seed: Option<u64>,
     ) -> PyResult<PyStructuralForecast> {
         let seed = forecast_seed(seed, self.inner.seed);
-        let exog = optional_matrix(exog, "exog")?;
+        let design = optional_matrix(exog, "exog")?;
+        if let Some(exog) = exog {
+            match_columns(self.inner.exog_columns.as_deref(), exog, "exog")?;
+        }
         let inner = py
-            .allow_threads(|| self.inner.forecast(steps, exog.as_deref(), seed))
+            .allow_threads(|| self.inner.forecast(steps, design.as_deref(), seed))
             .map_err(inference_error)?;
         Ok(PyStructuralForecast {
             inner,
+            uncertainty_kind: "parameter_integrated_posterior_predictive",
             names: self.component_names(),
         })
     }
@@ -438,6 +449,7 @@ fn array4<'py>(py: Python<'py>, v: &[Vec<Vec<Vec<f64>>>]) -> Bound<'py, PyArray4
 #[pyclass(name = "StructuralForecast", frozen, module = "rustmc")]
 pub(crate) struct PyStructuralForecast {
     inner: StructuralPaths,
+    uncertainty_kind: &'static str,
     names: Vec<String>,
 }
 #[pymethods]
@@ -468,7 +480,7 @@ impl PyStructuralForecast {
     }
     #[getter]
     fn uncertainty_kind(&self) -> &'static str {
-        "parameter_integrated_posterior_predictive"
+        self.uncertainty_kind
     }
     #[getter]
     fn component_names(&self) -> Vec<String> {

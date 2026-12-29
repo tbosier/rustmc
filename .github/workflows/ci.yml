@@ -282,8 +282,8 @@ jobs:
   # source), but publishing one registry by hand and the other from CI is how a
   # version ends up on only one of them. The crate goes first because packaging
   # it builds it once more, so a failure there stops the release before anything
-  # is public. If a later job fails, re-run that job alone: re-running
-  # publish-crate fails, since the version already exists on crates.io.
+  # is public. If a later job fails, re-run the failed jobs: publish-crate skips
+  # its upload when the version already exists on crates.io.
   publish-crate:
     name: Publish rustmc_core to crates.io
     needs: [build, sdist, msrv]

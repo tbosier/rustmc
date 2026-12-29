@@ -54,9 +54,9 @@ it succeeded:
 
 Registry releases are immutable, so inspect package contents and test the final
 revision before tagging. If a later job fails after `publish-crate` succeeded, fix
-the cause and re-run only that job; re-running `publish-crate` fails because the
-version already exists on crates.io. `publish` skips files PyPI already holds, so it
-can be re-run after a partial upload. See
+the cause and re-run the failed jobs. Every publish job can be run again:
+`publish-crate` skips the upload when crates.io already has the version, and `publish`
+skips files PyPI already holds. See
 [Cargo's publishing guide](https://doc.rust-lang.org/cargo/reference/publishing.html).
 
 Release builds use CPython 3.11 and retain the `cp39-abi3` compatibility tag. Native

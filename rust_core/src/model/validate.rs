@@ -1,12 +1,42 @@
 //! Checks a definition must pass before it is compiled: names, references,
 //! hyperparameters and observed values.
+use crate::forecast_common::MAX_MATERIALIZED_VALUES;
 use crate::graph::{Graph, NodeId};
 use crate::param_ref::{validate_param_references, ParamReference};
+use crate::sampler::check_request_size;
 use std::collections::HashMap;
 
 use super::*;
 
+/// Refuse a definition that declares more than [`MAX_MATERIALIZED_VALUES`]
+/// parameters. Compiling allocates a name for each and the template data a
+/// column for each, so this runs before both. `widths` holds the scalar priors
+/// a matrix widens to one parameter per column, once the matrices are known.
+pub(super) fn validate_parameter_count(
+    spec: &ModelSpec,
+    widths: &HashMap<String, usize>,
+) -> ModelResult<()> {
+    let count = spec.priors.iter().fold(0usize, |total, prior| {
+        total.saturating_add(match prior {
+            PriorSpec::VectorNormal { n, .. } => *n,
+            _ => widths.get(prior_name(prior)).copied().unwrap_or(1),
+        })
+    });
+    check_request_size(
+        "the model's parameters",
+        &[count],
+        MAX_MATERIALIZED_VALUES,
+        "shorten its vector priors or narrow the matrices they multiply",
+    )
+    .map_err(ModelError::invalid)?;
+    Ok(())
+}
+
+/// One made-up value for each data key without bound data, to compile a model's
+/// structure. A key can be a response, a predictor and an index at once, and its
+/// value has to be valid as each: 0 is, except as a log-normal response.
 pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)> {
+    validate_parameter_count(spec, &HashMap::new())?;
     let mut one_d = spec.bound_data_1d.clone();
     let mut two_d = spec.bound_data_2d.clone();
     let vector_sizes: HashMap<&str, usize> = spec
@@ -23,40 +53,49 @@ pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)>
         two_d: &mut Data2d,
         vector_sizes: &HashMap<&str, usize>,
     ) -> ModelResult<()> {
-        match expr {
-            MuExpr::ParamTimesData { data_key, .. }
-            | MuExpr::Data(data_key)
-            | MuExpr::Gather { data_key, .. } => {
-                one_d.entry(data_key.clone()).or_insert_with(|| vec![0.0]);
-            }
-            MuExpr::MatVec {
-                param_name,
-                data_key,
-            } => {
-                if !two_d.contains_key(data_key) {
-                    let n_cols = vector_sizes.get(param_name.as_str()).copied().ok_or_else(|| {
-                        ModelError::invalid(format!(
-                            "cannot compile matrix '{}' without bound data: declare '{}' with vector_normal_prior so its column count is structural",
-                            data_key, param_name
-                        ))
-                    })?;
-                    two_d.insert(data_key.clone(), (vec![1.0; n_cols], 1, n_cols));
+        for node in expr.nodes() {
+            match node {
+                MuExpr::ParamTimesData { data_key, .. }
+                | MuExpr::Data(data_key)
+                | MuExpr::Gather { data_key, .. } => {
+                    one_d.entry(data_key.clone()).or_insert_with(|| vec![0.0]);
                 }
+                MuExpr::MatVec {
+                    param_name,
+                    data_key,
+                } => {
+                    if !two_d.contains_key(data_key) {
+                        let n_cols = vector_sizes.get(param_name.as_str()).copied().ok_or_else(|| {
+                            ModelError::invalid(format!(
+                                "cannot compile matrix '{}' without bound data: declare '{}' with vector_normal_prior so its column count is structural",
+                                data_key, param_name
+                            ))
+                        })?;
+                        two_d.insert(data_key.clone(), (vec![1.0; n_cols], 1, n_cols));
+                    }
+                }
+                MuExpr::Add(..)
+                | MuExpr::Binary(..)
+                | MuExpr::Unary(..)
+                | MuExpr::Sum(_)
+                | MuExpr::Const(_)
+                | MuExpr::Param(_) => {}
             }
-            MuExpr::Add(a, b) | MuExpr::Binary(_, a, b) => {
-                visit(a, one_d, two_d, vector_sizes)?;
-                visit(b, one_d, two_d, vector_sizes)?;
-            }
-            MuExpr::Unary(_, a) | MuExpr::Sum(a) => visit(a, one_d, two_d, vector_sizes)?,
-            MuExpr::Const(_) | MuExpr::Param(_) => {}
         }
         Ok(())
+    }
+    for likelihood in &spec.likelihoods {
+        if matches!(likelihood.family, LikelihoodFamily::LogNormal) {
+            one_d
+                .entry(likelihood.observed_key.clone())
+                .or_insert_with(|| vec![1.0]);
+        }
     }
     for likelihood in &spec.likelihoods {
         visit(&likelihood.mu_expr, &mut one_d, &mut two_d, &vector_sizes)?;
         one_d
             .entry(likelihood.observed_key.clone())
-            .or_insert_with(|| vec![1.0]);
+            .or_insert_with(|| vec![0.0]);
     }
     for (_, expr) in spec.potentials.iter().chain(&spec.deterministics) {
         visit(expr, &mut one_d, &mut two_d, &vector_sizes)?;

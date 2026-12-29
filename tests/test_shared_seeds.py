@@ -5,6 +5,8 @@ run. Up to 0.16.0 that gave every series the same stream, so forecasts of
 unrelated series moved together: summed over series, their intervals were far too
 wide, and differences between series far too narrow.
 """
+import json
+
 import numpy as np
 import pytest
 
@@ -129,6 +131,113 @@ def test_graph_model_predictions_of_separate_fits_are_independent_at_one_seed():
     np.testing.assert_allclose(at_one - at_zero, fits[0].get_samples()["b"], atol=1e-9)
 
 
+def normal_mean(data):
+    """`m ~ N(0, 1)`, `y ~ N(m, 1)`: the posterior's shape depends only on the number of values."""
+    builder = mc.ModelBuilder(data=data)
+    builder.normal_likelihood("obs", builder.normal_prior("m", 0.0, 1.0), 1.0, "y")
+    return builder
+
+
+# One draw from each of 2,000 chains, so that the draws are independent of each other.
+ONE_DRAW = dict(chains=2000, draws=1, warmup=1, show_progress=False)
+GRAPH_FITS = {
+    # With tiny steps a draw stays next to its chain's starting point.
+    "starting points": lambda model, data: model.sample(data, step_size=1e-9, **ONE_DRAW),
+    "nuts": lambda model, data: model.sample(data, step_size=0.3, **ONE_DRAW),
+    "hmc": lambda model, data: model.sample(data, step_size=0.3, sampler="hmc", **ONE_DRAW),
+    "pathfinder starts": lambda model, data: model.sample(data, init="pathfinder", step_size=1e-9, **ONE_DRAW),
+    "pathfinder": lambda model, data: model.pathfinder(data, num_psis_draws=4000),
+    "batch cell": lambda model, data: model.sample_batch([data], ids=["a"], step_size=0.3, **ONE_DRAW).get("a"),
+}
+
+
+def draws_of(fit):
+    return np.asarray(fit.get_samples()["m"]).ravel()
+
+
+@pytest.mark.parametrize("method", GRAPH_FITS)
+def test_posterior_draws_of_separate_graph_fits_are_independent_at_one_seed(method):
+    model = normal_mean({"y": np.zeros(2)}).compile()
+    a, b = (draws_of(GRAPH_FITS[method](model, {"y": np.array(y)})) for y in ([1.0, 2.0], [3.0, 4.0]))
+    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+
+
+def test_every_way_to_fit_a_graph_model_draws_the_same_at_one_seed():
+    data = {"y": np.array([1.0, 2.0])}
+    spec, model = normal_mean(data).build(), normal_mean(data).compile()
+    size = dict(chains=2, draws=50, warmup=50)
+    kwargs = dict(size, show_progress=False)
+    expected = draws_of(mc.sample(spec, seed=9, max_tree_depth=8, **kwargs))
+    others = {
+        "compiled": model.sample(data, seed=9, max_tree_depth=8, **kwargs),
+        "bound": model.sample(model.bind(data), seed=9, max_tree_depth=8, **kwargs),
+        "experimental hook": model._experimental_nuts(data, seed=9, max_tree_depth=8, **size)["fit"],
+        "batch_sample": mc.batch_sample([(spec, data)], seed=9, **kwargs)[0],
+        "sample_batch": model.sample_batch([data], seed=9, seed_policy="position_v0", **kwargs)[0],
+    }
+    for name, fit in others.items():
+        np.testing.assert_array_equal(draws_of(fit), expected, err_msg=name)
+    # By default a cell's seed also depends on its ID.
+    cell_seed = mc.forecast_cell_seed(9, "a")
+    expected = draws_of(model.sample(data, seed=cell_seed, max_tree_depth=8, **kwargs))
+    np.testing.assert_array_equal(draws_of(model.sample_batch([data], ids=["a"], seed=9, **kwargs)[0]), expected)
+    with model.sample_iter([("a", data)], seed=9, **kwargs) as stream:
+        np.testing.assert_array_equal(draws_of(next(iter(stream)).fit), expected)
+
+
+def test_a_graph_fit_is_keyed_to_its_observations_and_not_its_predictors():
+    def start(x, y):
+        builder = mc.ModelBuilder(data={"x": np.array(x), "y": np.array(y)})
+        builder.normal_likelihood("obs", builder.normal_prior("m", 0.0, 1.0) * "x", 1.0, "y")
+        return draws_of(mc.sample(builder.build(), step_size=1e-9, seed=42, **ONE_DRAW))
+
+    first = start([1.0, 1.0], [1.0, 2.0])
+    np.testing.assert_allclose(start([1.0, -3.0], [1.0, 2.0]), first, atol=1e-4)
+    assert abs(np.corrcoef(start([1.0, 1.0], [1.0, 2.5]), first)[0, 1]) < LIMIT
+
+
+def test_a_graph_model_without_a_likelihood_is_keyed_to_all_its_data():
+    # The same posteriors as `normal_mean`, but the data enter through a potential, which
+    # does not say which of them were observed.
+    def fit(y):
+        builder = mc.ModelBuilder(data={"y": np.array(y)})
+        builder.potential("likelihood", (-0.5 * (builder.normal_prior("m", 0.0, 1.0) - builder.data("y")) ** 2).sum())
+        return draws_of(builder.compile().pathfinder({"y": np.array(y)}, num_psis_draws=4000))
+
+    assert abs(np.corrcoef(fit([1.0, 2.0]), fit([3.0, 4.0]))[0, 1]) < LIMIT
+
+    # Matrices count too. These two give one posterior, so draws at one key would be equal.
+    def matrix_fit(x):
+        builder = mc.ModelBuilder()
+        mean = builder.vector_normal_prior("m", 1, 0.0, 1.0) @ "X"
+        builder.potential("likelihood", (-0.5 * mean ** 2).sum())
+        fit = builder.compile().pathfinder({"X": np.array(x)}, num_psis_draws=4000)
+        return np.asarray(fit.get_samples()["m[0]"]).ravel()
+
+    assert abs(np.corrcoef(matrix_fit([[1.0], [2.0]]), matrix_fit([[1.0], [-2.0]]))[0, 1]) < LIMIT
+
+
+def test_every_response_counts_and_so_does_how_they_are_split():
+    def fit(first, second):
+        builder = mc.ModelBuilder(dims={"z": "other"})
+        m = builder.normal_prior("m", 0.0, 1.0)
+        for key in ("y", "z"):
+            builder.normal_likelihood(key + "_obs", m, 1.0, key)
+        data = {"y": np.array(first), "z": np.array(second)}
+        return draws_of(builder.compile().pathfinder(data, num_psis_draws=4000))
+
+    first = fit([1.0], [2.0, 3.0])
+    for other in (fit([1.0], [4.0, 5.0]), fit([1.0, 2.0], [3.0])):
+        assert abs(np.corrcoef(first, other)[0, 1]) < LIMIT
+
+
+def test_prior_predictive_draws_of_graph_models_share_their_noise():
+    # As for the other priors, their stream does not depend on the data.
+    a, b = (mc.sample_prior_predictive(normal_mean({"y": np.array(y)}).build(), seed=5)["m"]
+            for y in ([1.0, 2.0], [3.0, 4.0]))
+    np.testing.assert_array_equal(a, b)
+
+
 def test_a_fit_forecasts_with_the_same_noise_whatever_the_future_inputs():
     fit = MODELS["regression"][0](1)
     low, high = (fit.forecast(3, exog=np.full((3, 1), v), seed=9).observation_samples for v in (0.0, 1.0))
@@ -154,18 +263,26 @@ def test_a_naive_forecast_ignores_how_zero_and_missing_are_written():
     np.testing.assert_array_equal(mc.naive_forecast(y, 3), mc.naive_forecast(other, 3))
 
 
-def test_predictions_do_not_share_noise_when_first_draws_saturate():
-    # Both fits' first draws of `p` round to 1, so one draw cannot tell them apart.
-    def fit(observed):
-        builder = mc.ModelBuilder(data={"y": np.array([observed])})
-        builder.normal_likelihood("obs", builder.beta_prior("p", 1.0, 0.05), 1.0, "y")
-        return mc.sample(builder.build(), seed=42, show_progress=False)
+def test_predictions_do_not_share_noise_when_every_draw_saturates():
+    # The logistic of 40 or more is exactly 1, so only the sampler's positions
+    # tell these two posteriors apart. They are written into a saved fit because
+    # where a sampler lands depends on the platform's rounding.
+    builder = mc.ModelBuilder(data={"y": np.array([0.5])})
+    builder.normal_likelihood("obs", builder.beta_prior("p", 1.0, 1.0), 1.0, "y")
+    saved = json.loads(mc.sample(builder.build(), draws=1000, chains=4, show_progress=False).to_json())
+    for transition in sum(saved["posterior"]["transitions"], []):
+        transition["energy"] = 100.0  # Loading refuses less than the potential energy there.
 
-    fits = [fit(0.26), fit(0.39)]
-    first = [f.get_samples_2d()["p"].reshape(-1)[0] for f in fits]
-    assert min(first) > 1 - 1e-12
-    a, b = (np.asarray(f.predict()["obs"]).ravel() for f in fits)
-    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+    def saturated(start):
+        posterior = saved["posterior"]
+        posterior["samples"] = np.ones((4, 1000, 1)).tolist()
+        posterior["unconstrained_samples"] = (start + np.arange(4000.0).reshape(4, 1000, 1) / 4000).tolist()
+        fit = mc.FitResult.from_json(json.dumps(saved))
+        assert (fit.get_samples_2d()["p"] == 1).all()
+        return np.asarray(fit.predict()["obs"]).ravel()
+
+    np.testing.assert_array_equal(saturated(40.0), saturated(40.0))
+    assert abs(np.corrcoef(saturated(40.0), saturated(41.0))[0, 1]) < LIMIT
 
 
 def test_one_set_of_values_split_into_other_programs_is_other_data():
