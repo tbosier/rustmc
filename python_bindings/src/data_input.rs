@@ -166,8 +166,8 @@ pub(crate) fn real_numbers(
 const MAX_NESTING: usize = 64;
 
 /// Whether NumPy reads `value` element by element, as it does a list, a tuple
-/// or a deque. Text is one value to NumPy, and the elements of the other types
-/// left out here are plain numbers.
+/// or a deque. Text is one value to NumPy. It reads the other types left out
+/// here as arrays, and the type of that array shows what they hold.
 fn holds_elements(value: &Bound<'_, PyAny>) -> bool {
     value.downcast::<PySequence>().is_ok()
         && !(value.is_instance_of::<PyString>()
@@ -222,7 +222,11 @@ fn refuse_inexact_elements(
                 if !exact {
                     return Err(inexact_integer(subject, &integer.to_string(), None));
                 }
-            } else if item.is_instance(&ndarray)? || item.is_instance(&generic)? {
+            } else if item.is_instance(&ndarray)?
+                || item.is_instance(&generic)?
+                || item.is_instance_of::<PyRange>()
+                || item.is_instance_of::<PyMemoryView>()
+            {
                 real_numbers(&item, subject)?;
             } else if holds_elements(&item) {
                 pending.push((item, depth + 1));
