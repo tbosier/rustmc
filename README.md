@@ -96,7 +96,8 @@ general sampler cannot, and they are not all the same kind: Gibbs over the
 variances with the states integrated out for the Gaussian state-space models, exact
 independent conjugate draws for AR, block elliptical slice
 sampling for dynamic GLMs, and for runoff either exact conjugate
-draws or latent-count Gibbs, depending on whether every ultimate total is known.
+draws or slice sampling with the missing counts integrated out, depending on whether
+every ultimate total is known.
 `sampler_stats["sampler"]` on a fit names the one that ran.
 
 What they share is narrower than "one engine" suggests. `diagnostics` is genuinely

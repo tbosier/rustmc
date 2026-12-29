@@ -109,21 +109,52 @@ credible cohort-scale prior; the defaults are not calibrated to a business domai
 All unknown cohorts use these same fixed hyperparameters, with independent
 intensities conditional on them. No hierarchy over intensities is inferred.
 
-Mixed known/unknown triangles use blocked latent-count Gibbs updates:
+If any ultimate is unknown, `p` is sampled with the missing counts and the
+intensities integrated out. Write `n_i` for cohort `i`'s observed events and `e_i` for
+the summed probability of its observed lags. The posterior density of `p` is
+proportional to the product of
 
-1. Given `p`, draw each unknown intensity from
-   `Gamma(shape + observed_count, rate + observed_probability_mass)` and regenerate
-   its missing independent Poisson counts. For known totals, regenerate missing
-   counts by a multinomial allocation of the known remainder.
-2. Draw `p ~ Dirichlet(alpha + all_completed_column_sums)`.
+```text
+prod_l p_l^(alpha_l - 1 + events observed at lag l)
+(total_rate + e_i)^-(total_shape + n_i)      for each unknown ultimate
+(1 - e_i)^(N_i - n_i)                        for each known ultimate N_i
+```
+
+Each iteration takes a series of slice-sampling steps on this density. A step moves
+probability between two adjacent blocks of lags and keeps the proportions within each
+block. For each retained draw, the unknown intensities are then drawn from
+`Gamma(total_shape + n_i, rate=total_rate + e_i)`, their missing counts from Poisson
+distributions, and the rest of each known total from a multinomial distribution over its
+unobserved lags.
 
 This targets the posterior of observed cells, integrating unknown totals rather
 than normalizing incomplete rows to one. An observed zero contributes exposure;
 a future cell does not. Fully unobserved cohorts retain their ultimate-count
 prior marginal. All-zero cohorts remain usable under proper priors. Intensities,
 completed allocations, and lag probabilities in each retained draw belong to the
-same joint posterior. `sampler` reports `latent_count_gibbs`; choose adequate warmup
-and retained draws and inspect diagnostics, especially with weak development data.
+same joint posterior. `sampler` reports `collapsed_slice`.
+
+Before this sampler, fits with an unknown ultimate alternated between drawing the
+missing counts and drawing `p`, and `sampler` reported `latent_count_gibbs`. Those
+draws are unreliable when cohorts have more than a few dozen events and the tail, or
+another lag, is mostly unobserved: each step in `p` shrinks as counts grow, while the
+unobserved part stays uncertain. More warmup and draws do not fix that in practice, so
+refit instead.
+
+Check `warnings()` on every fit, but do not rely on it when an `alpha` entry is below
+about 0.01 at a lag with no observed events. That lag's probability can then be either
+negligible or large, with little in between. Its events may rest on a few draws, and the
+chain can move between the two cases rarely, so the reserve can be well off with no
+warning. Use a larger `alpha` there if your prior allows it, or run many more draws and
+compare seeds.
+
+With `alpha` near 0.05 at every lag, the bulk ESS of a default fit can end at 300 to 400.
+`warnings()` reports that, and more draws fix it.
+
+Rounding also biases the reserve, with no warning, when the observed events of all cohorts
+add up to more than about 1e15 and `total_rate` is so small that as many again could be
+missing. In one such check the mean reserve was right at 1e15 events and 16% too low at
+2e15.
 
 ## Returned paths and aggregation
 
@@ -166,9 +197,20 @@ that construction. In particular, simply aligning draw indices does not establis
 posterior dependence between separate models.
 
 Tests check complete-triangle Dirichlet moments, censored Beta-binomial predictions,
-independent quadrature for an unknown-total posterior, Gamma-Poisson prior moments,
-zero-versus-future masks, total conservation, seeded reproducibility, shared-lag
-recovery, and a small rolling-valuation holdout against uniform remaining-lag
-allocation. The holdout is a deterministic simulated regression test, not a general
-calibration or performance claim. See `examples/payment_triangle_runoff.py` for an
-end-to-end example with a conservation check.
+Gamma-Poisson prior moments, zero-versus-future masks, total conservation, seeded
+reproducibility, shared-lag recovery, and a small rolling-valuation holdout against
+uniform remaining-lag allocation. The holdout is a deterministic simulated regression
+test, not a general calibration or performance claim. See
+`examples/payment_triangle_runoff.py` for an end-to-end example with a conservation
+check.
+
+With unknown ultimates, the mean and variance of the tail probability, of the open reserve
+and of the unknown cohorts' missing events at each regular lag are compared with
+quadrature at expected ultimates of 5 to 100,000 events per cohort, for two regular lags
+and a tail, and in one triangle with three regular lags. At a handful of events with three
+regular lags they are also compared with simulations of the model that reproduce the
+observed cells, as are the payments in each of the next three periods. At extreme counts
+and priors a probability or the reserve is compared with closed forms. A mixing test
+requires R-hat below 1.01 and bulk ESS above 400 of 4,000 draws for every parameter in
+fifteen triangles, with 3 to 24 lag categories and expected ultimates of 5 to 1,000,000
+events per unknown cohort, eight of them with known ultimates as well.
