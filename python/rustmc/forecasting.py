@@ -1,10 +1,11 @@
 """Named forecast draws, scenario forecasts, portable storage, and refit updates."""
 from __future__ import annotations
 
+from collections import abc
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -66,7 +67,8 @@ class NamedDesign:
         if len(set(names)) != len(names) or any(not isinstance(name, str) or not name for name in names):
             raise ValueError("feature names must be unique nonempty strings")
         columns = _feature_names(self.values)
-        if columns is not None and columns != names:
+        # A label 1.0 is named "1" here, but str(1.0) names it as well.
+        if columns is not None and names != columns and names != _feature_names(self.values, str):
             raise ValueError(f"the DataFrame's columns {columns!r} do not match the features {names!r}; "
                 "select its columns in the order of the features, or pass an array")
         values.setflags(write=False)
@@ -83,30 +85,36 @@ def _require_features(names: tuple[str, ...], expected: Sequence[str]) -> None:
         raise ValueError(f"future features {names!r} must match training order {tuple(expected)!r}")
 
 
-def _feature_names(design: Any) -> tuple[str, ...] | None:
+def _label_name(label: Any) -> str:
+    """The text of a column label; a whole number has one, as an int or a float, as in pandas."""
+    whole = isinstance(label, (float, np.floating)) and float(label).is_integer()
+    return str(int(label) if whole else label)
+
+
+def _feature_names(design: Any, name: Callable[[Any], str] = _label_name) -> tuple[str, ...] | None:
     """The names a design carries, or None: a NamedDesign's features or a DataFrame's columns.
 
-    ``columns`` with ``to_numpy`` identifies a pandas or polars DataFrame without importing either.
+    ``columns``, ``dtypes`` and ``to_numpy`` identify a pandas or polars DataFrame without importing
+    either. An xarray DataArray has no ``dtypes``, but has ``columns`` if a dimension is called that.
     Columns labeled 0, 1, ... only say their position, as in a frame made from an array, so they
-    count as no names. A panel can be a list with one DataFrame per series.
+    count as no names. A panel can be a list, or another sequence, with one DataFrame per series.
     """
     if isinstance(design, NamedDesign):
         return design.features
-    if isinstance(design, (list, tuple)):
-        panel = {None if isinstance(part, (list, tuple)) else _feature_names(part) for part in design}
+    if isinstance(design, abc.Sequence) and not isinstance(design, memoryview):
+        panel = {None if isinstance(part, abc.Sequence) else _feature_names(part, name) for part in design}
         if len(panel) > 1:
             raise ValueError("every design of a panel must have the same column names in the same order")
         return panel.pop() if panel else None
-    if not (hasattr(design, "columns") and hasattr(design, "to_numpy")):
+    if not all(hasattr(design, attribute) for attribute in ("columns", "dtypes", "to_numpy")):
         return None
-    # A whole number is one label as an int or a float, as pandas has it.
-    labels = tuple(int(label) if isinstance(label, (float, np.floating)) and float(label).is_integer() else label
-                   for label in design.columns)
-    if all(isinstance(label, (int, np.integer)) and not isinstance(label, bool) and label == position
+    # Names are text, because a missing label (NaN) does not equal itself. The text also tells 0
+    # from False and from a NumPy time offset, which are integers equal to it.
+    labels = tuple(design.columns)
+    if all(isinstance(label, (int, float, np.integer, np.floating)) and _label_name(label) == str(position)
            for position, label in enumerate(labels)):
         return None
-    # As text, because a missing label (NaN) does not equal itself.
-    names = tuple(str(label) for label in labels)
+    names = tuple(name(label) for label in labels)
     if len(set(names)) != len(names):
         raise ValueError(f"DataFrame column names must be unique to be checked; got {names!r}")
     return names
