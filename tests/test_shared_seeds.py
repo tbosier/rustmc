@@ -320,8 +320,6 @@ def test_posterior_draws_of_separate_series_are_independent_at_one_seed(name):
     ess = [d["ess_bulk"] for f in (a, b) for d in f.diagnostics()]
     # Correlated draws are worth fewer, so chance correlations are larger.
     limit = 5 / np.sqrt(min(v for v in ess if np.isfinite(v)))
-    if name == "dynamic glm" and limit > 0.2:
-        pytest.skip("the chains mix too slowly for their correlation to mean anything")
     assert limit < 0.2
     a, b = (f.get_samples_2d() for f in (a, b))
     compared = 0

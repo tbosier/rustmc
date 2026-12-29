@@ -179,10 +179,10 @@ variance priors can materially influence singleton programs and weakly populated
 A forecasting fit is limited to 25 million iterations over all of its chains, where each
 chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
 sampling starts. `fit_batch` applies the limit to each cell; with `errors="collect"` the
-error is in the batch's `.errors` instead of being raised. A fit that is sampled exactly
-runs neither its warmup nor its thinned iterations, so they do not count: this is the
-case for a runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no
-positive amount.
+error is in the batch's `.errors` instead of being raised. Two kinds of fit are sampled
+exactly and run neither warmup nor thinned iterations, so the limit does not apply: a
+runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no positive
+amount.
 
 `sample()`, `CompiledModel.sample()` and the graph-model batch calls have the same limit
 on `chains * (warmup + draws)` and raise `ValueError`. An HMC transition can take at most
@@ -1562,7 +1562,7 @@ unnamed, and training on two columns of the same name raises. These calls check:
   to `with_observation_rows()`, which have one column per state.
 
 `to_json()` of a structural or dynamic GLM fit saves the names. A fit saved by 0.16.0 or
-earlier has none, so its forecasts are not checked.
+earlier has none, so its forecasts are not checked against its training design.
 
 Nothing checks the order of a coefficient prior: give its mean and covariance in the
 order of the training columns, also when the covariance is a DataFrame. `ForecastSession`

@@ -33,7 +33,7 @@ versioning while the public API is stabilized.
   of separate graph models could move together too: draws of a normal mean given two
   observations correlated at 1.0 between datasets with Pathfinder or `init="pathfinder"`.
   HMC draws moved together less. NUTS draws from random starts did so in that model, with
-  correlations up to 0.27, but not measurably in a regression, a hierarchical model or a
+  correlations up to 0.29, but not measurably in a regression, a hierarchical model or a
   Poisson model. **Any total, difference or probability computed across separately fitted
   series was affected**: in those cases a total's standard deviation was too large and a
   difference's too small. Forecasts of one series on its own were not affected, nor were
@@ -217,10 +217,12 @@ versioning while the public API is stabilized.
   `summary()` and `sampler_stats["sampler"]` now say which steps ran, and the new
   `sampler_stats["fallback_reason"]` why the old ones did. `sampler` reads
   `approximation_elliptical_slice`, `independent_gaussian` where the posterior is
-  Gaussian, or for the old steps `block_elliptical_slice` as before. Scale predictors to
-  a standard deviation near 1: a sparse panel with raw ones in the tens or more can
-  still mix badly, which `warnings()` reports. "Inference, missingness, and numerical
-  behavior" in `docs/dynamic-glm.md` has the details.
+  Gaussian, or for the old steps `block_elliptical_slice` as before. A hurdle fit whose
+  two components differ names both, as in `severity independent_gaussian, occurrence
+  approximation_elliptical_slice`. Scale predictors to a standard deviation near 1: a
+  sparse panel with raw ones in the tens or more can still mix badly, which `warnings()`
+  reports. "Inference, missingness, and numerical behavior" in `docs/dynamic-glm.md` has
+  the details.
 - A dynamic count fit no longer stops with "initial likelihood is not finite" because a
   large predictor overflowed a rate at the start of a chain. The start now moves toward
   the prior mean until the likelihood is finite, and the error is left for a prior mean
@@ -338,7 +340,8 @@ versioning while the public API is stabilized.
   follow the rule for lists when given as a `deque`, a `UserList` or another type
   registered as a `collections.abc.Sequence`: `True`/`False`, masked entries and integers
   that float64 would round raise. Before, they were converted. So were the elements of a
-  `range` or a `memoryview` inside a list that also holds floats.
+  `range`, a `memoryview`, a DataFrame or a Series inside a list that also holds floats:
+  a boolean DataFrame beside a float one in a dynamic GLM's `exog` now raises.
 - A `StructuralFit` artifact stores its numbers of chains and draws, and `from_json()`
   refuses one that holds different numbers. Before, an artifact with one of its chains
   deleted loaded without an error and forecast from the chains that were left. The counts
@@ -383,7 +386,7 @@ versioning while the public API is stabilized.
     the rows given to `with_observation_rows()`.
   - `to_json()` of a structural or dynamic GLM fit saves the names, in versions 3 and 2 of
     their artifacts, which 0.16.0 and earlier cannot load. A fit saved by 0.16.0 or
-    earlier has no names, so its forecasts are not checked.
+    earlier has no names, so its forecasts are not checked against its training design.
 
 ### Breaking changes
 
@@ -392,15 +395,14 @@ versioning while the public API is stabilized.
   `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
   literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
   `carried_noise: None` to keep their old meaning. Python is unaffected.
-- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
-  `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
-  artifact, whose count forecasts need exposure) and `steps` field (`Option<Vec<Steps>>`,
-  one entry per component, `None` for one that does not record them).
+- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need three new fields:
+  `fitted_with_exposure` (`Option<bool>`, `None` for one loaded from a version 1
+  artifact, whose count forecasts need exposure), `steps` (`Option<Vec<Steps>>`, one
+  entry per component, `None` for one that does not record them) and `exog_columns`
+  (`Option<Vec<String>>`, `None` for a design without column names).
 - Rust only: `elliptical_slice::update` checks that the block it updates is finite, not
   the whole state, and the message of its `InvalidInput` error says so. With 200 groups
   the check took over half of a dynamic GLM fit.
-  artifact, whose count forecasts need exposure) and the new `exog_columns` field
-  (`Option<Vec<String>>`, `None` for a design without column names).
 - Rust only: struct literals of `data::MatrixBinding` need the new `columns` field, with
   `None` for a matrix without column names. `data::BindError` has two new variants,
   `ColumnNameCount` and `RepeatedColumnName`, so an exhaustive `match` on it needs two

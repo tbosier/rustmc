@@ -233,17 +233,15 @@ pub(crate) fn holds_elements(value: &Bound<'_, PyAny>) -> bool {
 
 /// Refuse list elements that `numpy.asarray` would silently turn into other
 /// numbers: booleans (read as 0 and 1), integers that float64 would round
-/// when the list also holds floats, and arrays or NumPy scalars inside the
-/// list that [`real_numbers`] would refuse on their own (masked entries,
-/// booleans, inexact integers or long doubles).
+/// when the list also holds floats, and arrays, NumPy scalars or DataFrames
+/// inside the list that [`real_numbers`] would refuse on their own (masked
+/// entries, booleans, inexact integers or long doubles).
 fn refuse_inexact_elements(
     numpy: &Bound<'_, PyModule>,
     value: &Bound<'_, PyAny>,
     subject: &str,
 ) -> PyResult<()> {
     let integer_type = numpy.getattr("integer")?;
-    let generic = numpy.getattr("generic")?;
-    let ndarray = numpy.getattr("ndarray")?;
     let mut pending = vec![(value.clone(), 1)];
     while let Some((sequence, depth)) = pending.pop() {
         if depth > MAX_NESTING {
@@ -276,8 +274,7 @@ fn refuse_inexact_elements(
                 if !exact {
                     return Err(inexact_integer(subject, &integer.to_string(), None));
                 }
-            } else if item.is_instance(&ndarray)?
-                || item.is_instance(&generic)?
+            } else if item.hasattr("__array__")?
                 || item.is_instance_of::<PyRange>()
                 || item.is_instance_of::<PyMemoryView>()
             {

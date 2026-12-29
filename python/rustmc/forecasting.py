@@ -96,6 +96,7 @@ def _feature_names(design: Any, name: Callable[[Any], str] = _label_name) -> tup
 
     ``columns``, ``dtypes`` and ``to_numpy`` identify a pandas or polars DataFrame without importing
     either. An xarray DataArray has no ``dtypes``, but has ``columns`` if a dimension is called that.
+    A Series has one dimension, and ``columns`` if an entry is called that.
     Columns labeled 0, 1, ... only say their position, as in a frame made from an array, so they
     count as no names. A panel can be a list, or another sequence, with one DataFrame per series.
     """
@@ -106,7 +107,8 @@ def _feature_names(design: Any, name: Callable[[Any], str] = _label_name) -> tup
         if len(panel) > 1:
             raise ValueError("every design of a panel must have the same column names in the same order")
         return panel.pop() if panel else None
-    if not all(hasattr(design, attribute) for attribute in ("columns", "dtypes", "to_numpy")):
+    if (not all(hasattr(design, attribute) for attribute in ("columns", "dtypes", "to_numpy"))
+            or getattr(design, "ndim", 2) != 2):
         return None
     # Names are text, because a missing label (NaN) does not equal itself. The text also tells 0
     # from False and from a NumPy time offset, which are integers equal to it.
