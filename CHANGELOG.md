@@ -89,10 +89,6 @@ versioning while the public API is stabilized.
   exact rational arithmetic at levels up to 1e11. A forecast is still a sum of terms as
   large as the series, so it carries rounding of that size. The model is the same, but
   seeded draws change.
-  series, without an error. It now fits the series minus its median, with the prior
-  mapped to match, by orthogonal rotations. That agrees with exact rational arithmetic
-  at levels up to 1e11. The posterior is the same, but seeded draws
-  change.
 - `DirichletMultinomialRunoff` fits with an unknown ultimate no longer stop mixing as
   counts grow. The old sampler alternated between drawing the missing counts and drawing
   the lag probabilities. Its steps shrank as counts grew, so with more than a few dozen
