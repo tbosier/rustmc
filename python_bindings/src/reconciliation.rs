@@ -174,6 +174,7 @@ impl PyHierarchy {
 pub(crate) struct PyReconciledForecast {
     inner: CoreReconciledForecast,
     hierarchy: CoreHierarchy,
+    uncertainty_kind: Option<String>,
 }
 
 impl PyReconciledForecast {
@@ -239,6 +240,13 @@ impl PyReconciledForecast {
     #[getter]
     fn method(&self) -> &'static str {
         self.inner.method
+    }
+
+    /// The `uncertainty_kind` of the forecast that was reconciled, or `None`
+    /// for draws that did not have one, such as an array.
+    #[getter]
+    fn uncertainty_kind(&self) -> Option<&str> {
+        self.uncertainty_kind.as_deref()
     }
 
     /// The MinT shrinkage intensity used, or `None` for other methods.
@@ -377,7 +385,7 @@ fn parse_method(
 /// Reconcile `(chain, draw, node, step)` draws. `rustmc.reconcile` adapts
 /// forecast objects and name-keyed inputs to this.
 #[pyfunction(name = "_reconcile")]
-#[pyo3(signature = (draws, hierarchy, method, residuals=None, history=None))]
+#[pyo3(signature = (draws, hierarchy, method, residuals=None, history=None, uncertainty_kind=None))]
 fn reconcile<'py>(
     py: Python<'py>,
     draws: &Bound<'py, PyAny>,
@@ -385,6 +393,7 @@ fn reconcile<'py>(
     method: &str,
     residuals: Option<&Bound<'py, PyAny>>,
     history: Option<&Bound<'py, PyAny>>,
+    uncertainty_kind: Option<String>,
 ) -> PyResult<PyReconciledForecast> {
     let residuals = residuals
         .map(|value| real_matrix(value, "residuals"))
@@ -407,7 +416,11 @@ fn reconcile<'py>(
             core_reconcile(&hierarchy, &base, &method)
         })
         .map_err(reconciliation_error)?;
-    Ok(PyReconciledForecast { inner, hierarchy })
+    Ok(PyReconciledForecast {
+        inner,
+        hierarchy,
+        uncertainty_kind,
+    })
 }
 
 /// A float64 array by the exact conversion every array argument uses, so the

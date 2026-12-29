@@ -9,12 +9,12 @@ particular model: [structural composition](structural-forecasting.md),
 [sparse amounts](sparse-amounts.md), and [payment runoff](runoff.md).
 
 These models do not use `ModelBuilder` or the NUTS sampler. Each has its own
-constructor and its own kernel: Gibbs with FFBS for the Gaussian state-space models
-(the local linear trend without `exog` integrates its states out instead), exact
-conjugate draws for AR, block elliptical slice sampling for dynamic GLMs, and for
-runoff either exact conjugate draws or latent-count Gibbs, depending on whether every
-ultimate total is known. A fit's `sampler_stats` names the one that ran. Where the
-draws are exact and independent there is no warmup and no convergence period, so read
+constructor and its own kernel: Gibbs over the variances with the states integrated
+out for the Gaussian state-space models, exact conjugate draws for AR, block elliptical
+slice sampling for dynamic GLMs, and for runoff either exact conjugate draws or slice
+sampling with the missing counts integrated out, depending on whether every ultimate
+total is known. A fit's `sampler_stats` names the one that ran. Where the draws are
+exact and independent there is no warmup and no convergence period, so read
 `sampler_stats` before interpreting a diagnostic.
 
 They return their own fit classes rather than the `FitResult` from
@@ -63,9 +63,13 @@ establish moment existence. Dates are explicit labels; the library does not infe
 fill missing calendar rows, or generate holidays.
 
 Use `model.prior_predict(...)` for structural models and `model.prior_predictive(...)`
-for dynamic GLMs before fitting. Historical states/components are optional for structural
-fits. The [structural guide](structural-forecasting.md) explains state timing and priors;
-the [dynamic GLM guide](dynamic-glm.md) explains panel/exposure shapes and fixed scales.
+for dynamic GLMs before fitting. Both return the type `forecast()` returns, and
+`uncertainty_kind` tells them apart: it is `"parameter_integrated_prior_predictive"` for
+a structural prior predictive and `"parameter_integrated_posterior_predictive"` for a
+forecast. The dynamic GLMs add `_conditional_on_fixed_scales` to both. Historical
+states/components are optional for structural fits. The
+[structural guide](structural-forecasting.md) explains state timing and priors; the
+[dynamic GLM guide](dynamic-glm.md) explains panel/exposure shapes and fixed scales.
 
 ## Compare at historical forecast origins
 
@@ -275,8 +279,13 @@ argument defaults to `"raise"`, so one failing fold aborts the run unless
 
 `NamedDesign(array, ("price", "holiday"))` records feature identity and order. Wrap a
 model in `ForecastSession(model, y, exog=named_design, fit_kwargs=...)`; subsequent
-forecast/update designs must have exactly those names in the same order. Unnamed
-native model inputs validate shape only.
+forecast/update designs must have exactly those names in the same order. A pandas or
+polars DataFrame works as a `NamedDesign` whose features are its columns, except that
+columns labeled 0, 1, ... count as unnamed. Its column names must be unique. For a panel,
+pass a list with one DataFrame per series, all with the same columns in the same order. A
+session trained on a plain array has no names to check against, so it refuses named
+designs; pass an array with its columns in training order. Unnamed native model inputs
+validate shape only.
 
 `forecast_scenarios(session, {"base": base_design, "promotion": promotion_design},
 probabilities={"base": .7, "promotion": .3})` retains each conditional forecast.
@@ -285,14 +294,18 @@ Scenario `label` is forecast with `forecast_cell_seed(seed, label, "forecast")`;
 reproducible and fits with different seeds start from different bases.
 Its `.mixture(draws=1000, seed=...)` samples whole paths, preserving time dependence.
 Scenario weights describe a user-specified distribution independent of posterior
-parameters; they are not inferred. Direct native fits accept unnamed scenario arrays.
+parameters; they are not inferred. Direct native fits accept unnamed scenario arrays
+and refuse named designs, DataFrames included.
 
 `session.update(new_y, exog=new_design)` appends observations and performs a complete
 parameter-posterior refit. The session changes only after success. It is not an
 incremental fixed-parameter filtering operation. Retain data securely if saving fits:
 generic and dynamic fits include training observations, while the structural artifact
 retains state and system information needed for forecasting. `ForecastDraws` archives
-contain samples and metadata without executable pickle objects.
+contain samples and metadata without executable pickle objects. Series labels in an
+archive can be strings, integers, finite floats of up to 64 bits, `None`, or tuples of
+them such as the keys of a pandas `MultiIndex`; `save()` raises `TypeError` for any other
+label.
 
 ## Custom models and independent batches
 

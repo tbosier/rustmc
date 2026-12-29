@@ -34,6 +34,25 @@ def _cumulative(values: np.ndarray) -> np.ndarray:
             raise ValueError("cumulative forecast exceeds finite floating-point range") from error
 
 
+def _saved_label(label: Any) -> Any:
+    """A series label as JSON holds it: tuples as lists, NumPy numbers as the equal Python ones."""
+    def plain(part: Any) -> Any:
+        if isinstance(part, tuple):
+            return [plain(inner) for inner in part]
+        # Not every NumPy scalar: a nanosecond datetime64's item() is a bare integer.
+        value = part.item() if isinstance(part, np.generic) and part.dtype.kind in "biuf" else part
+        if value is None or isinstance(value, (str, int)) or (isinstance(value, float) and np.isfinite(value)):
+            return value
+        raise TypeError(f"cannot save {label!r} as a series label; use strings, integers, finite floats of up to "
+            "64 bits, None or tuples of them")
+    return plain(label)
+
+
+def _loaded_label(label: Any) -> Any:
+    """Undo ``_saved_label``. A label is hashable, so a list can only have been a tuple."""
+    return tuple(_loaded_label(part) for part in label) if isinstance(label, list) else label
+
+
 @dataclass(frozen=True)
 class NamedDesign:
     values: np.ndarray
@@ -51,9 +70,40 @@ class NamedDesign:
         object.__setattr__(self, "features", names)
 
     def require_features(self, expected: Sequence[str]) -> np.ndarray:
-        if tuple(expected) != self.features:
-            raise ValueError(f"future features {self.features!r} must match training order {tuple(expected)!r}")
+        _require_features(self.features, expected)
         return self.values
+
+
+def _require_features(names: tuple[str, ...], expected: Sequence[str]) -> None:
+    if tuple(expected) != names:
+        raise ValueError(f"future features {names!r} must match training order {tuple(expected)!r}")
+
+
+def _feature_names(design: Any) -> tuple[str, ...] | None:
+    """The names a design carries, or None: a NamedDesign's features or a DataFrame's columns.
+
+    ``columns`` with ``to_numpy`` identifies a pandas or polars DataFrame without importing either.
+    Columns labeled 0, 1, ... only say their position, as in a frame made from an array, so they
+    count as no names. A panel can be a list with one DataFrame per series.
+    """
+    if isinstance(design, NamedDesign):
+        return design.features
+    if isinstance(design, (list, tuple)):
+        panel = {None if isinstance(part, (list, tuple)) else _feature_names(part) for part in design}
+        if len(panel) > 1:
+            raise ValueError("every design of a panel must have the same column names in the same order")
+        return panel.pop() if panel else None
+    if not (hasattr(design, "columns") and hasattr(design, "to_numpy")):
+        return None
+    labels = tuple(design.columns)
+    if all(isinstance(label, (int, np.integer)) and not isinstance(label, bool) and label == position
+           for position, label in enumerate(labels)):
+        return None
+    # As text, because a missing label (NaN) does not equal itself.
+    names = tuple(str(label) for label in labels)
+    if len(set(names)) != len(names):
+        raise ValueError(f"DataFrame column names must be unique to be checked; got {names!r}")
+    return names
 
 
 @dataclass(frozen=True)
@@ -66,7 +116,7 @@ class ForecastDraws:
     observation_samples: np.ndarray
     mean_samples: np.ndarray | None = None
     dates: tuple[str, ...] | None = None
-    series: tuple[str, ...] | None = None
+    series: tuple[Any, ...] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -94,7 +144,7 @@ class ForecastDraws:
         object.__setattr__(self, "metadata", dict(self.metadata))
 
     @classmethod
-    def from_result(cls, result: Any, *, dates: Sequence[Any] | None = None, series: Sequence[str] | None = None) -> ForecastDraws:
+    def from_result(cls, result: Any, *, dates: Sequence[Any] | None = None, series: Sequence[Any] | None = None) -> ForecastDraws:
         if isinstance(result, ForecastDraws):
             return cls(result.observation_samples, result.mean_samples,
                 result.dates if dates is None else tuple(dates),
@@ -160,8 +210,9 @@ class ForecastDraws:
 
     def save(self, path: str | Path) -> None:
         """Store a versioned NumPy archive without Python pickle payloads."""
+        series = None if self.series is None else [_saved_label(label) for label in self.series]
         metadata = json.dumps({"format": "rustmc.forecast", "version": 1, "dates": self.dates,
-            "series": self.series, "metadata": self.metadata, "has_mean": self.mean_samples is not None}, allow_nan=False)
+            "series": series, "metadata": self.metadata, "has_mean": self.mean_samples is not None}, allow_nan=False)
         arrays = {"observations": self.observation_samples, "metadata": np.array(metadata)}
         if self.mean_samples is not None:
             arrays["means"] = self.mean_samples
@@ -174,8 +225,10 @@ class ForecastDraws:
             metadata = json.loads(str(archive["metadata"]))
             if metadata.get("format") != "rustmc.forecast" or metadata.get("version") != 1:
                 raise ValueError("unsupported forecast artifact format/version")
+            series = metadata["series"]
             return cls(archive["observations"], archive["means"] if metadata["has_mean"] else None,
-                metadata["dates"], metadata["series"], metadata["metadata"])
+                metadata["dates"], None if series is None else [_loaded_label(label) for label in series],
+                metadata["metadata"])
 
 
 @dataclass(frozen=True)
@@ -243,8 +296,9 @@ def forecast_scenarios(fit: Any, scenarios: Mapping[str, Any], *, probabilities:
         values = design.values if isinstance(design, NamedDesign) else _floats(design, "scenario exog")
         if values.ndim not in (2, 3):
             raise ValueError("scenario exog must have time and feature axes")
-        if isinstance(design, NamedDesign) and not isinstance(fit, ForecastSession):
-            raise ValueError("named scenario designs require a ForecastSession to verify training feature identities")
+        if _feature_names(design) is not None and not isinstance(fit, ForecastSession):
+            raise ValueError("named scenario designs, DataFrames included, require a ForecastSession to verify training "
+                "feature identities; for a fit, pass arrays with their columns in training order")
         result = fit.forecast(values.shape[-2], exog=design if isinstance(fit, ForecastSession) else values,
             seed=forecast_cell_seed(seed, label, "forecast"), **kwargs)
         outputs[label] = ForecastDraws.from_result(result, dates=dates)
@@ -265,7 +319,7 @@ class ForecastSession:
         exposure: Any = None, fit_kwargs: Mapping[str, Any] | None = None):
         self.model = model
         self.observations = _floats(observations, "observations").copy()
-        self.features = exog.features if isinstance(exog, NamedDesign) else None
+        self.features = _feature_names(exog)
         self.exog = None if exog is None else _floats(exog.values if isinstance(exog, NamedDesign) else exog, "exog").copy()
         self.exposure = None if exposure is None else _floats(exposure, "exposure").copy()
         self.fit_kwargs = dict(fit_kwargs or {})
@@ -305,10 +359,15 @@ class ForecastSession:
     def _future_design(self, exog: Any) -> np.ndarray | None:
         if exog is None:
             return None
+        names = _feature_names(exog)
         if self.features is not None:
-            if not isinstance(exog, NamedDesign):
-                raise ValueError("future exog must be NamedDesign to verify training feature identities")
-            return exog.require_features(self.features)
+            if names is None:
+                raise ValueError("future exog must be a NamedDesign or a DataFrame with named columns, to verify "
+                    "training feature identities")
+            _require_features(names, self.features)
+        elif names and self.exog is not None:
+            raise ValueError("the session was trained without feature names, so the names of this design cannot be "
+                "checked; train it on a NamedDesign or a DataFrame, or pass an array with its columns in training order")
         return _floats(exog.values if isinstance(exog, NamedDesign) else exog, "exog")
 
     def forecast(self, steps: int, *, exog: Any = None, dates: Sequence[Any] | None = None, **kwargs: Any) -> ForecastDraws:

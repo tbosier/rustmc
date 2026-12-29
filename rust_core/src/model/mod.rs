@@ -10,6 +10,7 @@
 mod compile;
 mod fit;
 mod fit_artifact;
+mod json;
 mod native;
 mod spec;
 mod validate;
@@ -20,6 +21,7 @@ pub use native::{sample_model_batch, GraphModel, ModelArtifact, ModelBatchCell, 
 pub use spec::{
     CompiledDefinition, Data1d, Data2d, DisplayParamSpec, HyperParam, LikelihoodFamily,
     LikelihoodSpec, ModelError, ModelResult, ModelSpec, MuExpr, PriorSpec, SigmaSpec,
+    MAX_EXPRESSION_DEPTH,
 };
 pub use validate::{
     prior_name, reject_discrete_priors_for_gradient_sampling,
@@ -39,6 +41,7 @@ pub(crate) use spec::collect_expr_param_names;
 // `use super::*`.
 use fit::constrained_draw_to_raw;
 use spec::{param_error, LinearTerms};
+use validate::validate_parameter_count;
 pub(crate) use validate::{
     resolve_hyper, resolve_hyper_value, validate_binary_observations, validate_count_observations,
     validate_integer_observations, validate_positive_observations,

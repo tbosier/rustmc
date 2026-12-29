@@ -95,7 +95,9 @@ step, so chain, draw and horizon keep their meaning. The bottom series are recon
 first and every aggregate is then their sum, so each draw adds up to within rounding.
 Intervals are pointwise and equal-tailed, and use the same quantile rule as every other
 forecast. `rmc.ForecastDraws.from_result(result)` gives a `ForecastDraws` with the node
-names as series labels, for saving and scoring.
+names as series labels, for saving and scoring. `result.uncertainty_kind` is the label of
+the forecast that was reconciled, so a prior predictive stays labeled as one; it is
+`None` for arrays and for a `ForecastDraws` without a label, such as a scenario mixture.
 
 `reconcile` also accepts, in place of the array:
 
@@ -212,7 +214,9 @@ coherent = rmc.reconcile(forecast, small, method="ols")
 print(coherent.observation_mean[:, 0])
 ```
 
-These draws are independent across nodes, so the previous section applies.
+These draws are independent across nodes, so the previous section applies. So are the
+draws of forecasting models fitted node by node with the same seed, unless two nodes have
+identical observations (see [forecast seeds](reference.md#forecast-seeds)).
 
 ## What the tests check
 

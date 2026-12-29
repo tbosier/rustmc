@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 import pytest
 
@@ -181,6 +183,42 @@ def test_batch_shared_inputs_are_bound_once_and_cannot_be_shadowed():
             sampler="hmc",
             show_progress=False,
         )
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["sample_batch", "sample_iter"])
+@pytest.mark.parametrize(
+    ("shared", "message"),
+    [
+        ({"y": np.ones(2)}, "data key 'y' appears in both shared and per-dataset inputs"),
+        ({"Y": np.ones(2)}, "unexpected data key 'Y'; did you mean 'y'?"),
+        ({"x": np.ones(2), "Y": np.ones(2)}, "unexpected data key 'Y'; did you mean 'y'?"),
+    ],
+)
+def test_shared_inputs_conflict_with_a_bound_dataset(shared, message, stream):
+    """A binding already holds every column. It used to win without a word, so
+    that cell was fitted to its old data beside dict cells fitted to the new."""
+    _, compiled = make_compiled()
+    bound = compiled.bind({"x": np.zeros(2), "y": np.zeros(2)})
+    options = dict(chains=1, draws=2, warmup=2, show_progress=False)
+
+    def errors(datasets, shared, **more):
+        if stream:
+            items = compiled.sample_iter(
+                [(str(i), data) for i, data in enumerate(datasets)],
+                shared=shared, **options, **more
+            )
+            return {item.id: item.error for item in items if item.error}
+        return compiled.sample_batch(datasets, shared=shared, **options, **more).errors
+
+    failure = f"ValueError: {message}"
+    assert errors([bound, bound], shared, errors="collect") == {"0": failure, "1": failure}
+    with pytest.raises(ValueError, match=re.escape(message)):
+        errors([bound], shared, errors="raise")
+    # Nothing to conflict with, and a dict cell of the same batch still fits.
+    assert errors([bound], {}, errors="raise") == {}
+    if "Y" not in shared:
+        mixed = errors([bound, {"x": np.ones(2)}], shared, errors="collect")
+        assert mixed == {"0": failure}
 
 
 def test_compiled_and_legacy_sampling_parity():

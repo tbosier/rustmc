@@ -12,7 +12,7 @@
 //! share. [`crate::bayesian_forecast`] re-exports those types under their
 //! original paths.
 
-use crate::seeding::chain_seed;
+use crate::seeding::{chain_seed, key_draws, posterior_seed};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, Exp1, Gamma, StandardNormal};
@@ -114,24 +114,6 @@ impl InverseGammaPrior {
     /// Log density at `variance`, without its normalising constant.
     pub(crate) fn log_density(self, variance: f64) -> f64 {
         -(self.shape + 1.0) * variance.ln() - self.scale / variance
-    }
-
-    /// One draw of a variance from its conjugate full conditional under this
-    /// prior, given `count` Gaussian residuals with sum of squares
-    /// `sum_of_squares`: `InverseGamma(shape + count / 2, scale +
-    /// sum_of_squares / 2)`. Every Gaussian state-space sampler's variance
-    /// update goes through here.
-    pub(crate) fn conditional_draw<R: Rng + ?Sized>(
-        self,
-        count: usize,
-        sum_of_squares: f64,
-        rng: &mut R,
-    ) -> Result<f64, BayesianForecastError> {
-        sample_inverse_gamma(
-            self.shape + count as f64 / 2.0,
-            self.scale + sum_of_squares / 2.0,
-            rng,
-        )
     }
 }
 
@@ -320,6 +302,24 @@ pub fn checked_value_count(
             requested,
             limit,
         }),
+    }
+}
+
+/// Refuse a schedule of more than [`MAX_MATERIALIZED_VALUES`] iterations over
+/// all chains, counting warmup and thinned iterations.
+///
+/// `SamplerConfig::validate` puts the same limit on a graph fit, which keeps a
+/// record of every iteration. These samplers keep nothing for a warmup or
+/// thinned iteration, so no allocation limit covers them: without this check
+/// `warmup=2**63` is accepted and never returns.
+pub(crate) fn check_iterations(chains: usize, per_chain: usize) -> Result<(), String> {
+    match chains.checked_mul(per_chain) {
+        Some(total) if total <= MAX_MATERIALIZED_VALUES => Ok(()),
+        _ => Err(format!(
+            "{chains} chain(s) of {per_chain} iterations, counting warmup and thinning, exceed \
+             the safety limit of {} million iterations in all; run fewer or shorter chains",
+            MAX_MATERIALIZED_VALUES / 1_000_000
+        )),
     }
 }
 
@@ -514,7 +514,7 @@ where
 /// One slice-sampling step from `start` on an unbounded coordinate whose log
 /// density, up to a constant, is `log_target`. A `NaN` from `log_target`
 /// counts as `-inf`. Returns the new coordinate.
-fn slice_step<R, F>(
+pub(crate) fn slice_step<R, F>(
     start: f64,
     mut log_target: F,
     rng: &mut R,
@@ -701,7 +701,7 @@ impl GibbsSchedule {
     }
 
     /// Guard a fit's retained draws, `values_per_draw` multiplied together per
-    /// draw, and one chain's FFBS working state, `working_per_chain`
+    /// draw, and one chain's working state, `working_per_chain`
     /// multiplied together, before either is allocated. The working state is
     /// limited per chain: the retained-draw limit already bounds the chain
     /// count, and a cap on the total would refuse, say, a period-52 seasonal
@@ -776,6 +776,9 @@ where
 /// independently of the Rayon pool.
 /// `step` performs one full sweep and, when its `retain` argument is true,
 /// returns the draw to keep.
+///
+/// The schedule's length is limited here and not in [`GibbsSchedule::new`]:
+/// a fit that is sampled exactly has a schedule too, and never runs it.
 pub(crate) fn run_gibbs_chains<S, T, E, Start, Step>(
     schedule: &GibbsSchedule,
     seed: u64,
@@ -785,10 +788,12 @@ pub(crate) fn run_gibbs_chains<S, T, E, Start, Step>(
 ) -> Result<Vec<Vec<T>>, E>
 where
     T: Send,
-    E: Send,
+    E: Send + From<BayesianForecastError>,
     Start: Fn(&mut ChaCha8Rng) -> Result<S, E> + Sync,
     Step: Fn(&mut S, &mut ChaCha8Rng, bool) -> Result<Option<T>, E> + Sync,
 {
+    check_iterations(schedule.chains, schedule.iterations)
+        .map_err(BayesianForecastError::InvalidConfiguration)?;
     run_chains(schedule.chains, seed, fit_domain, |_, key, rng| {
         let mut start_rng = ChaCha8Rng::seed_from_u64(chain_seed(key, 0, START_SEED_DOMAIN));
         let mut state = start(&mut start_rng)?;
@@ -803,11 +808,43 @@ where
     })
 }
 
+/// A posterior draw as the numbers that identify it, for [`posterior_seed`].
+pub(crate) trait DrawValues {
+    fn values(&self) -> Vec<f64>;
+}
+
+/// `seed` keyed to the posterior `chains` hold.
+pub(crate) fn forecast_seed<D: DrawValues>(seed: u64, chains: &[Vec<D>]) -> u64 {
+    let draws = chains
+        .first()
+        .into_iter()
+        .flat_map(|chain| key_draws(chain));
+    posterior_seed(seed, draws.flat_map(DrawValues::values))
+}
+
 /// Pair every posterior draw with one simulated result, one ChaCha stream per
-/// chain keyed by `(seed, chain, domain)`, preserving `[chain][draw]` order.
-/// As in [`run_chains`], an error is that of the first failing chain in chain
-/// order.
+/// chain keyed by `(seed, posterior, chain, domain)` through [`forecast_seed`],
+/// preserving `[chain][draw]` order. As in [`run_chains`], an error is that of
+/// the first failing chain in chain order.
 pub(crate) fn simulate_draws<D, P, E, F>(
+    chains: &[Vec<D>],
+    seed: u64,
+    domain: u64,
+    simulate: F,
+) -> Result<Vec<Vec<P>>, E>
+where
+    D: Sync + DrawValues,
+    P: Send,
+    E: Send,
+    F: Fn(usize, usize, &D, &mut ChaCha8Rng) -> Result<P, E> + Sync,
+{
+    simulate_draws_from(chains, forecast_seed(seed, chains), domain, simulate)
+}
+
+/// [`simulate_draws`] with a seed that is not keyed to the draws. Prior simulations
+/// use it: they have no data to be keyed to, and two priors compared at one seed
+/// should share their noise.
+pub(crate) fn simulate_draws_from<D, P, E, F>(
     chains: &[Vec<D>],
     seed: u64,
     domain: u64,
@@ -1109,6 +1146,30 @@ mod tests {
     }
 
     #[test]
+    fn schedules_are_limited_by_iterations_over_all_chains() {
+        let limit = MAX_MATERIALIZED_VALUES;
+        assert!(check_iterations(5, limit / 5).is_ok());
+        assert!(check_iterations(1, limit).is_ok());
+        for (chains, warmup, draws, thinning) in [
+            (5, limit / 5 - 3, 2, 2),
+            (1, 0, 1, limit + 1),
+            (1, usize::MAX - 1, 1, 1),
+            (usize::MAX, 1, 1, 1),
+        ] {
+            let schedule = GibbsSchedule::new(chains, warmup, draws, thinning).unwrap();
+            let error = run_gibbs_chains(
+                &schedule,
+                1,
+                0x1234,
+                |_| Ok::<_, BayesianForecastError>(()),
+                |_, _, _| -> Result<Option<()>, _> { panic!("a chain ran") },
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("safety limit"), "{error}");
+        }
+    }
+
+    #[test]
     fn overdispersed_starts_stay_inside_their_window_and_use_it() {
         let mut rng = ChaCha8Rng::seed_from_u64(3);
         let starts: Vec<f64> = (0..2000)
@@ -1145,7 +1206,7 @@ mod tests {
                         &schedule,
                         seed,
                         0x1234,
-                        |rng| Ok::<_, ()>(overdispersed_positive(1.0, rng)),
+                        |rng| Ok::<_, BayesianForecastError>(overdispersed_positive(1.0, rng)),
                         |start: &mut f64, _, retain| Ok(retain.then_some(*start)),
                     )
                     .unwrap()
@@ -1276,6 +1337,15 @@ mod tests {
         }
     }
 
+    #[derive(Clone)]
+    struct NoValues;
+
+    impl DrawValues for NoValues {
+        fn values(&self) -> Vec<f64> {
+            vec![]
+        }
+    }
+
     #[test]
     fn the_first_failing_chain_in_chain_order_is_reported_whatever_the_pool() {
         // Every chain fails with its own index; chain 0 fails last in wall
@@ -1294,7 +1364,7 @@ mod tests {
                 .unwrap();
             let fitted = pool.install(|| run_chains(8, 1, 0x1234, |index, _, _| failing(index)));
             assert_eq!(fitted, Err(0), "{threads} threads");
-            let draws: Vec<Vec<u8>> = vec![vec![0]; 8];
+            let draws = vec![vec![NoValues]; 8];
             let simulated = pool.install(|| {
                 simulate_draws(&draws, 1, 0x1234, |chain, _, _, _| {
                     failing(chain).map(|()| 0u8)
