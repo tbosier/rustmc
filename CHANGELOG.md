@@ -285,6 +285,44 @@ versioning while the public API is stabilized.
   label such as a scenario mixture, do not say what kind of draws they hold. For those
   the property is `None`, and so is the label that `from_result` writes, which was
   `"posterior_predictive"`.
+- `ForecastSession` checks the column names of a pandas or polars DataFrame as it does
+  those of a `NamedDesign`. Before, a session trained on a DataFrame accepted one with
+  the same columns in another order and multiplied each by the wrong coefficient. A
+  session trained on a plain array also dropped the names of a later `NamedDesign` and
+  used its columns in the order given. These calls now raise `ValueError` in
+  `forecast()`, `update()` and `forecast_scenarios()`:
+  - after training on a DataFrame, one with other columns or another order, or a plain
+    array;
+  - after training on a plain array, a `NamedDesign` or a DataFrame. Train on a named
+    design instead, or pass an array with its columns in training order.
+
+  Training refuses a DataFrame with two columns of the same name, since a change in
+  their order would not show. For a panel, a list with one DataFrame per series is
+  checked too, and all of them must have the same columns in the same order.
+
+  `forecast_scenarios()` with a fit in place of a session refuses DataFrames, as it
+  already refused `NamedDesign`. A DataFrame whose columns are labeled 0, 1, ... counts
+  as a plain array, and a column labeled 1.0 has the name of one labeled 1. A session trained on a `NamedDesign` now also takes a DataFrame
+  with the same columns in the same order. `NamedDesign(frame, features)` raises if the
+  frame's column names are not `features`; before, it kept only `features`, which hid a
+  frame in another order. To rename columns, rename them in the frame or pass an array.
+- Masked NumPy entries raise `ValueError` in the Python forecasting layer, as they
+  already did in a model's own `fit()` and `forecast()`. Before, the mask was dropped
+  and the hidden values were used as data. This covers the observations, `exog` and
+  `exposure` of `ForecastSession` and `backtest()`, `NamedDesign`,
+  `forecast_scenarios()`, `naive_forecast()`, `ForecastDraws` and its `aggregate()`
+  weights, and the arguments of `interval_score()`, `crps()`,
+  `weighted_interval_score()` and `score_forecast()`, and masked arrays inside a list,
+  a `deque` or another sequence. The `exposure` passed to `ForecastSession.forecast()` and
+  `forecast_scenarios()` is checked for any model. A masked array with no entry
+  masked is still accepted. Fill missing observations with `.filled(np.nan)`, after
+  `.astype(float)` for an integer array.
+- Model data, and the arguments of a forecasting model's own methods such as `fit()`,
+  follow the rule for lists when given as a `deque`, a `UserList` or another type
+  registered as a `collections.abc.Sequence`: `True`/`False`, masked entries and integers
+  that float64 would round raise. Before, they were converted. So were the elements of a
+  `range`, a `memoryview`, a DataFrame or a Series inside a list that also holds floats:
+  a boolean DataFrame beside a float one in a dynamic GLM's `exog` now raises.
 
 ### Breaking changes
 
