@@ -130,6 +130,7 @@ impl DrawValues for DynamicGlmDraw {
             .iter()
             .chain(self.coefficients.iter().flatten())
             .flatten()
+            .chain(self.states.iter().flatten().filter_map(|path| path.last()))
             .copied()
             .collect()
     }
@@ -362,7 +363,10 @@ pub fn fit_dynamic_glm(
     // start stream as in `run_gibbs_chains`, so seeded fits keep their draws.
     let results = run_chains(
         config.chains,
-        data_seed(config.seed, y.iter().flatten().copied()),
+        data_seed(
+            config.seed,
+            std::iter::once(y.len() as f64).chain(y.iter().flatten().copied()),
+        ),
         FIT_SEED_DOMAIN,
         |_, _, rng| {
             let mut z = vec![0.; layout.size()];
@@ -894,7 +898,8 @@ impl DynamicGlmPosterior {
         exposure: Option<&Panel>,
         forecast_seed: u64,
     ) -> Result<DynamicGlmForecast, Error> {
-        self.forecast_in_domain(steps, exog, exposure, forecast_seed, FORECAST_SEED_DOMAIN)
+        let seed = keyed_forecast_seed(forecast_seed, &self.chains);
+        self.forecast_in_domain(steps, exog, exposure, seed, FORECAST_SEED_DOMAIN)
     }
 
     fn forecast_in_domain(
@@ -902,7 +907,7 @@ impl DynamicGlmPosterior {
         steps: usize,
         exog: Option<&Design>,
         exposure: Option<&Panel>,
-        forecast_seed: u64,
+        seed: u64,
         domain: u64,
     ) -> Result<DynamicGlmForecast, Error> {
         self.validate()?;
@@ -932,7 +937,6 @@ impl DynamicGlmPosterior {
         // Each chain has its own stream, so the result does not depend on how
         // rayon schedules chains; errors are reported in chain order for the
         // same reason.
-        let seed = keyed_forecast_seed(forecast_seed, &self.chains);
         let chains = run_chains(self.chains.len(), seed, domain, |chain, _, rng| {
             self.forecast_chain(&self.chains[chain], steps, exog, exposure, rng)
         })?;

@@ -359,7 +359,7 @@ pub(crate) fn summary_array<'py>(
 /// What a forecast made without a seed draws with when its fit does not know
 /// the seed it was sampled with: the fixed default every forecasting fit used
 /// through 0.16.0. Only a structural fit loaded from a version 1 artifact is
-/// in that position, and its default forecast is the one 0.16.0 drew for it.
+/// in that position.
 pub(crate) const UNSEEDED_FIT_FORECAST_SEED: u64 = 43;
 
 /// The seed a forecast draws with: `explicit` when the caller passed one,

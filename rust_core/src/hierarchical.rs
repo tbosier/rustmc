@@ -351,7 +351,17 @@ pub fn fit_hierarchical_mean(
 
     let chains = run_gibbs_chains(
         &schedule,
-        data_seed(config.seed, series.iter().flatten().copied()),
+        // The hierarchy too: the same values split differently are other data.
+        data_seed(
+            config.seed,
+            group_index
+                .iter()
+                .zip(series)
+                .flat_map(|(&group, program)| {
+                    let shape = [group as f64, program.len() as f64];
+                    shape.into_iter().chain(program.iter().copied())
+                }),
+        ),
         FIT_SEED_DOMAIN,
         |rng| {
             // Variances start around their prior modes, and every mean

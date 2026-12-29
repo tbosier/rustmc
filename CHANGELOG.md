@@ -29,17 +29,18 @@ versioning while the public API is stabilized.
   `seed=42`, and streams were keyed by the seed alone, so two unrelated series fitted
   with default or equal seeds got nearly the same random draws: in
   `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
-  forecasting models, and predictions from separate graph models at 0.93. **Any total, difference or
-  probability computed across separately fitted series was affected**: a total's interval was
-  too wide and a difference's too narrow. Forecasts of one series on its own were not
-  affected, nor were cells of `fit_batch` with different IDs, which already had their
-  own seeds. A fit's stream is now keyed to its observations too, and a forecast's or
-  prediction's to the posterior it is made from. This covers every forecasting model,
-  `DirichletMultinomialRunoff`, `FitResult.predict()`, `posterior_predictive()`,
-  `to_arviz(include_ppc=True)`, `sample_batch` predictions and `naive_forecast()`.
-  Consequences:
-  - **Every seeded draw of a forecasting fit, a forecast, a graph prediction and
-    `naive_forecast()` changes.** The posterior draws of graph models do not.
+  forecasting models, and predictions from separate graph models at 0.97. **Any total,
+  difference or probability computed across separately fitted series was affected**: in
+  those ten cases a total's interval was too wide and a difference's too narrow. Forecasts
+  of one series on its own were not affected, nor were cells of `fit_batch` with different
+  IDs, which already had their own seeds. A fit's stream is now keyed to its observations
+  too, and a forecast's or prediction's to the posterior it is made from. This covers
+  every forecasting model, `DirichletMultinomialRunoff`, `FitResult.predict()`,
+  `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` predictions and
+  `naive_forecast()`. Consequences:
+  - **Seeded draws of every forecasting fit, forecast, graph prediction and
+    `naive_forecast()` change.** The posterior draws of graph models do not: they are still
+    keyed by the seed alone.
   - Series with identical observations still share a stream at one seed.
   - `rustmc_core::seeding` gains `data_seed` and `posterior_seed`.
 - The forecasting samplers for Gaussian state-space models mix their variances. Every one
@@ -83,6 +84,11 @@ versioning while the public API is stabilized.
   as many digits as the data call for. On 120 points of an AR(2) series with unit noise
   and a prior precision of 1e-6, the forecast mean was off by 0.18 posterior standard
   deviations at a level of 1e7. At 1e8 the fit returned a forecast 700 million below the
+  series, without an error. It now fits the series minus a typical value of it, with
+  the prior mapped to match, by orthogonal rotations. The posterior it samples agrees with
+  exact rational arithmetic at levels up to 1e11. A forecast is still a sum of terms as
+  large as the series, so it carries rounding of that size. The model is the same, but
+  seeded draws change.
   series, without an error. It now fits the series minus its median, with the prior
   mapped to match, by orthogonal rotations. That agrees with exact rational arithmetic
   at levels up to 1e11. The posterior is the same, but seeded draws
@@ -303,7 +309,7 @@ forecast noise unless the caller passed a seed.
   field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
   version 1 artifact).
 
-Graph-model prediction is unchanged: `FitResult.predict()`,
+The default seed of graph-model prediction is unchanged: `FitResult.predict()`,
 `FitResult.posterior_predictive()`, `BatchResult.predict()` and
 `to_arviz(include_ppc=True)` still default to seed 42 whatever seed the fit used,
 because a graph fit and its artifact do not record that seed. `backtest()` still

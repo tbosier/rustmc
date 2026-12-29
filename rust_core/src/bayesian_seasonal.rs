@@ -159,7 +159,9 @@ impl DrawValues for SeasonalLocalLevelPosteriorDraw {
             self.seasonal_variance,
             self.observation_variance,
         ];
-        [&variances[..], &self.terminal_state].concat()
+        let noise = self.ma1.map(|n| [n.coefficient, n.terminal_innovation]);
+        let noise = noise.as_ref().map_or(&[][..], |values| values);
+        [&variances[..], &self.terminal_state, noise].concat()
     }
 }
 
