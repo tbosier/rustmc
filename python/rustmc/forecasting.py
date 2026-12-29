@@ -8,7 +8,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from .evaluation import _floats, _quantiles
+from .evaluation import _floats, _quantiles, _refuse_masked
 
 
 def _conditional_mean_samples(result: Any) -> np.ndarray | None:
@@ -59,12 +59,16 @@ class NamedDesign:
     features: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        values = _floats(self.values, "design").copy()
+        values = _floats(self.values, "design", copy=True)
         names = tuple(self.features)
         if values.ndim not in (2, 3) or values.shape[-1] != len(names) or not np.isfinite(values).all():
             raise ValueError("design must be finite (..., time, feature) data matching feature names")
         if len(set(names)) != len(names) or any(not isinstance(name, str) or not name for name in names):
             raise ValueError("feature names must be unique nonempty strings")
+        columns = _feature_names(self.values)
+        if columns is not None and columns != names:
+            raise ValueError(f"the DataFrame's columns {columns!r} do not match the features {names!r}; "
+                "select its columns in the order of the features, or pass an array")
         values.setflags(write=False)
         object.__setattr__(self, "values", values)
         object.__setattr__(self, "features", names)
@@ -95,7 +99,9 @@ def _feature_names(design: Any) -> tuple[str, ...] | None:
         return panel.pop() if panel else None
     if not (hasattr(design, "columns") and hasattr(design, "to_numpy")):
         return None
-    labels = tuple(design.columns)
+    # A whole number is one label as an int or a float, as pandas has it.
+    labels = tuple(int(label) if isinstance(label, (float, np.floating)) and float(label).is_integer() else label
+                   for label in design.columns)
     if all(isinstance(label, (int, np.integer)) and not isinstance(label, bool) and label == position
            for position, label in enumerate(labels)):
         return None
@@ -120,13 +126,13 @@ class ForecastDraws:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        observations = _floats(self.observation_samples, "observation_samples").copy()
+        observations = _floats(self.observation_samples, "observation_samples", copy=True)
         if observations.ndim not in (3, 4) or any(d == 0 for d in observations.shape) or not np.isfinite(observations).all():
             raise ValueError("draws must be finite (chain, draw, [series,] horizon) arrays")
         observations.setflags(write=False)
         object.__setattr__(self, "observation_samples", observations)
         if self.mean_samples is not None:
-            means = _floats(self.mean_samples, "mean_samples").copy()
+            means = _floats(self.mean_samples, "mean_samples", copy=True)
             if means.shape != observations.shape or not np.isfinite(means).all():
                 raise ValueError("conditional mean draws must match observation draws and be finite")
             means.setflags(write=False)
@@ -293,6 +299,7 @@ def forecast_scenarios(fit: Any, scenarios: Mapping[str, Any], *, probabilities:
         seed = getattr(fitted, "default_forecast_seed", 43)
     if not scenarios or any(not isinstance(label, str) or not label for label in scenarios):
         raise ValueError("scenarios must have nonempty string names")
+    _refuse_masked(kwargs.get("exposure"), "exposure")
     outputs = {}
     for label, design in scenarios.items():
         values = design.values if isinstance(design, NamedDesign) else _floats(design, "scenario exog")
@@ -320,10 +327,10 @@ class ForecastSession:
     def __init__(self, model: Any, observations: Any, *, exog: NamedDesign | Any = None,
         exposure: Any = None, fit_kwargs: Mapping[str, Any] | None = None):
         self.model = model
-        self.observations = _floats(observations, "observations").copy()
+        self.observations = _floats(observations, "observations", copy=True)
         self.features = _feature_names(exog)
-        self.exog = None if exog is None else _floats(exog.values if isinstance(exog, NamedDesign) else exog, "exog").copy()
-        self.exposure = None if exposure is None else _floats(exposure, "exposure").copy()
+        self.exog = None if exog is None else _floats(exog.values if isinstance(exog, NamedDesign) else exog, "exog", copy=True)
+        self.exposure = None if exposure is None else _floats(exposure, "exposure", copy=True)
         self.fit_kwargs = dict(fit_kwargs or {})
         if any(key in self.fit_kwargs for key in ("exog", "exposure")):
             raise ValueError("pass exog/exposure directly so the session retains them for updates")
@@ -375,4 +382,5 @@ class ForecastSession:
     def forecast(self, steps: int, *, exog: Any = None, dates: Sequence[Any] | None = None, **kwargs: Any) -> ForecastDraws:
         if exog is not None:
             kwargs["exog"] = self._future_design(exog)
+        _refuse_masked(kwargs.get("exposure"), "exposure")
         return ForecastDraws.from_result(self.fit.forecast(steps, **kwargs), dates=dates)
