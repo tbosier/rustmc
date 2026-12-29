@@ -145,7 +145,6 @@ versioning while the public API is stabilized.
   likelihood now loads and compiles without data whatever the order of the two. With the
   log-normal likelihood second, `compile()` raised that its response was not positive, and
   a fit was saved but could not be loaded. Fits saved that way now load.
-  `FitResult.to_json()` also raises for a fit without parameters.
 - The Rust example `load_model` works for a model with 61 or more added terms. Its
   `artifact` output is now the model's JSON as a string, where it was an object.
 - `FitResult.predict()`, `posterior_predictive()` and `deterministics()` no longer drop
@@ -156,8 +155,6 @@ versioning while the public API is stabilized.
   affect the predictions, except those of a response that the model also reads as a
   predictor or in a deterministic or potential: it is still required, and
   `docs/custom-models.md` now warns against passing its later observations in a backtest.
-  and responses that disagree about such a dimension raise. Their values are still not
-  read.
 - Predictions of a Poisson or negative binomial likelihood no longer raise when the rate
   underflows to 0, below a linear predictor of about -745: the count there is 0. This
   covers `predict()`, `posterior_predictive()` and `sample_prior_predictive()`. A rate
@@ -235,11 +232,6 @@ versioning while the public API is stabilized.
   draw in which two blocks diverged once. They counted it once per block, so the summary
   could report more divergent draws than there were draws.
   `CompoundResult::divergences()` still counts per block.
-  A `StructuralFit` saved by an earlier version that carries `known_limitation` ends with
-  that warning. A quantity the model holds constant, such as a fixed variance, no longer
-  prints an R-hat warning. In Rust,
-  `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
-  `to_table()` still prints only the checks its report can make.
 - `warnings()` of a fit with one chain now holds a record with the new code
   `single_chain` and status `"unavailable"`, for every engine. One chain that stayed in
   one mode of a two-mode posterior used to return an empty list, which the reference says
@@ -338,7 +330,6 @@ versioning while the public API is stabilized.
   each draw. When two of them listed equally likely `high` and `low` scenarios in opposite
   orders, they always drew opposite ones, and a total of 0 or 200 came out as 100 in every
   draw. Seeded mixtures whose scenarios were not in label order draw differently.
-  another arm.
 - A graph model fitted to a pandas or polars DataFrame now checks the columns of the
   DataFrame it predicts from. `beta @ "X"` multiplies columns by position, so a fit on
   the columns `price` and `temp` given `temp` and `price` used to multiply each by the
@@ -542,8 +533,8 @@ versioning while the public API is stabilized.
   term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
   smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
 A forecast made without a seed now derives its seed from the fit's own seed. Before,
-every forecasting fit defaulted to `seed=43`, so two fits of one model drew the same
-forecast noise unless the caller passed a seed.
+every forecast defaulted to `seed=43`, so two fits of one model drew the same forecast
+noise unless the caller passed a seed.
 
 ### Breaking changes
 
