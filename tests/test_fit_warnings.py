@@ -189,6 +189,9 @@ def test_summary_prints_every_failed_check_of_a_forecasting_fit():
     schedule = dict(chains=2, draws=50, warmup=50, seed=1)
     y = series(1)
     level = rustmc.StructuralComponent.level("level", rustmc.VarianceParameter.fixed(0.1), 0.0, 4.0)
+    trend = rustmc.StructuralComponent.trend(
+        "trend", ig, ig, initial_mean=[0.0, 0.0], initial_covariance=[[4.0, 0.0], [0.0, 1.0]],
+    )
     seasonal = rustmc.BayesianSeasonalLocalLevel(
         period=4, level_variance_prior=prior, seasonal_variance_prior=prior,
         observation_variance_prior=prior,
@@ -198,7 +201,7 @@ def test_summary_prints_every_failed_check_of_a_forecasting_fit():
         "trend": local_linear_trend().fit(y, **schedule),
         "trend with exog": local_linear_trend().fit(y, **schedule, **exog_options()),
         "seasonal": seasonal.fit(y, **schedule),
-        "structural": structural(trend_component(ig, ig)).fit(y, **schedule),
+        "structural": structural(trend).fit(y, **schedule),
         "structural, fixed level variance": structural(level).fit(y, **schedule),
         "autoregression": rustmc.BayesianAutoRegression(
             1, rustmc.NormalInverseGammaPrior([0.0, 0.0], np.eye(2), 3.0, 1.0)
