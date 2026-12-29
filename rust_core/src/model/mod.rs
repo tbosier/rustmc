@@ -10,6 +10,7 @@
 mod compile;
 mod fit;
 mod fit_artifact;
+mod json;
 mod native;
 mod spec;
 mod validate;
@@ -20,6 +21,7 @@ pub use native::{sample_model_batch, GraphModel, ModelArtifact, ModelBatchCell, 
 pub use spec::{
     CompiledDefinition, Data1d, Data2d, DisplayParamSpec, HyperParam, LikelihoodFamily,
     LikelihoodSpec, ModelError, ModelResult, ModelSpec, MuExpr, PriorSpec, SigmaSpec,
+    MAX_EXPRESSION_DEPTH,
 };
 pub use validate::{
     prior_name, reject_discrete_priors_for_gradient_sampling,

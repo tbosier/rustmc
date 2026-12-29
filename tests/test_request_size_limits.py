@@ -34,6 +34,24 @@ def test_oversized_fits_raise(option):
         model().compile().sample(DATA, **options)
 
 
+def test_too_many_threads_raise():
+    """Starting them takes longer the more there are: 10**6 never returned."""
+    options = dict(draws=10, warmup=10, chains=1, show_progress=False, threads=4_097)
+    compiled = model().compile()
+    prior = r.InverseGammaPrior(3.0, 1.0)
+    calls = [
+        lambda: r.sample(model().build(), data=DATA, **options),
+        lambda: compiled.sample(DATA, **options),
+        lambda: compiled.sample_batch([DATA], **options),
+        lambda: list(compiled.sample_iter([("a", DATA)], **options)),
+        lambda: compiled.pathfinder(DATA, threads=4_097),
+        lambda: r.BayesianLocalLevel(prior, prior).fit_batch([DATA["y"]], ["a"], threads=4_097),
+    ]
+    for call in calls:
+        with pytest.raises(ValueError, match="4097 threads is above the safety limit of 4096"):
+            call()
+
+
 def test_oversized_prior_predictive_raises():
     with pytest.raises(ValueError, match="safety limit"):
         r.sample_prior_predictive(model().build(), DATA, HUGE)

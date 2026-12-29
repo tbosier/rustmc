@@ -50,32 +50,34 @@ pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)>
         two_d: &mut Data2d,
         vector_sizes: &HashMap<&str, usize>,
     ) -> ModelResult<()> {
-        match expr {
-            MuExpr::ParamTimesData { data_key, .. }
-            | MuExpr::Data(data_key)
-            | MuExpr::Gather { data_key, .. } => {
-                one_d.entry(data_key.clone()).or_insert_with(|| vec![0.0]);
-            }
-            MuExpr::MatVec {
-                param_name,
-                data_key,
-            } => {
-                if !two_d.contains_key(data_key) {
-                    let n_cols = vector_sizes.get(param_name.as_str()).copied().ok_or_else(|| {
-                        ModelError::invalid(format!(
-                            "cannot compile matrix '{}' without bound data: declare '{}' with vector_normal_prior so its column count is structural",
-                            data_key, param_name
-                        ))
-                    })?;
-                    two_d.insert(data_key.clone(), (vec![1.0; n_cols], 1, n_cols));
+        for node in expr.nodes() {
+            match node {
+                MuExpr::ParamTimesData { data_key, .. }
+                | MuExpr::Data(data_key)
+                | MuExpr::Gather { data_key, .. } => {
+                    one_d.entry(data_key.clone()).or_insert_with(|| vec![0.0]);
                 }
+                MuExpr::MatVec {
+                    param_name,
+                    data_key,
+                } => {
+                    if !two_d.contains_key(data_key) {
+                        let n_cols = vector_sizes.get(param_name.as_str()).copied().ok_or_else(|| {
+                            ModelError::invalid(format!(
+                                "cannot compile matrix '{}' without bound data: declare '{}' with vector_normal_prior so its column count is structural",
+                                data_key, param_name
+                            ))
+                        })?;
+                        two_d.insert(data_key.clone(), (vec![1.0; n_cols], 1, n_cols));
+                    }
+                }
+                MuExpr::Add(..)
+                | MuExpr::Binary(..)
+                | MuExpr::Unary(..)
+                | MuExpr::Sum(_)
+                | MuExpr::Const(_)
+                | MuExpr::Param(_) => {}
             }
-            MuExpr::Add(a, b) | MuExpr::Binary(_, a, b) => {
-                visit(a, one_d, two_d, vector_sizes)?;
-                visit(b, one_d, two_d, vector_sizes)?;
-            }
-            MuExpr::Unary(_, a) | MuExpr::Sum(a) => visit(a, one_d, two_d, vector_sizes)?,
-            MuExpr::Const(_) | MuExpr::Param(_) => {}
         }
         Ok(())
     }

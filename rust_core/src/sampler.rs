@@ -558,6 +558,18 @@ impl SampleResult {
         )
     }
 
+    /// The diagnostics table, ending with one line for each check
+    /// [`Self::warnings`] reports as failed.
+    pub fn summary(&self) -> String {
+        let report = self.diagnostics();
+        let transitions = self.transition_diagnostics();
+        let warnings = diagnostics::fit_warnings(
+            &report,
+            diagnostics::SamplerTelemetry::Hamiltonian(&transitions),
+        );
+        report.to_table_with_warnings(None, &warnings)
+    }
+
     /// Structured per-transition telemetry aggregated across chains, with
     /// tree-depth saturation counted against [`Self::max_tree_depth`].
     pub fn transition_diagnostics(&self) -> diagnostics::TransitionDiagnosticsReport {
@@ -568,11 +580,29 @@ impl SampleResult {
     }
 }
 
+/// The most worker threads a call may ask for.
+///
+/// It is above the core count of any one machine this is likely to run on. A
+/// pool of this size takes seconds to start, and the time grows faster than the
+/// count, so that a request for a million did not return.
+pub const MAX_THREADS: usize = 4096;
+
+/// Refuse a pool of more than [`MAX_THREADS`] workers.
+pub(crate) fn check_thread_count(threads: usize) -> Result<(), String> {
+    if threads > MAX_THREADS {
+        return Err(format!(
+            "{threads} threads is above the safety limit of {MAX_THREADS}"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn with_thread_pool<T, F>(num_threads: usize, f: F) -> Result<T, String>
 where
     F: FnOnce() -> T + Send,
     T: Send,
 {
+    check_thread_count(num_threads)?;
     if num_threads > 0 {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(num_threads)
