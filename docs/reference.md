@@ -1207,10 +1207,12 @@ Each element returned by `rmc.batch_sample()` is a `BatchResult`.
 ## Fit warnings and batch triage
 
 `warnings()` on `FitResult`, `BatchResult` and every forecasting fit applies one rule,
-implemented once in the Rust core (`rustmc_core::diagnostics::fit_warnings`). It
-returns one dict per check the fit failed or could not make, with keys `code`,
-`status` (`"fail"` or `"unavailable"`), `parameter` (or `None`), `chain` (set for
-E-BFMI only), `value` (`None` when there is none), `threshold`, and a one-line
+implemented once in the Rust core (`rustmc_core::diagnostics::fit_warnings`). That
+function sees only the draws' diagnostics. The state-space models add `prior_conflict`
+and `known_limitation` themselves, so in Rust call `warnings()` on the posterior.
+`warnings()` returns one dict per check the fit failed or could not make, with keys
+`code`, `status` (`"fail"` or `"unavailable"`), `parameter` (or `None`), `chain` (set
+for E-BFMI only), `value` (`None` when there is none), `threshold`, and a one-line
 `message` that states the threshold. A check that passes adds nothing, so an empty
 list means every check ran and passed.
 
@@ -1336,7 +1338,9 @@ an entry changes nothing. The value is the mean that fits best with the rest of 
 model as it is, over the variances the check draws. Where several initial states share
 the blame, such as a level and the coefficient of a predictor whose mean is far from 0,
 another may be named next, so refit until the warning is gone. Centering the predictor
-helps. With a new mean the forecast changes too, because the variances do. On 100
+helps. A harmonic seasonal component has no mean to set, and its `initial_variance`
+covers all of its harmonics at once: raising it clears the warning, but if only one
+harmonic is far out it also loosens the others, and the model can fit worse overall. With a new mean the forecast changes too, because the variances do. On 100
 simulated series of 20 points near 1,000, the default `initial_mean` of
 `BayesianLocalLevel` gave 90% intervals of the next four values that averaged 1,983
 wide. With `initial_mean` at the first observation they averaged 4.8 and covered 89%.
