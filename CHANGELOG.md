@@ -347,6 +347,12 @@ versioning while the public API is stabilized.
   deleted loaded without an error and forecast from the chains that were left. The counts
   are stored from version 3 of the `rustmc.structural` format on, so a missing chain in
   an older artifact is still not noticed.
+- `backtest()` keeps its own copy of each fold's draws. With a custom model that returns
+  the same array from every forecast, all folds ended up holding the last one's draws, so
+  `accuracy()` and `pit()` disagreed with `summary()`: 0.5 against 0 in one two-fold case.
+- `backtest()` accepts `origins`, `horizon`, `initial` and `step` in any NumPy integer
+  type. With `origins=[np.int8(126)]` and `horizon=3` the end of the test window wrapped
+  around to -127 and the fold scored the wrong steps.
 - `ScenarioForecast.mixture()` picks scenarios in the order of their labels, not the order
   they are listed in, so mixtures of separate series at one seed draw the same event in
   each draw. When two of them listed equally likely `high` and `low` scenarios in opposite
