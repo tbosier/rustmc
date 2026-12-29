@@ -309,7 +309,12 @@ class BacktestResult:
     observations: np.ndarray | None = None
 
     def summary(self, *, baseline: bool = False, by_horizon: bool = True) -> dict[str, np.ndarray | float]:
-        """Average successful fold scores; report failures separately in .errors."""
+        """Average successful fold scores; report failures separately in .errors.
+
+        The model and its baseline may have failed on different folds, so their
+        averages can cover different ones. ``compare_backtests`` with
+        ``baseline()`` scores both on the folds they share.
+        """
         scores = [f.baseline_scores if baseline else f.scores for f in self.folds if f.error is None]
         scores = [s for s in scores if s is not None]
         if not scores:
