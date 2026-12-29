@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
+use crate::seeding::data_seed;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -584,6 +585,27 @@ impl DataBinding {
 
     pub fn set_id(&mut self, id: impl Into<String>) {
         self.id = id.into();
+    }
+
+    /// Key a fit's `seed` to the data it is fitted to, for the reason [`data_seed`] gives.
+    ///
+    /// The key is the observations, one response after another with their lengths, and not
+    /// the predictors. A model without a likelihood can still use data in a potential,
+    /// which does not say what was observed, so then all of its data counts. Without data
+    /// the seed is returned as it is.
+    pub(crate) fn fit_seed(&self, seed: u64) -> u64 {
+        let mut data: Vec<&[f64]> = self.observations.iter().map(|v| &v[..]).collect();
+        if data.is_empty() {
+            data.extend(self.vectors.iter().map(|v| &v[..]));
+            data.extend(self.matrices.iter().map(|m| &m.data[..]));
+        }
+        if data.is_empty() {
+            return seed;
+        }
+        let keyed = data
+            .into_iter()
+            .flat_map(|values| std::iter::once(values.len() as f64).chain(values.iter().copied()));
+        data_seed(seed, keyed)
     }
 
     /// The column names of each matrix that has them, by data key.

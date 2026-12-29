@@ -19,6 +19,8 @@ use rayon::prelude::*;
 /// [`NativeTarget::unconstrain`], and wrap the result with
 /// [`NativeFit::new`].
 ///
+/// As with `sample_target`, give fits of separate datasets different seeds.
+///
 /// Errors if the model's parameters cannot be discovered (see
 /// [`NativeTarget::new`]), if sampling fails, or if the model makes
 /// different declarations on a later evaluation.

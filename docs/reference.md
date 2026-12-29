@@ -195,21 +195,22 @@ Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix t
 draws: the same fit, horizon, inputs and seed give the same draws on one build and
 platform.
 
-You can use one seed for a whole run of forecasting models. A fit's random stream is
-keyed to its observations as well as its seed, and a forecast's or graph prediction's to
-the posterior it is made from, so series fitted separately get unrelated draws whether
-you pass one seed for all of them or none. You can add their forecast draws up for a
-total, or subtract them for a comparison, and the spread is what independent forecasts
-give. Five things to know:
+You can use one seed for a whole run, for graph models as well as forecasting models. A
+fit's random stream is keyed to its observations as well as its seed, Pathfinder runs
+included, and a forecast's or graph prediction's to the posterior it is made from, so
+series fitted separately get unrelated draws whether you pass one seed for all of them
+or none. You can add their forecast draws up for a total, or subtract them for a
+comparison, and the spread is what independent forecasts give. The same goes for the
+posterior draws of a parameter. Five things to know:
 
 - Series with identical observations, such as two products that never sold, still share
   a stream at one seed, even when their predictors or exposure differ. Give them
-  different seeds, or fit them with `fit_batch`, which derives a seed from each cell's
-  ID.
-- **The posterior draws of graph models are keyed by the seed alone.** Two models with
-  different data can then get draws that move together, most of all with Pathfinder or
-  `init="pathfinder"`. Give separate graph fits different seeds before comparing their
-  parameters.
+  different seeds, or fit them with `fit_batch` or `sample_batch`, which derive a seed
+  from each cell's ID.
+- A graph model with a likelihood is keyed to its responses only. If two fits differ only
+  in data they read through `potential()`, give them different seeds. A model without a
+  likelihood is keyed to all of its data. Numbers written into an expression are not data
+  and never count.
 - Forecasts of one fit at one seed and horizon draw from one stream, so two sets of
   future inputs to a Gaussian model can be compared draw by draw. Count and hurdle
   models use up random numbers at a rate that depends on the inputs, so their draws do
@@ -852,9 +853,10 @@ Notes:
   a [Pathfinder](#compiledmodelpathfinder) run on the same data, with the default
   Pathfinder settings and this call's `seed` and `threads`. `CompiledModel.sample()`
   accepts the same values.
-- Chain `c` draws from a stream derived from `seed` and `c` through separate mixing
-  rounds, so neither neighbouring seeds nor any fixed offset of the seed reproduce
-  another fit's chains.
+- Chain `c` draws from a stream derived from `seed`, the observations and `c` through
+  separate mixing rounds, so neither neighbouring seeds nor any fixed offset of the seed
+  reproduce another fit's chains, and fits of different observations at one seed get
+  unrelated draws (see [forecast seeds](#forecast-seeds)).
 - `metric` sets how warmup adapts the metric of vector parameters. `"diag"` is Stan's
   default diagonal metric. `"dense"` estimates a full covariance for each vector
   parameter of at most 512 elements, shrinking its correlations when a window has
@@ -1272,7 +1274,7 @@ the depth limit. `transition_diagnostics()` reports, per chain and in total,
 `max_tree_depth_hits`: the draw transitions whose tree stopped at the limit rather
 than turning or diverging in its last doubling. It is at most the saturation count
 and can be far below it. On the informative eight-schools data of
-`tests/test_fit_warnings.py`, with seed 1 and `max_tree_depth=3`, 3648 of 4000 draw
+`tests/test_fit_warnings.py`, with seed 1 and `max_tree_depth=3`, 3792 of 4000 draw
 transitions were saturated and none hit the limit: every one of them turned in its
 third doubling. The `tree_depth_saturation` warning still counts saturation, as Stan's
 check does. `to_arviz()` exports the per-draw flag as `reached_max_treedepth`, PyMC's
