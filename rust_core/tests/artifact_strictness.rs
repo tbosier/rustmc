@@ -325,6 +325,7 @@ fn refuses_names_a_fit_cannot_have(
             posterior.remove("fitted_with_exposure");
             if version == 1 {
                 posterior.remove("seed");
+                posterior.remove("steps");
             }
         }))
         .unwrap_err();
