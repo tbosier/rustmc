@@ -7,11 +7,20 @@ import pytest
 import rustmc
 
 
-@pytest.mark.parametrize("name", [
-    "BayesianDynamicPoisson", "BayesianDynamicNegativeBinomial",
-    "BayesianDynamicHurdleLogNormal", "BayesianHierarchicalDynamicRegression",
+APPROXIMATION = "block elliptical slice around a Gaussian approximation of the posterior"
+EXACT = "independent draws from a Gaussian posterior"
+PRIOR = "block elliptical slice with steps from the prior"
+
+
+@pytest.mark.parametrize("name, sampler, description", [
+    ("BayesianDynamicPoisson", "approximation_elliptical_slice", APPROXIMATION),
+    ("BayesianDynamicNegativeBinomial", "approximation_elliptical_slice", APPROXIMATION),
+    ("BayesianDynamicHurdleLogNormal",
+     "severity independent_gaussian, occurrence approximation_elliptical_slice",
+     f"severity {EXACT}; occurrence {APPROXIMATION}"),
+    ("BayesianHierarchicalDynamicRegression", "independent_gaussian", EXACT),
 ])
-def test_joint_forecast_protocol_and_artifact(name):
+def test_joint_forecast_protocol_and_artifact(name, sampler, description):
     model = getattr(rustmc, name)(process_sd=.1, shared_process_sd=.05)
     y = [[0., 1., np.nan, 2.], [2., 1., 0., 3.]]
     fit = model.fit(y, chains=2, warmup=30, draws=30, seed=11)
@@ -26,9 +35,12 @@ def test_joint_forecast_protocol_and_artifact(name):
                                   f.observation_samples.sum(axis=2))
     assert len(fit.diagnostics()) == len(fit.param_names)
     assert all(x.shape == (60,) for x in fit.get_samples().values())
-    assert fit.sampler_stats["sampler"] == "block_elliptical_slice"
     assert fit.sampler_stats["fixed_parameters"]["process_sd"] == .1
     restored = rustmc.DynamicGLMFit.from_json(fit.to_json())
+    for each in (fit, restored):
+        assert each.sampler_stats["sampler"] == sampler
+        assert each.sampler_stats["fallback_reason"] is None
+        assert f"Sampler: {description}; scales and dispersion fixed" in each.summary()
     np.testing.assert_array_equal(f.observation_samples,
                                   restored.forecast(3, seed=92).observation_samples)
     prior = model.prior_predictive(2, groups=2, draws=10, seed=12)
@@ -42,6 +54,24 @@ def test_joint_forecast_protocol_and_artifact(name):
                                   f.occurrence_samples * f.positive_mean_samples)
     else:
         assert f.occurrence_samples is None
+
+
+@pytest.mark.parametrize("name", [
+    "BayesianDynamicPoisson", "BayesianDynamicNegativeBinomial",
+    "BayesianDynamicHurdleLogNormal", "BayesianHierarchicalDynamicRegression",
+])
+@pytest.mark.parametrize("options, features, reason", [
+    ({"group_sd": 1e-15}, 0, "no usable approximation"),
+    ({}, 1300, "too large to factor an approximation"),
+])
+def test_a_fit_says_when_and_why_its_steps_came_from_the_prior(name, options, features, reason):
+    fit = getattr(rustmc, name)(**options).fit(
+        [[2., 1.]], exog=np.zeros((1, 2, features)) if features else None,
+        chains=2, warmup=4, draws=4, seed=3)
+    for f in (fit, rustmc.DynamicGLMFit.from_json(fit.to_json())):
+        assert f.sampler_stats["sampler"] == "block_elliptical_slice"
+        assert f.sampler_stats["fallback_reason"] == reason
+        assert f"Sampler: {PRIOR} ({reason}); scales and dispersion fixed" in f.summary()
 
 
 def test_exposure_design_and_missing_validation():
@@ -122,6 +152,9 @@ def test_a_version_one_artifact_does_not_guess_its_exposure():
     with pytest.raises(rustmc.InferenceError, match="does not record.*all ones if it had none"):
         fit.forecast(2)
     assert fit.forecast(2, exposure=[[1e4, 1e4], [5e3, 5e3]]).mean.min() > 1
+    assert fit.sampler_stats["sampler"] == "block_elliptical_slice"
+    assert fit.sampler_stats["fallback_reason"] == "saved by an earlier version"
+    assert f"{PRIOR} (saved by an earlier version)" in fit.summary()
     assert fit.to_json() == saved
 
 

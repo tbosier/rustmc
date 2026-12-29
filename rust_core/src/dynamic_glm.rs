@@ -138,6 +138,52 @@ impl DrawValues for DynamicGlmDraw {
             .collect()
     }
 }
+/// The steps a chain took for one component of the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Steps {
+    /// Independent draws: the component's posterior is Gaussian.
+    Exact,
+    /// Elliptical slices from a Gaussian approximation of the posterior.
+    Approximation,
+    /// Elliptical slices from the prior, because factoring an approximation of
+    /// a model this large would take too long.
+    PriorTooLarge,
+    /// Elliptical slices from the prior, because the search for the mode
+    /// failed or the numbers are too far apart to factor.
+    PriorNoApproximation,
+}
+
+impl Steps {
+    /// The name in `sampler_stats`. The last is what 0.16.0 calls its only
+    /// sampler, which is the same one.
+    fn name(self) -> &'static str {
+        match self {
+            Steps::Exact => "independent_gaussian",
+            Steps::Approximation => "approximation_elliptical_slice",
+            Steps::PriorTooLarge | Steps::PriorNoApproximation => "block_elliptical_slice",
+        }
+    }
+    fn description(self) -> &'static str {
+        match self {
+            Steps::Exact => "independent draws from a Gaussian posterior",
+            Steps::Approximation => {
+                "block elliptical slice around a Gaussian approximation of the posterior"
+            }
+            Steps::PriorTooLarge | Steps::PriorNoApproximation => {
+                "block elliptical slice with steps from the prior"
+            }
+        }
+    }
+    /// Why the steps came from the prior, if they did.
+    fn fallback(self) -> Option<&'static str> {
+        match self {
+            Steps::Exact | Steps::Approximation => None,
+            Steps::PriorTooLarge => Some("too large to factor an approximation"),
+            Steps::PriorNoApproximation => Some("no usable approximation"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DynamicGlmPosterior {
@@ -159,6 +205,10 @@ pub struct DynamicGlmPosterior {
         skip_serializing_if = "Option::is_none"
     )]
     pub fitted_with_exposure: Option<bool>,
+    /// The steps the chains took, by component. `None` for a posterior saved
+    /// by an earlier version, whose steps came from the prior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<Steps>>,
 }
 /// A stored flag is a boolean when present. Without this, a null would read
 /// as an absent flag and pass as a version 1 posterior, which has none.
@@ -358,21 +408,15 @@ pub fn fit_dynamic_glm(
         config,
         layout: &layout,
     };
-    let approximations: Option<Vec<Approximation>> = (0..layout.components)
+    let approximations: Vec<_> = (0..layout.components)
         .map(|component| Approximation::new(&panel, component))
         .collect();
     // The chain's start is drawn from its sampling stream, not from a separate
     // start stream as in `run_gibbs_chains`.
     let seed = panel_seed(config.seed, y);
-    let results = run_chains(
-        config.chains,
-        seed,
-        FIT_SEED_DOMAIN,
-        |_, _, rng| match &approximations {
-            Some(approximations) => sample_from_approximations(approximations, config, rng),
-            None => sample_from_prior(&panel, rng),
-        },
-    )?;
+    let results = run_chains(config.chains, seed, FIT_SEED_DOMAIN, |_, _, rng| {
+        sample_chain(&panel, &approximations, rng)
+    })?;
     let (chains, likelihood_evaluations) = results.into_iter().unzip();
     let posterior = DynamicGlmPosterior {
         config: config.clone(),
@@ -383,31 +427,47 @@ pub fn fit_dynamic_glm(
         likelihood_evaluations,
         observed_count,
         fitted_with_exposure: Some(exposure.is_some()),
+        steps: Some(approximations.iter().map(steps).collect()),
     };
     posterior.validate()?;
     Ok(posterior)
 }
 
-/// One chain in the coordinates of a Gaussian approximation of the posterior,
-/// one per component (the components are independent given the data). A sweep
-/// updates the population coefficients with the shared walk, then each group's
-/// coefficients with its own walk, by elliptical slice sampling, and last the
-/// population coefficients alone. The slice likelihood is the ratio of the
-/// posterior to the approximation, which is nearly flat, so updates take large
-/// steps. Where the approximation is the posterior the draws are independent.
-fn sample_from_approximations(
-    approximations: &[Approximation],
-    config: &DynamicGlmConfig,
+fn steps(approximation: &Result<Approximation, Steps>) -> Steps {
+    match approximation {
+        Ok(approximation) if approximation.is_exact() => Steps::Exact,
+        Ok(_) => Steps::Approximation,
+        Err(steps) => *steps,
+    }
+}
+
+/// One chain, and the likelihood evaluations it took. The components are
+/// independent given the data, so each has a chain of its own: around its
+/// approximation, or from the prior where it has none.
+fn sample_chain(
+    panel: &PanelLikelihood,
+    approximations: &[Result<Approximation, Steps>],
     rng: &mut ChaCha8Rng,
 ) -> Result<(Vec<DynamicGlmDraw>, usize), Error> {
-    let mut chains = (approximations.iter())
-        .map(|approximation| ApproximationChain::new(approximation, rng))
-        .collect::<Result<Vec<_>, _>>()?;
+    let config = panel.config;
+    let mut chains = (approximations.iter().enumerate())
+        .map(|(component, approximation)| {
+            Ok(match approximation {
+                Ok(approximation) => {
+                    ComponentChain::Approximation(ApproximationChain::new(approximation, rng)?)
+                }
+                Err(_) => ComponentChain::Prior(PriorChain::new(panel, component, rng)?),
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     let mut evaluations = 1;
     let mut samples = Vec::with_capacity(config.draws);
     for iteration in 0..config.warmup + config.draws * config.thin {
         for chain in &mut chains {
-            evaluations += chain.sweep(rng)?;
+            evaluations += match chain {
+                ComponentChain::Approximation(chain) => chain.sweep(rng)?,
+                ComponentChain::Prior(chain) => chain.sweep(rng)?,
+            };
         }
         if retains(config.warmup, config.thin, iteration) {
             let mut draw = DynamicGlmDraw {
@@ -416,7 +476,10 @@ fn sample_from_approximations(
                 states: Vec::new(),
             };
             for chain in &chains {
-                chain.record(&mut draw);
+                match chain {
+                    ComponentChain::Approximation(chain) => chain.record(&mut draw),
+                    ComponentChain::Prior(chain) => chain.record(&mut draw),
+                }
             }
             samples.push(draw);
         }
@@ -424,6 +487,21 @@ fn sample_from_approximations(
     Ok((samples, evaluations))
 }
 
+enum ComponentChain<'a> {
+    Approximation(ApproximationChain<'a>),
+    Prior(PriorChain<'a>),
+}
+
+/// How often a start may be halved: after this many a standard normal is zero.
+const MAX_START_HALVINGS: usize = 1100;
+
+/// A chain in the coordinates of a Gaussian approximation of the posterior. A
+/// sweep updates the population coefficients with the shared walk, then each
+/// group's coefficients with its own walk, by elliptical slice sampling, and
+/// last the population coefficients alone. The slice likelihood is the ratio of
+/// the posterior to the approximation. Where that is nearly flat updates take
+/// large steps, and where the approximation is the posterior the draws are
+/// independent.
 struct ApproximationChain<'a> {
     approximation: &'a Approximation,
     blocks: Vec<(Option<usize>, std::ops::Range<usize>)>,
@@ -446,8 +524,8 @@ impl<'a> ApproximationChain<'a> {
             log_ratio: vec![0.; approximation.groups()],
         };
         chain.redraw(rng);
-        // Halved this often a double is zero, which maps to the mode.
-        for _ in 0..1100 {
+        // Zero maps to the mode.
+        for _ in 0..MAX_START_HALVINGS {
             for (g, log_ratio) in chain.log_ratio.iter_mut().enumerate() {
                 *log_ratio = approximation.log_ratio(g, &chain.latent);
             }
@@ -520,45 +598,72 @@ impl<'a> ApproximationChain<'a> {
     }
 }
 
-/// One chain in the independent standard-normal coordinates of the prior, for
-/// a posterior without a usable approximation.
-fn sample_from_prior(
-    panel: &PanelLikelihood,
-    rng: &mut ChaCha8Rng,
-) -> Result<(Vec<DynamicGlmDraw>, usize), Error> {
-    let (layout, config) = (panel.layout, panel.config);
-    // A block whose prior scale is zero (the default shared walk, or group
-    // deviations or walks switched off) is multiplied by zero in `decode`, so
-    // its coordinates never reach the likelihood or a draw. Updating it would
-    // cost a likelihood pass over every group it touches and consume random
-    // numbers for nothing; it keeps its start value instead.
-    let blocks: Vec<Block> = layout
-        .blocks()
-        .into_iter()
-        .filter(|block| block.scale(config) != 0.0)
-        .collect();
-    let mut z = vec![0.; layout.size()];
-    // Independent modest starts; ESS immediately samples prior-only blocks.
-    for x in &mut z {
-        *x = standard_normal(rng) * 0.1;
-    }
-    let mut cache = PanelCache::new(panel, &z);
-    if !cache.group_lp.iter().sum::<f64>().is_finite() {
-        return Err(numerical(
+/// A chain in the independent standard-normal coordinates of the prior, for a
+/// component without a usable approximation.
+struct PriorChain<'a> {
+    panel: &'a PanelLikelihood<'a>,
+    blocks: Vec<Block>,
+    /// Laid out for every component; only this one's coordinates are used.
+    z: Vec<f64>,
+    cache: PanelCache,
+}
+
+impl<'a> PriorChain<'a> {
+    /// Start near the prior mean, pulled toward it if the likelihood
+    /// underflows there.
+    fn new(
+        panel: &'a PanelLikelihood<'a>,
+        component: usize,
+        rng: &mut ChaCha8Rng,
+    ) -> Result<Self, Error> {
+        let layout = panel.layout;
+        // A block whose prior scale is zero (the default shared walk, or group
+        // deviations or walks switched off) is multiplied by zero in `decode`,
+        // so its coordinates never reach the likelihood or a draw. Updating it
+        // would cost a likelihood pass over every group it touches and consume
+        // random numbers for nothing; it keeps its start value instead.
+        let blocks = (layout.blocks().into_iter())
+            .filter(|block| block.component == component && block.scale(panel.config) != 0.0)
+            .collect();
+        // Close starts. A block the data say nothing about is not at its prior
+        // yet: each sweep halves what its variance lacks.
+        let mut z = vec![0.; layout.size()];
+        let own = component * layout.width()..(component + 1) * layout.width();
+        z[own].fill_with(|| standard_normal(rng) * 0.1);
+        for _ in 0..MAX_START_HALVINGS {
+            let cache = PanelCache::new(panel, component, &z);
+            if cache.group_lp.iter().sum::<f64>().is_finite() {
+                return Ok(Self {
+                    panel,
+                    blocks,
+                    z,
+                    cache,
+                });
+            }
+            z.iter_mut().for_each(|z| *z *= 0.5);
+        }
+        Err(numerical(
             "initial likelihood is not finite; review data and prior scales",
-        ));
+        ))
     }
-    let mut evaluations = 1;
-    let mut samples = Vec::with_capacity(config.draws);
-    for iteration in 0..config.warmup + config.draws * config.thin {
-        for block in &blocks {
-            evaluations += cache.update(panel, &mut z, block, rng)?;
+
+    fn sweep(&mut self, rng: &mut ChaCha8Rng) -> Result<usize, Error> {
+        let mut evaluations = 0;
+        for block in &self.blocks {
+            evaluations += self.cache.update(self.panel, &mut self.z, block, rng)?;
         }
-        if retains(config.warmup, config.thin, iteration) {
-            samples.push(layout.decode(&z, config));
-        }
+        Ok(evaluations)
     }
-    Ok((samples, evaluations))
+
+    fn record(&self, draw: &mut DynamicGlmDraw) {
+        let layout = self.panel.layout;
+        let mut all = layout.decode(&self.z, self.panel.config);
+        let c = self.cache.component;
+        let population = all.population_coefficients.swap_remove(c);
+        draw.population_coefficients.push(population);
+        draw.coefficients.push(all.coefficients.swap_remove(c));
+        draw.states.push(all.states.swap_remove(c));
+    }
 }
 
 /// The observation model over the training panel, evaluated one group at a
@@ -608,29 +713,26 @@ impl PanelLikelihood<'_> {
         }
     }
 
-    fn group_log_likelihood(&self, group: usize, eta: &[f64], occurrence: Option<&[f64]>) -> f64 {
+    /// What `eta`, one component's predictors, adds for one group.
+    fn group_log_likelihood(&self, component: usize, group: usize, eta: &[f64]) -> f64 {
         let mut lp = 0.;
         for (t, &value) in self.y[group].iter().enumerate() {
             if value.is_nan() {
                 continue;
             }
-            lp += log_likelihood(
-                value,
-                eta[t],
-                occurrence.map_or(0., |o| o[t]),
-                self.exposure.map_or(1., |e| e[group][t]),
-                self.config,
-            );
+            let exposure = self.exposure.map_or(1., |e| e[group][t]);
+            lp += log_likelihood(value, component, eta[t], exposure, self.config);
         }
         lp
     }
 }
 
-/// Linear predictors and per-group log likelihoods at the chain's current
-/// latent state, kept in step with it block by block.
+/// One component's linear predictors and per-group log likelihoods at the
+/// chain's current latent state, kept in step with it block by block.
 struct PanelCache {
-    /// [component][group * times + time].
-    eta: Vec<Vec<f64>>,
+    component: usize,
+    /// [group * times + time].
+    eta: Vec<f64>,
     group_lp: Vec<f64>,
     proposed_eta: Vec<f64>,
     proposed_lp: Vec<f64>,
@@ -638,26 +740,19 @@ struct PanelCache {
 }
 
 impl PanelCache {
-    fn new(panel: &PanelLikelihood, z: &[f64]) -> Self {
+    fn new(panel: &PanelLikelihood, component: usize, z: &[f64]) -> Self {
         let layout = panel.layout;
         let times = layout.times;
         let mut beta = vec![0.; layout.k];
-        let eta: Vec<Vec<f64>> = (0..layout.components)
-            .map(|c| {
-                let mut eta = vec![0.; layout.groups * times];
-                for (g, row) in eta.chunks_mut(times).enumerate() {
-                    panel.fill_predictor(z, c, g, &mut beta, row);
-                }
-                eta
-            })
-            .collect();
-        let group_lp = (0..layout.groups)
-            .map(|g| {
-                let rows = g * times..(g + 1) * times;
-                panel.group_log_likelihood(g, &eta[0][rows.clone()], eta.get(1).map(|o| &o[rows]))
+        let mut eta = vec![0.; layout.groups * times];
+        let group_lp = (eta.chunks_mut(times).enumerate())
+            .map(|(g, row)| {
+                panel.fill_predictor(z, component, g, &mut beta, row);
+                panel.group_log_likelihood(component, g, row)
             })
             .collect();
         Self {
+            component,
             eta,
             group_lp,
             proposed_eta: vec![0.; layout.groups * times],
@@ -680,9 +775,9 @@ impl PanelCache {
         let times = layout.times;
         let groups = block.group.map_or(0..layout.groups, |g| g..g + 1);
         let current = groups.clone().map(|g| self.group_lp[g]).sum::<f64>();
-        let c = block.component;
+        let c = self.component;
+        debug_assert_eq!(block.component, c);
         let Self {
-            eta,
             proposed_eta,
             proposed_lp,
             beta,
@@ -695,15 +790,9 @@ impl PanelCache {
             |z| {
                 let mut lp = 0.;
                 for g in groups.clone() {
-                    let rows = g * times..(g + 1) * times;
-                    let row = &mut proposed_eta[rows.clone()];
+                    let row = &mut proposed_eta[g * times..(g + 1) * times];
                     panel.fill_predictor(z, c, g, beta, row);
-                    let row = &proposed_eta[rows.clone()];
-                    proposed_lp[g] = if c == 0 {
-                        panel.group_log_likelihood(g, row, eta.get(1).map(|o| &o[rows]))
-                    } else {
-                        panel.group_log_likelihood(g, &eta[0][rows], Some(row))
-                    };
+                    proposed_lp[g] = panel.group_log_likelihood(c, g, row);
                     lp += proposed_lp[g];
                 }
                 lp
@@ -713,7 +802,7 @@ impl PanelCache {
         .map_err(|e| numerical(e.to_string()))?;
         // The accepted point was the last one evaluated.
         let rows = groups.start * times..groups.end * times;
-        self.eta[c][rows.clone()].copy_from_slice(&self.proposed_eta[rows]);
+        self.eta[rows.clone()].copy_from_slice(&self.proposed_eta[rows]);
         self.group_lp[groups.clone()].copy_from_slice(&self.proposed_lp[groups]);
         Ok(evaluations)
     }
@@ -803,12 +892,23 @@ fn prior_draws(
         likelihood_evaluations: vec![0; config.chains],
         observed_count: 0,
         fitted_with_exposure: Some(exposure.is_some()),
+        steps: None,
     })
 }
-fn log_likelihood(y: f64, eta: f64, occurrence: f64, exposure: f64, cfg: &DynamicGlmConfig) -> f64 {
+/// The log likelihood of `y` that depends on `component`'s predictor `eta`: all
+/// of it, or for a hurdle that of the positive amount (component 0) or of its
+/// occurrence (component 1).
+fn log_likelihood(
+    y: f64,
+    component: usize,
+    eta: f64,
+    exposure: f64,
+    cfg: &DynamicGlmConfig,
+) -> f64 {
     match cfg.family {
         Family::Poisson | Family::NegativeBinomial => {
-            if exposure == 0. {
+            // No exposure, or a predictor so far below zero that it overflowed.
+            if exposure == 0. || eta == f64::NEG_INFINITY {
                 return if y == 0. { 0. } else { f64::NEG_INFINITY };
             }
             let log_mu = eta + exposure.ln();
@@ -822,16 +922,19 @@ fn log_likelihood(y: f64, eta: f64, occurrence: f64, exposure: f64, cfg: &Dynami
                 - cfg.observation_sd.ln()
                 - 0.5 * std::f64::consts::TAU.ln()
         }
-        Family::HurdleLogNormal => {
+        Family::HurdleLogNormal if component == 1 => {
             if y == 0. {
-                -softplus(occurrence)
+                -softplus(eta)
             } else {
-                -softplus(-occurrence)
-                    - y.ln()
-                    - cfg.observation_sd.ln()
-                    - 0.5 * std::f64::consts::TAU.ln()
-                    - 0.5 * ((y.ln() - eta) / cfg.observation_sd).powi(2)
+                -softplus(-eta)
             }
+        }
+        Family::HurdleLogNormal if y == 0. => 0.,
+        Family::HurdleLogNormal => {
+            -y.ln()
+                - cfg.observation_sd.ln()
+                - 0.5 * std::f64::consts::TAU.ln()
+                - 0.5 * ((y.ln() - eta) / cfg.observation_sd).powi(2)
         }
     }
 }
@@ -904,6 +1007,9 @@ impl DynamicGlmPosterior {
         } else {
             1
         };
+        if self.steps.as_ref().is_some_and(|s| s.len() != components) {
+            return Err(invalid_config("steps need one entry per component"));
+        }
         allocation(&[
             self.groups,
             self.time_count,
@@ -1019,6 +1125,46 @@ impl DynamicGlmPosterior {
             &self.parameter_names(),
         )
     }
+    /// Each component's steps in words, `severity` and `occurrence` told apart
+    /// where they differ.
+    fn describe_steps(&self, describe: impl Fn(Steps) -> String, separator: &str) -> String {
+        let steps = self.steps.as_deref().unwrap_or(&[]);
+        let words: Vec<String> = steps.iter().map(|&steps| describe(steps)).collect();
+        match words.as_slice() {
+            [] => describe(Steps::PriorNoApproximation),
+            [severity, occurrence] if severity != occurrence => {
+                format!("severity {severity}{separator}occurrence {occurrence}")
+            }
+            [same, ..] => same.clone(),
+        }
+    }
+    /// The sampler that ran, as `sampler_stats` and warnings name it.
+    pub fn sampler_name(&self) -> String {
+        self.describe_steps(|steps| steps.name().into(), ", ")
+    }
+    /// The sampler that ran, for the line under the summary table.
+    pub fn sampler_description(&self) -> String {
+        let describe = |steps: Steps| {
+            // A saved posterior without a record has one reason, not its steps'.
+            let reason = match self.steps {
+                Some(_) => steps.fallback(),
+                None => self.fallback_reason(),
+            };
+            match reason {
+                Some(reason) => format!("{} ({reason})", steps.description()),
+                None => steps.description().into(),
+            }
+        };
+        self.describe_steps(describe, "; ")
+    }
+    /// Why chains took their steps from the prior, which mixes slowly unless
+    /// counts are small and series short; `None` if none did.
+    pub fn fallback_reason(&self) -> Option<&'static str> {
+        match &self.steps {
+            Some(steps) => steps.iter().find_map(|steps| steps.fallback()),
+            None => Some("saved by an earlier version"),
+        }
+    }
     /// Every failed or unavailable check of this fit (see
     /// [`crate::diagnostics::fit_warnings`]). With both process scales zero
     /// the states are identically zero, so the terminal states are declared
@@ -1036,7 +1182,7 @@ impl DynamicGlmPosterior {
         crate::diagnostics::fit_warnings(
             &self.diagnostics(),
             crate::diagnostics::SamplerTelemetry::NonHamiltonian {
-                sampler: "block_elliptical_slice",
+                sampler: &self.sampler_name(),
                 constant: &constant,
             },
         )
@@ -1329,20 +1475,17 @@ mod incremental_likelihood_tests {
                     continue;
                 }
                 let x = panel.exog.map(|x| &x[g][t]);
-                let eta = predictor(&draw.coefficients[0][g], x, draw.states[0][g][t]);
-                let occurrence = if panel.layout.components == 2 {
-                    predictor(&draw.coefficients[1][g], x, draw.states[1][g][t])
-                } else {
-                    0.
-                };
                 let exposure = panel.exposure.map_or(1., |e| e[g][t]);
-                lp += log_likelihood(value, eta, occurrence, exposure, panel.config);
+                for c in 0..panel.layout.components {
+                    let eta = predictor(&draw.coefficients[c][g], x, draw.states[c][g][t]);
+                    lp += log_likelihood(value, c, eta, exposure, panel.config);
+                }
             }
         }
         lp
     }
 
-    /// Run every block update on `panel` and compare the cache with a fresh
+    /// Run every block update on `panel` and compare the caches with a fresh
     /// evaluation after each one.
     fn assert_block_updates_keep_the_cache_fresh(panel: &PanelLikelihood, seed: u64) {
         let layout = panel.layout;
@@ -1350,21 +1493,27 @@ mod incremental_likelihood_tests {
         let mut z: Vec<f64> = (0..layout.size())
             .map(|_| standard_normal(&mut rng))
             .collect();
-        let mut cache = PanelCache::new(panel, &z);
+        let fresh = |z: &[f64]| -> Vec<PanelCache> {
+            let components = 0..layout.components;
+            components.map(|c| PanelCache::new(panel, c, z)).collect()
+        };
+        let mut caches = fresh(&z);
         let blocks = layout.blocks();
         let mut covered: Vec<usize> = blocks.iter().flat_map(|b| b.range.clone()).collect();
         covered.sort_unstable();
         assert_eq!(covered, (0..layout.size()).collect::<Vec<_>>());
         for _ in 0..10 {
             for block in &blocks {
+                let cache = &mut caches[block.component];
                 cache.update(panel, &mut z, block, &mut rng).unwrap();
-                // A block that moved a group it does not declare would leave
-                // that group's cached terms stale.
-                let fresh = PanelCache::new(panel, &z);
-                assert_eq!(cache.eta, fresh.eta);
-                assert_eq!(cache.group_lp, fresh.group_lp);
+                // A block that moved a group or a component it does not
+                // declare would leave the cached terms stale.
+                for (cache, fresh) in caches.iter().zip(fresh(&z)) {
+                    assert_eq!(cache.eta, fresh.eta);
+                    assert_eq!(cache.group_lp, fresh.group_lp);
+                }
                 let full = full_log_likelihood(panel, &z);
-                let cached = cache.group_lp.iter().sum::<f64>();
+                let cached = (caches.iter().flat_map(|c| &c.group_lp)).sum::<f64>();
                 assert!(full.is_finite());
                 assert!(
                     (cached - full).abs() <= 1e-12 * full.abs(),
@@ -1440,14 +1589,29 @@ mod incremental_likelihood_tests {
         assert_block_updates_keep_the_cache_fresh(&panel, 3);
     }
 
-    /// A fit with its chains replaced by ones from [`sample_from_prior`].
+    /// A fit with its chains replaced by ones whose steps come from the prior.
     fn fit_from_prior(panel: &PanelLikelihood) -> DynamicGlmPosterior {
+        fit_with_prior_steps(panel, |_| true)
+    }
+
+    /// The same with steps from the prior in the components `from_prior` says.
+    fn fit_with_prior_steps(
+        panel: &PanelLikelihood,
+        from_prior: impl Fn(usize) -> bool,
+    ) -> DynamicGlmPosterior {
         let config = panel.config;
         let mut fit = fit_dynamic_glm(panel.y, panel.exog, panel.exposure, config).unwrap();
         let seed = panel_seed(config.seed, panel.y);
+        let approximations: Vec<_> = (0..panel.layout.components)
+            .map(|c| match from_prior(c) {
+                true => Err(Steps::PriorNoApproximation),
+                false => Approximation::new(panel, c),
+            })
+            .collect();
         let results = run_chains(config.chains, seed, FIT_SEED_DOMAIN, |_, _, rng| {
-            sample_from_prior(panel, rng)
+            sample_chain(panel, &approximations, rng)
         });
+        fit.steps = Some(approximations.iter().map(steps).collect());
         (fit.chains, fit.likelihood_evaluations) = results.unwrap().into_iter().unzip();
         fit
     }
@@ -1562,12 +1726,126 @@ mod incremental_likelihood_tests {
                 config: &config,
                 layout: &Layout::checked(3, 4, 2, components).unwrap(),
             };
-            for component in 0..components {
-                assert!(Approximation::new(&panel, component).is_some());
-            }
             let reference = fit_from_prior(&panel);
             let fit = fit_dynamic_glm(&y, Some(&exog), exposure, &config).unwrap();
+            let expected = match family {
+                Family::Gaussian => vec![Steps::Exact],
+                Family::HurdleLogNormal => vec![Steps::Exact, Steps::Approximation],
+                _ => vec![Steps::Approximation],
+            };
+            assert_eq!(fit.steps, Some(expected));
+            // Two runs of one sampler from one seed are equal. A fit that took
+            // its steps from the prior in one component would equal the one
+            // told to.
+            for c in 0..components {
+                let told = fit_with_prior_steps(&panel, |component| component == c);
+                assert!(fit.chains[0] != told.chains[0], "{family:?} {c}");
+            }
             assert_same_posterior(&fit, &reference);
+        }
+    }
+
+    /// The occurrence predictor is too far out for an approximation, which
+    /// must not cost the severity its independent draws.
+    #[test]
+    fn a_hurdle_component_without_an_approximation_leaves_the_other_its_own() {
+        let y = vec![vec![2.0, 3.5, 1.0, f64::NAN, 40.0]; 2];
+        let config = DynamicGlmConfig {
+            family: Family::HurdleLogNormal,
+            occurrence_initial_mean: 2e9,
+            ..Default::default()
+        };
+        let fit = fit_dynamic_glm(&y, None, None, &config).unwrap();
+        let steps = vec![Steps::Exact, Steps::PriorNoApproximation];
+        assert_eq!(fit.steps, Some(steps));
+        assert_eq!(
+            fit.sampler_name(),
+            "severity independent_gaussian, occurrence block_elliptical_slice"
+        );
+        assert_eq!(fit.fallback_reason(), Some("no usable approximation"));
+        // The severity alone is a Gaussian model of the log amounts.
+        let logs: Panel = (y.iter())
+            .map(|row| row.iter().map(|y| y.ln()).collect())
+            .collect();
+        let config = DynamicGlmConfig {
+            family: Family::Gaussian,
+            seed: 7,
+            ..config
+        };
+        let gaussian = fit_dynamic_glm(&logs, None, None, &config).unwrap();
+        let severity = DynamicGlmPosterior {
+            chains: (fit.chains.iter())
+                .map(|chain| {
+                    let first = |draw: &DynamicGlmDraw| DynamicGlmDraw {
+                        population_coefficients: draw.population_coefficients[..1].to_vec(),
+                        coefficients: draw.coefficients[..1].to_vec(),
+                        states: draw.states[..1].to_vec(),
+                    };
+                    chain.iter().map(first).collect()
+                })
+                .collect(),
+            ..gaussian.clone()
+        };
+        assert_same_posterior(&severity, &gaussian);
+        // A mean too large for one component does not cost the other its
+        // approximation either.
+        for (initial_mean, occurrence_initial_mean) in [(0.0, 1e60), (1e60, 0.0)] {
+            let config = DynamicGlmConfig {
+                family: Family::HurdleLogNormal,
+                initial_mean,
+                occurrence_initial_mean,
+                ..config.clone()
+            };
+            let layout = Layout::checked(2, 5, 1, 2).unwrap();
+            let panel = PanelLikelihood {
+                y: &y,
+                exog: None,
+                exposure: None,
+                config: &config,
+                layout: &layout,
+            };
+            for (component, mean) in [initial_mean, occurrence_initial_mean].iter().enumerate() {
+                assert_eq!(Approximation::new(&panel, component).is_ok(), *mean == 0.0);
+            }
+        }
+        // Every period has an amount, so the occurrence is all but certain
+        // and its coefficients keep their prior.
+        let occurrence: Vec<f64> = (fit.chains.iter().flatten())
+            .map(|d| d.population_coefficients[1][0] - 2e9)
+            .collect();
+        let n = occurrence.len() as f64;
+        let mean = occurrence.iter().sum::<f64>() / n;
+        let variance = occurrence.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+        assert!(mean.abs() < 0.1, "{mean}");
+        assert!((variance - 1.0).abs() < 0.12, "{variance}");
+    }
+
+    /// A start a tenth of a prior standard deviation out can already overflow
+    /// a rate when a predictor is large.
+    #[test]
+    fn steps_from_the_prior_start_where_the_likelihood_is_finite() {
+        let y = vec![vec![110_000.0, 100_000.0, 100_000.0, 1_000_000.0, 0.0]];
+        let exog = vec![[0.0, 0.0, 0.0, 20.0, 10_000.0]
+            .iter()
+            .map(|&x| vec![x])
+            .collect()];
+        let config = DynamicGlmConfig {
+            group_sd: 0.0,
+            process_sd: 0.0,
+            ..Default::default()
+        };
+        let panel = PanelLikelihood {
+            y: &y,
+            exog: Some(&exog),
+            exposure: None,
+            config: &config,
+            layout: &Layout::checked(1, 5, 2, 1).unwrap(),
+        };
+        for seed in 0..20 {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let mut chain = PriorChain::new(&panel, 0, &mut rng).unwrap();
+            assert!(chain.cache.group_lp[0].is_finite());
+            chain.sweep(&mut rng).unwrap();
         }
     }
 
@@ -1588,8 +1866,8 @@ mod incremental_likelihood_tests {
             config: &config,
             layout: &layout,
         };
-        assert!(Approximation::new(&panel, 0).is_none());
         let fit = fit_dynamic_glm(&y, None, None, &config).unwrap();
+        assert_eq!(fit.steps, Some(vec![Steps::PriorNoApproximation]));
         let reference = fit_from_prior(&panel);
         assert_eq!(
             fit.chains[3][49].coefficients,
@@ -1666,6 +1944,7 @@ mod poisson_density_tests {
             likelihood_evaluations: vec![0],
             observed_count: 0,
             fitted_with_exposure: Some(false),
+            steps: None,
         }
     }
 
@@ -1694,7 +1973,7 @@ mod poisson_density_tests {
             for exposure in [0.5_f64, 1.0, 10.0] {
                 for z in [-1.0, 0.0, 1.0] {
                     let eta = count.ln() - exposure.ln() + z / count.sqrt();
-                    let actual = log_likelihood(count, eta, 0.0, exposure, &config);
+                    let actual = log_likelihood(count, 0, eta, exposure, &config);
                     assert!((actual - expected_mode + 0.5 * z * z).abs() < 3e-6);
                 }
             }
@@ -1714,9 +1993,9 @@ mod negative_binomial_density_tests {
             ..Default::default()
         };
         let eta = 1e14_f64.ln();
-        let center = log_likelihood(1e14, eta, 0.0, 1.0, &config);
-        let upper = log_likelihood(1e14, eta + 1e-7, 0.0, 1.0, &config);
-        let lower = log_likelihood(1e14, eta - 1e-7, 0.0, 1.0, &config);
+        let center = log_likelihood(1e14, 0, eta, 1.0, &config);
+        let upper = log_likelihood(1e14, 0, eta + 1e-7, 1.0, &config);
+        let lower = log_likelihood(1e14, 0, eta - 1e-7, 1.0, &config);
         assert!((center + 17.383607774442968).abs() < 2e-8);
         assert!((upper + lower - 2.0 * center + 0.5).abs() < 5e-8);
     }

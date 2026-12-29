@@ -1,3 +1,4 @@
+use rustmc_core::diagnostics::WarningStatus;
 use rustmc_core::dynamic_glm::*;
 
 /// Saved by rustmc 0.16.0 from PyPI: a Poisson fit with exposure and a
@@ -139,6 +140,7 @@ fn known_posterior(family: Family, draws: usize) -> DynamicGlmPosterior {
         likelihood_evaluations: vec![0],
         observed_count: 0,
         fitted_with_exposure: Some(false),
+        steps: None,
     }
 }
 
@@ -472,6 +474,32 @@ fn version_one_artifacts_load_but_do_not_guess_the_exposure() {
     let (gaussian, y) = DynamicGlmPosterior::from_json(V1_GAUSSIAN).unwrap();
     gaussian.forecast(2, None, None, 3).unwrap();
     assert_eq!(gaussian.to_json(&y).unwrap(), V1_GAUSSIAN);
+}
+
+/// A saved fit keeps the record of the steps its chains took. One without a
+/// record was saved before there was one, by a sampler whose steps always came
+/// from the prior.
+#[test]
+fn artifacts_keep_the_steps_the_chains_took() {
+    let y = vec![vec![1., 0., 2.]];
+    let fit = fit_dynamic_glm(&y, None, None, &cfg(Family::Poisson)).unwrap();
+    assert_eq!(fit.steps, Some(vec![Steps::Approximation]));
+    let json = fit.to_json(&y).unwrap();
+    let loaded = DynamicGlmPosterior::from_json(&json).unwrap().0;
+    assert_eq!(loaded.steps, fit.steps);
+    assert_eq!(loaded.fallback_reason(), None);
+
+    let mut artifact: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let posterior = artifact["posterior"].as_object_mut().unwrap();
+    posterior["steps"] = serde_json::json!(["Approximation", "Exact"]);
+    assert!(DynamicGlmPosterior::from_json(&artifact.to_string()).is_err());
+    let posterior = artifact["posterior"].as_object_mut().unwrap();
+    posterior.remove("steps");
+    let old = DynamicGlmPosterior::from_json(&artifact.to_string())
+        .unwrap()
+        .0;
+    assert_eq!(old.sampler_name(), "block_elliptical_slice");
+    assert_eq!(old.fallback_reason(), Some("saved by an earlier version"));
 }
 
 #[test]
@@ -861,31 +889,38 @@ fn exposure_all(value: f64) -> Panel {
     vec![vec![value; 2]; 2]
 }
 
-/// Counts this large leave a likelihood far narrower than the prior.
+/// Counts this large leave a likelihood far narrower than the prior, whether
+/// `initial_mean` is near their logs or at its default of zero, which is about
+/// seven prior standard deviations from a count of 1,000.
 #[test]
-fn default_settings_converge_for_large_counts() {
-    let y: Panel = (0..3)
-        .map(|g| {
-            (0..50)
-                .map(|t| (1000.0 * (0.2 * g as f64 + 0.3 * (0.2 * t as f64).sin()).exp()).round())
-                .collect()
-        })
-        .collect();
+fn default_chain_settings_converge_for_large_counts() {
     for family in [Family::Poisson, Family::NegativeBinomial] {
-        let config = DynamicGlmConfig {
-            family,
-            initial_mean: 1000f64.ln(),
-            ..Default::default()
-        };
-        let fit = fit_dynamic_glm(&y, None, None, &config).unwrap();
-        for p in &fit.diagnostics().params {
-            assert!(p.r_hat < 1.02, "{family:?} {}: R-hat {}", p.name, p.r_hat);
-            assert!(
-                p.ess_bulk > 1000.0,
-                "{family:?} {}: ESS {}",
-                p.name,
-                p.ess_bulk
-            );
+        for level in [100f64, 1000.] {
+            for length in [10, 50, 200] {
+                let count = |g: usize, t: usize| {
+                    level * (0.2 * g as f64 + 0.3 * (0.2 * t as f64).sin()).exp()
+                };
+                let y: Panel = (0..3)
+                    .map(|g| (0..length).map(|t| count(g, t).round()).collect())
+                    .collect();
+                for initial_mean in [level.ln(), 0.] {
+                    let config = DynamicGlmConfig {
+                        family,
+                        initial_mean,
+                        ..Default::default()
+                    };
+                    let fit = fit_dynamic_glm(&y, None, None, &config).unwrap();
+                    for p in &fit.diagnostics().params {
+                        assert!(
+                            p.r_hat < 1.02 && p.ess_bulk > 1000.,
+                            "{family:?} {level} {length} {initial_mean} {}: {} {}",
+                            p.name,
+                            p.r_hat,
+                            p.ess_bulk
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -956,7 +991,7 @@ fn an_unscaled_predictor_keeps_the_tail_of_the_posterior() {
 
 /// Below a zero count the likelihood is flat and above it there is a wall, so
 /// with a predictor this large the slope's posterior is the negative half of
-/// its prior, whose variance is 1.25.
+/// its prior, whose variance is 1.25. The largest of them overflows it.
 #[test]
 fn a_zero_count_with_a_huge_predictor_leaves_half_of_the_prior() {
     for (family, component, x) in [
@@ -965,7 +1000,7 @@ fn a_zero_count_with_a_huge_predictor_leaves_half_of_the_prior() {
         (Family::HurdleLogNormal, 1),
     ]
     .into_iter()
-    .flat_map(|(family, component)| [(family, component, 1e6), (family, component, 1e8)])
+    .flat_map(|(family, component)| [1e6, 1e8, f64::MAX].map(|x| (family, component, x)))
     {
         let config = DynamicGlmConfig {
             family,
@@ -1003,16 +1038,52 @@ fn gaussian_amounts_far_from_the_prior_are_drawn_exactly() {
     assert!((variance(&values) * 13. - 1.).abs() < 0.08);
 }
 
-/// A missing period says nothing whatever its predictor is.
+/// A missing period says nothing whatever its predictor is, so every draw is
+/// the one an ordinary value there gives.
 #[test]
 fn the_predictor_of_a_missing_count_is_ignored() {
     let y = vec![vec![1000., 999., f64::NAN]];
-    for x in [1e10, 5e307] {
+    let fit = |x| {
         let predictor = vec![vec![vec![0.], vec![0.1], vec![x]]];
-        let fit =
-            fit_dynamic_glm(&y, Some(&predictor), None, &DynamicGlmConfig::default()).unwrap();
-        for d in &fit.diagnostics().params {
-            assert!(d.r_hat < 1.02, "{x} {}: {}", d.name, d.r_hat);
+        fit_dynamic_glm(&y, Some(&predictor), None, &DynamicGlmConfig::default()).unwrap()
+    };
+    let ordinary = fit(0.2);
+    for d in &ordinary.diagnostics().params {
+        assert!(d.r_hat < 1.02, "{}: {}", d.name, d.r_hat);
+    }
+    for x in [1e10, 5e307] {
+        assert!(fit(x).chains == ordinary.chains, "{x}");
+    }
+}
+
+/// Zeros at a small exposure say little until a raw predictor swings the rate
+/// by thousands of orders of magnitude. The approximation is then far wider
+/// than the posterior in the slopes, and the short steps that forces on them
+/// hold the intercept still, because one slice moves them all. The limit is
+/// documented; what must hold is that the fit does not pass its checks, and
+/// that a scaled predictor removes it.
+#[test]
+fn raw_predictors_in_a_sparse_panel_are_flagged_and_scaled_ones_mix() {
+    let y = vec![vec![0.; 8]];
+    let exposure = vec![vec![0.001; 8]];
+    for (size, mixes) in [(1e4, false), (1e2, false), (1., true)] {
+        let row = |t: usize| -> Vec<f64> {
+            let sign = if t.is_multiple_of(2) { size } else { -size };
+            (0..4).map(|j| if t / 2 == j { sign } else { 0. }).collect()
+        };
+        let predictors = vec![(0..8).map(row).collect::<Vec<_>>()];
+        for seed in 0..5 {
+            let config = DynamicGlmConfig {
+                group_sd: 0.,
+                process_sd: 0.,
+                seed,
+                ..Default::default()
+            };
+            let fit = fit_dynamic_glm(&y, Some(&predictors), Some(&exposure), &config).unwrap();
+            let failed: Vec<_> = (fit.warnings().into_iter())
+                .filter(|w| w.status == WarningStatus::Fail)
+                .collect();
+            assert_eq!(failed.is_empty(), mixes, "{size} {seed}: {failed:?}");
         }
     }
 }
