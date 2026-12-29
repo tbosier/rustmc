@@ -5,16 +5,17 @@
 use crate::autodiff::softplus;
 use crate::forecast_common::BayesianForecastError as Error;
 use crate::forecast_common::{
-    checked_value_count, invalid_config, numerical, retains, run_chains, standard_normal,
-    DYNAMIC_GLM_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    checked_value_count, forecast_seed as keyed_forecast_seed, invalid_config, numerical, retains,
+    run_chains, standard_normal, DrawValues, DYNAMIC_GLM_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     DYNAMIC_GLM_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
     DYNAMIC_GLM_PRIOR_FORECAST_SEED_DOMAIN as PRIOR_FORECAST_SEED_DOMAIN,
     DYNAMIC_GLM_PRIOR_SEED_DOMAIN as PRIOR_SEED_DOMAIN, MAX_MATERIALIZED_VALUES,
 };
+use crate::graph::ObsFamily;
 use crate::observation::sigmoid;
+use crate::seeding::data_seed;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
-use rand_distr::{Distribution, Gamma};
 use serde::{Deserialize, Serialize};
 
 mod approximation;
@@ -125,6 +126,18 @@ pub struct DynamicGlmDraw {
     /// [component][group][training time], excludes regression contribution.
     pub states: Vec<Panel>,
 }
+
+impl DrawValues for DynamicGlmDraw {
+    fn values(&self) -> Vec<f64> {
+        self.population_coefficients
+            .iter()
+            .chain(self.coefficients.iter().flatten())
+            .flatten()
+            .chain(self.states.iter().flatten().filter_map(|path| path.last()))
+            .copied()
+            .collect()
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DynamicGlmPosterior {
@@ -136,6 +149,23 @@ pub struct DynamicGlmPosterior {
     /// Includes warmup and all thinning transitions.
     pub likelihood_evaluations: Vec<usize>,
     pub observed_count: usize,
+    /// Whether the fit was given exposure, in which case its rate is per unit
+    /// of exposure and [`forecast`](Self::forecast) needs the future exposure.
+    /// `None` when unknown: a version 1 artifact did not record it, and a
+    /// count forecast from one must be given exposure too.
+    #[serde(
+        default,
+        deserialize_with = "recorded_exposure",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fitted_with_exposure: Option<bool>,
+}
+/// A stored flag is a boolean when present. Without this, a null would read
+/// as an absent flag and pass as a version 1 posterior, which has none.
+fn recorded_exposure<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(deserializer).map(Some)
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicGlmForecast {
@@ -268,6 +298,12 @@ impl Layout {
     }
 }
 
+/// `seed` keyed to the panel's shape and counts.
+fn panel_seed(seed: u64, y: &Panel) -> u64 {
+    let groups = std::iter::once(y.len() as f64);
+    data_seed(seed, groups.chain(y.iter().flatten().copied()))
+}
+
 pub fn fit_dynamic_glm(
     y: &Panel,
     exog: Option<&Design>,
@@ -327,16 +363,16 @@ pub fn fit_dynamic_glm(
         .collect();
     // The chain's start is drawn from its sampling stream, not from a separate
     // start stream as in `run_gibbs_chains`.
-    let results =
-        run_chains(
-            config.chains,
-            config.seed,
-            FIT_SEED_DOMAIN,
-            |_, _, rng| match &approximations {
-                Some(approximations) => sample_from_approximations(approximations, config, rng),
-                None => sample_from_prior(&panel, rng),
-            },
-        )?;
+    let seed = panel_seed(config.seed, y);
+    let results = run_chains(
+        config.chains,
+        seed,
+        FIT_SEED_DOMAIN,
+        |_, _, rng| match &approximations {
+            Some(approximations) => sample_from_approximations(approximations, config, rng),
+            None => sample_from_prior(&panel, rng),
+        },
+    )?;
     let (chains, likelihood_evaluations) = results.into_iter().unzip();
     let posterior = DynamicGlmPosterior {
         config: config.clone(),
@@ -346,6 +382,7 @@ pub fn fit_dynamic_glm(
         features,
         likelihood_evaluations,
         observed_count,
+        fitted_with_exposure: Some(exposure.is_some()),
     };
     posterior.validate()?;
     Ok(posterior)
@@ -765,6 +802,7 @@ fn prior_draws(
         features,
         likelihood_evaluations: vec![0; config.chains],
         observed_count: 0,
+        fitted_with_exposure: Some(exposure.is_some()),
     })
 }
 fn log_likelihood(y: f64, eta: f64, occurrence: f64, exposure: f64, cfg: &DynamicGlmConfig) -> f64 {
@@ -798,13 +836,22 @@ fn log_likelihood(y: f64, eta: f64, occurrence: f64, exposure: f64, cfg: &Dynami
     }
 }
 
+/// The first dynamic GLM artifact version to record whether the fit had exposure.
+const EXPOSURE_RECORDED_VERSION: u32 = 2;
+
 impl DynamicGlmPosterior {
-    /// Versioned fitted state with missing observations encoded as JSON null.
+    /// Versioned fitted state with missing observations encoded as JSON null:
+    /// version 2, which records whether the fit had exposure, or version 1 for
+    /// a posterior loaded from a version 1 artifact, which does not know.
     pub fn to_json(&self, observations: &Panel) -> Result<String, Error> {
         self.validate()?;
         validate_saved_observations(observations, self)?;
         serde_json::to_string(&Artifact {
-            version: 1,
+            version: if self.fitted_with_exposure.is_some() {
+                EXPOSURE_RECORDED_VERSION
+            } else {
+                1
+            },
             posterior: self.clone(),
             observations: observations
                 .iter()
@@ -813,11 +860,20 @@ impl DynamicGlmPosterior {
         })
         .map_err(|e| invalid_config(e.to_string()))
     }
+    /// Load a version 1 or 2 artifact. Version 2 must record whether the fit
+    /// had exposure and version 1 must not.
     pub fn from_json(json: &str) -> Result<(Self, Panel), Error> {
         let artifact: Artifact =
             serde_json::from_str(json).map_err(|e| invalid_config(e.to_string()))?;
-        if artifact.version != 1 {
+        if !matches!(artifact.version, 1 | EXPOSURE_RECORDED_VERSION) {
             return Err(invalid_config("unsupported dynamic GLM artifact version"));
+        }
+        if (artifact.version == EXPOSURE_RECORDED_VERSION)
+            != artifact.posterior.fitted_with_exposure.is_some()
+        {
+            return Err(invalid_config(
+                "a version 2 dynamic GLM artifact records fitted_with_exposure and a version 1 one does not",
+            ));
         }
         artifact.posterior.validate()?;
         let observations = artifact
@@ -837,6 +893,11 @@ impl DynamicGlmPosterior {
             || self.features == usize::MAX
         {
             return Err(invalid_config("invalid posterior dimensions"));
+        }
+        if self.fitted_with_exposure == Some(true) && !takes_exposure(self.config.family) {
+            return Err(invalid_config(
+                "exposure is supported only for count families",
+            ));
         }
         let components = if self.config.family == Family::HurdleLogNormal {
             2
@@ -980,6 +1041,9 @@ impl DynamicGlmPosterior {
             },
         )
     }
+    /// Posterior predictive paths for the next `steps` steps. A count fit made
+    /// with exposure needs the future exposure. One made without it has a rate
+    /// per step, which exposure scales and which is used as is when omitted.
     pub fn forecast(
         &self,
         steps: usize,
@@ -987,7 +1051,8 @@ impl DynamicGlmPosterior {
         exposure: Option<&Panel>,
         forecast_seed: u64,
     ) -> Result<DynamicGlmForecast, Error> {
-        self.forecast_in_domain(steps, exog, exposure, forecast_seed, FORECAST_SEED_DOMAIN)
+        let seed = keyed_forecast_seed(forecast_seed, &self.chains);
+        self.forecast_in_domain(steps, exog, exposure, seed, FORECAST_SEED_DOMAIN)
     }
 
     fn forecast_in_domain(
@@ -995,7 +1060,7 @@ impl DynamicGlmPosterior {
         steps: usize,
         exog: Option<&Design>,
         exposure: Option<&Panel>,
-        forecast_seed: u64,
+        seed: u64,
         domain: u64,
     ) -> Result<DynamicGlmForecast, Error> {
         self.validate()?;
@@ -1010,11 +1075,22 @@ impl DynamicGlmPosterior {
             self.features,
             self.config.family,
         )?;
+        if exposure.is_none() && takes_exposure(self.config.family) {
+            match self.fitted_with_exposure {
+                Some(false) => {}
+                Some(true) => return Err(invalid_config(
+                    "this model was fitted with exposure, so its rate is per unit of exposure: pass exposure of shape [group,time] for the forecast steps",
+                )),
+                None => return Err(invalid_config(
+                    "this fit does not record whether it was fitted with exposure (version 1 artifacts do not): pass exposure of shape [group,time] for the forecast steps, or all ones if it had none",
+                )),
+            }
+        }
         allocation(&[self.chains.len(), self.config.draws, self.groups, steps, 4])?;
         // Each chain has its own stream, so the result does not depend on how
         // rayon schedules chains; errors are reported in chain order for the
         // same reason.
-        let chains = run_chains(self.chains.len(), forecast_seed, domain, |chain, _, rng| {
+        let chains = run_chains(self.chains.len(), seed, domain, |chain, _, rng| {
             self.forecast_chain(&self.chains[chain], steps, exog, exposure, rng)
         })?;
         let hurdle = self.config.family == Family::HurdleLogNormal;
@@ -1079,24 +1155,28 @@ impl DynamicGlmPosterior {
                                 eta + self.config.observation_sd * standard_normal(rng);
                         }
                         Family::Poisson | Family::NegativeBinomial => {
-                            let mu = if e == 0. { 0. } else { (eta + e.ln()).exp() };
+                            let log_mu = eta + e.ln();
+                            let mu = if e == 0. { 0. } else { log_mu.exp() };
                             if e > 0. && mu == 0. {
                                 return Err(numerical(
                                     "positive count mean underflowed; no draws clipped or removed",
                                 ));
                             }
                             mean[g][t] = mu;
-                            let rate = if mu == 0. || self.config.family == Family::Poisson {
-                                mu
+                            observation[g][t] = if mu == 0. || self.config.family == Family::Poisson
+                            {
+                                poisson(mu, rng)?
                             } else {
-                                Gamma::new(self.config.dispersion, mu / self.config.dispersion)
-                                    .map_err(|e| numerical(e.to_string()))?
-                                    .sample(rng)
+                                crate::observation::sample(
+                                    ObsFamily::NegativeBinomialLog,
+                                    log_mu,
+                                    Some(self.config.dispersion),
+                                    rng,
+                                )
+                                .map_err(|e| {
+                                    numerical(format!("{e}; no draws clipped or removed"))
+                                })?
                             };
-                            if mu > 0. && rate == 0. {
-                                return Err(numerical("positive Gamma intensity underflowed; no draws clipped or removed"));
-                            }
-                            observation[g][t] = poisson(rate, rng)?;
                         }
                         Family::HurdleLogNormal => {
                             let p = sigmoid(predictor(
@@ -1152,6 +1232,9 @@ struct Artifact {
     posterior: DynamicGlmPosterior,
     observations: Vec<Vec<Option<f64>>>,
 }
+fn takes_exposure(family: Family) -> bool {
+    matches!(family, Family::Poisson | Family::NegativeBinomial)
+}
 fn supported_observation(value: f64, family: Family) -> bool {
     value.is_finite()
         && (family == Family::Gaussian || value >= 0.0)
@@ -1200,7 +1283,7 @@ fn validate_design(
         ));
     }
     if let Some(e) = exposure {
-        if !matches!(family, Family::Poisson | Family::NegativeBinomial) {
+        if !takes_exposure(family) {
             return Err(invalid_config(
                 "exposure is supported only for count families",
             ));
@@ -1361,7 +1444,8 @@ mod incremental_likelihood_tests {
     fn fit_from_prior(panel: &PanelLikelihood) -> DynamicGlmPosterior {
         let config = panel.config;
         let mut fit = fit_dynamic_glm(panel.y, panel.exog, panel.exposure, config).unwrap();
-        let results = run_chains(config.chains, config.seed, FIT_SEED_DOMAIN, |_, _, rng| {
+        let seed = panel_seed(config.seed, panel.y);
+        let results = run_chains(config.chains, seed, FIT_SEED_DOMAIN, |_, _, rng| {
             sample_from_prior(panel, rng)
         });
         (fit.chains, fit.likelihood_evaluations) = results.unwrap().into_iter().unzip();
@@ -1581,6 +1665,7 @@ mod poisson_density_tests {
             features: 0,
             likelihood_evaluations: vec![0],
             observed_count: 0,
+            fitted_with_exposure: Some(false),
         }
     }
 

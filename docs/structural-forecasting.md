@@ -73,10 +73,14 @@ covariance roots, so a direction a deterministic transition removes is dropped
 exactly instead of surviving as rounding noise. The strictly positive definite
 requirement applies to the initial covariance only.
 
-Inference alternates exact joint state FFBS with inverse-gamma conditional
-variance updates. The complete state trajectory includes `x[-1]`, so all observed
-and missing-time transitions enter innovation updates. Student-t observations use
-an additional Gamma precision update. Thus their observation variance parameter
+Each sweep updates every inferred variance with a slice step given the others, with
+the states integrated out by a Kalman filter; missing times still advance the states.
+A harmonic whose two innovation variances are both inferred gets one more step, on how
+their sum splits between them, because the data often determine the sum and not the
+split. A retained draw then samples the terminal state, or the whole trajectory from
+`x[-1]` when `store_states=True`, by forward filtering and backward sampling (FFBS).
+Student-t observations add a Gamma precision per observation. Their variances are
+updated given the precisions, and the precisions given a sampled trajectory. Thus their observation variance parameter
 is the squared Student-t scale; the marginal observation-error variance equals
 `scale_squared * df/(df-2)` when `df > 2` and is not finite for smaller df.
 Inverse-gamma scale priors can still make parameter-integrated moments infinite;
@@ -86,7 +90,7 @@ conditional mean draws are not a promise that every marginal moment exists.
 and MCSE for every innovation/noise variance and terminal state. They do not cover
 every historical state or latent Student-t precision. `get_samples_2d()` returns
 named `(chain, draw)` arrays, and `get_samples()` flattens these axes.
-`sampler_stats` identifies the Gibbs/FFBS kernel and fixed Student-t degrees of freedom.
+`sampler_stats` identifies the kernel and fixed Student-t degrees of freedom.
 `chains`, `draws`, and `steps` on a forecast expose its leading axes and horizon.
 
 Oversized working/retained array requests raise a validation error before allocation
@@ -100,8 +104,9 @@ exactly. What still has to be strictly positive definite is the initial
 covariance of each component, and the observation variance must be strictly
 positive. A backward conditioning step that fails numerically raises instead of
 returning an approximate draw. No posterior values are clipped. Numerical overflow or invalid conditionals raise
-an error. Variance/state mixing can be slow for short or weakly identified series;
-inspect convergence across chains and calibrate initial and innovation priors.
+an error. Mixing can still be slow for weakly identified models, for example several
+components that explain the same variation; inspect convergence across chains and
+calibrate initial and innovation priors.
 
 `fit.variance_draws` has shape `(chain, draw, dimension + 1)` with labels in
 `fit.variance_names`; the final column is observation variance. Fixed innovation
@@ -141,8 +146,7 @@ paired terminal states, training observation rows, optional state history, and t
 seed it was fitted with, so a restored fit's `forecast()` without a seed draws what
 the original's did. A fit is written as version 2 of the `rustmc.structural` format,
 which releases up to 0.16.0 cannot load. Version 1 artifacts still load; they do not
-record a seed, so their forecasts default to `seed=43` and draw what 0.16.0 drew for
-them, and they are saved again as version 1.
+record a seed, so their forecasts default to `seed=43`, and they are saved again as version 1.
 Loading preserves floating-point values and seeded forecasts exactly within one
 version of rustmc; seeded draws are not promised to be stable across versions. The native
 fit intentionally does not store original observed values; retain those in your

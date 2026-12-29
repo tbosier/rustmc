@@ -1,7 +1,7 @@
 //! Seeded Bayesian inference and posterior prediction for a local-level model.
 //!
-//! This module uses a conjugate Gibbs sampler with forward-filtering,
-//! backward-sampling (FFBS). The model is
+//! The sampler updates each variance by a slice step with the level path
+//! integrated out by a scalar Kalman filter. The model is
 //!
 //! ```text
 //! level[-1] ~ Normal(initial_mean, initial_variance)
@@ -20,8 +20,8 @@
 use crate::diagnostics::DiagnosticsReport;
 use crate::forecast_common::{
     check_forecast_size, overdispersed_positive, require_finite_observations, run_gibbs_chains,
-    simulate_draws, split_paths, standard_normal, validate_positive_variance, GibbsSchedule,
-    LOCAL_LEVEL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    simulate_draws, split_paths, standard_normal, validate_positive_variance, DrawValues,
+    GibbsSchedule, LOCAL_LEVEL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     LOCAL_LEVEL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
 /// The types every forecasting sampler shares, defined in
@@ -30,6 +30,8 @@ pub use crate::forecast_common::{
     BayesianForecastError, ForecastQuantile, InverseGammaPrior, PosteriorPredictiveForecast,
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
+use crate::marginal_filter::{slice_sweep, state_stream};
+use crate::seeding::data_seed;
 use rand_chacha::ChaCha8Rng;
 
 #[derive(Debug, Clone)]
@@ -76,6 +78,16 @@ pub struct LocalLevelPosteriorDraw {
     pub process_variance: f64,
     pub observation_variance: f64,
     pub terminal_level: f64,
+}
+
+impl DrawValues for LocalLevelPosteriorDraw {
+    fn values(&self) -> Vec<f64> {
+        vec![
+            self.process_variance,
+            self.observation_variance,
+            self.terminal_level,
+        ]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -161,69 +173,58 @@ impl LocalLevelPosterior {
     }
 }
 
-/// Fit the local-level model with a seeded conjugate Gibbs sampler.
+/// Fit the local-level model by seeded Gibbs sampling over its two variances
+/// with the level path integrated out. Each takes one slice step per sweep on
+/// its conditional given the other; a retained draw adds the terminal level
+/// from its filtered distribution.
 pub fn fit_bayesian_local_level(
     observations: &[f64],
     config: &BayesianLocalLevelConfig,
 ) -> Result<LocalLevelPosterior, BayesianForecastError> {
     let schedule = config.validate()?;
-    let observed_count = require_finite_observations(observations, 2, "local-level")?;
-    // Three values per draw; the filter and the level path each hold T + 1.
-    schedule.check_fit_size("local-level fit", &[3], &[observations.len() + 1, 3])?;
+    require_finite_observations(observations, 2, "local-level")?;
+    // Three values per draw. The filter keeps only its current moments.
+    schedule.check_fit_size("local-level fit", &[3], &[3])?;
+    let priors = [
+        config.process_variance_prior,
+        config.observation_variance_prior,
+    ];
+    let slice_priors = priors.map(|prior| Some(prior.into()));
 
     let chains = run_gibbs_chains(
         &schedule,
-        config.seed,
+        data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
-            Ok::<_, BayesianForecastError>((
-                overdispersed_positive(config.process_variance_prior.mode(), rng),
-                overdispersed_positive(config.observation_variance_prior.mode(), rng),
-            ))
+            Ok::<_, BayesianForecastError>(
+                priors.map(|prior| overdispersed_positive(prior.mode(), rng)),
+            )
         },
-        |(process_variance, observation_variance), rng, retain| {
-            // Includes x[-1] followed by x[0] through x[T - 1].
-            let levels = sample_levels_ffbs(
-                observations,
-                config.initial_mean,
-                config.initial_variance,
-                *process_variance,
-                *observation_variance,
+        |variances, rng, retain| {
+            let marginal = |variances: &[f64]| {
+                local_level_marginal(
+                    observations,
+                    config.initial_mean,
+                    config.initial_variance,
+                    variances[0],
+                    variances[1],
+                )
+            };
+            slice_sweep(
+                variances,
+                &slice_priors,
+                |variances| marginal(variances).log_likelihood,
                 rng,
             )?;
-
-            let process_sum_sq: f64 = levels
-                .windows(2)
-                .map(|pair| {
-                    let difference = pair[1] - pair[0];
-                    difference * difference
-                })
-                .sum();
-            *process_variance = config.process_variance_prior.conditional_draw(
-                observations.len(),
-                process_sum_sq,
-                rng,
-            )?;
-
-            let observation_sum_sq: f64 = observations
-                .iter()
-                .zip(&levels[1..])
-                .filter(|(observation, _)| !observation.is_nan())
-                .map(|(observation, level)| {
-                    let residual = observation - level;
-                    residual * residual
-                })
-                .sum();
-            *observation_variance = config.observation_variance_prior.conditional_draw(
-                observed_count,
-                observation_sum_sq,
-                rng,
-            )?;
-
-            Ok(retain.then(|| LocalLevelPosteriorDraw {
-                process_variance: *process_variance,
-                observation_variance: *observation_variance,
-                terminal_level: *levels.last().expect("observations are non-empty"),
+            let mut state_rng = state_stream(rng);
+            if !retain {
+                return Ok(None);
+            }
+            let [process_variance, observation_variance] = *variances;
+            Ok(Some(LocalLevelPosteriorDraw {
+                process_variance,
+                observation_variance,
+                terminal_level: marginal(variances).sample_terminal(&mut state_rng)?,
             }))
         },
     )?;
@@ -280,10 +281,11 @@ fn harmonic_half(a: f64, b: f64, sum: f64) -> f64 {
     }
 }
 
-/// Run the forward-filtering pass that the Gibbs sampler's FFBS step uses.
+/// Run the forward-filtering pass, storing every filtered moment.
 ///
-/// Exposed because the variance recursion is the numerically delicate half of
-/// FFBS and the half a caller can pin exactly against a closed form: it is a
+/// The sampler runs the same recursion without storing the path. This one is
+/// exposed because the variance recursion is numerically delicate and a caller
+/// can pin it exactly against a closed form: it is a
 /// deterministic function of the three variances and of which observations are
 /// present, with no dependence on the RNG.
 ///
@@ -348,45 +350,66 @@ pub fn filter_local_level(
     })
 }
 
-pub(crate) fn sample_levels_ffbs(
+/// The local level with its path integrated out: the log density of the
+/// observations, and the terminal level's distribution given them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LocalLevelMarginal {
+    /// `-inf` where the filter breaks down.
+    pub log_likelihood: f64,
+    pub terminal_mean: f64,
+    pub terminal_variance: f64,
+}
+
+impl LocalLevelMarginal {
+    pub(crate) fn sample_terminal(
+        &self,
+        rng: &mut ChaCha8Rng,
+    ) -> Result<f64, BayesianForecastError> {
+        sample_normal(self.terminal_mean, self.terminal_variance, rng)
+    }
+}
+
+/// [`LocalLevelMarginal`] at the given variances, by the scalar recursion of
+/// [`filter_local_level`] without storing the path. `NaN` marks a missing
+/// observation.
+pub(crate) fn local_level_marginal(
     observations: &[f64],
     initial_mean: f64,
     initial_variance: f64,
     process_variance: f64,
     observation_variance: f64,
-    rng: &mut ChaCha8Rng,
-) -> Result<Vec<f64>, BayesianForecastError> {
-    let LocalLevelFilter {
-        filtered_means,
-        filtered_variances,
-    } = filter_local_level(
-        observations,
-        initial_mean,
-        initial_variance,
-        process_variance,
-        observation_variance,
-    )?;
-
-    let len = observations.len();
-    let mut levels = vec![0.0; len + 1];
-    levels[len] = sample_normal(filtered_means[len], filtered_variances[len], rng)?;
-    for time in (0..len).rev() {
-        let filtered_variance = filtered_variances[time];
-        let next_prediction_variance = filtered_variance + process_variance;
-        let smoothing_gain = filtered_variance / next_prediction_variance;
-        let mean =
-            filtered_means[time] + smoothing_gain * (levels[time + 1] - filtered_means[time]);
-        // The backward conditional variance is the same `a b / (a + b)` the
-        // filtering update computes, and needs the same care.
-        let variance = harmonic_half(
-            filtered_variance,
-            process_variance,
-            next_prediction_variance,
-        );
-        levels[time] = sample_normal(mean, variance, rng)?;
+) -> LocalLevelMarginal {
+    let mut mean = initial_mean;
+    let mut variance = initial_variance;
+    let mut log_likelihood = 0.0;
+    for &observation in observations {
+        let predicted = variance + process_variance;
+        if observation.is_nan() {
+            variance = predicted;
+            continue;
+        }
+        let total = predicted + observation_variance;
+        let innovation = observation - mean;
+        mean += predicted / total * innovation;
+        variance = harmonic_half(predicted, observation_variance, total);
+        // z^2 / 2 as (z / sqrt(2))^2 overflows only when the term does.
+        let halved = innovation / total.sqrt() * std::f64::consts::FRAC_1_SQRT_2;
+        log_likelihood -= 0.5 * (LOG_2_PI + total.ln()) + halved * halved;
     }
-    Ok(levels)
+    if !(log_likelihood.is_finite() && mean.is_finite() && variance.is_finite()) {
+        log_likelihood = f64::NEG_INFINITY;
+    }
+    LocalLevelMarginal {
+        log_likelihood,
+        terminal_mean: mean,
+        terminal_variance: variance,
+    }
 }
+
+const LOG_2_PI: f64 = 1.837_877_066_409_345_5;
+
+/// The sampler every fit reports in its `sampler_stats`.
+pub const SAMPLER_NAME: &str = "Gibbs over variances with states integrated out (slice steps)";
 
 fn sample_normal(
     mean: f64,
@@ -665,49 +688,49 @@ mod tests {
         assert_matches(&all, &exact, &priors);
     }
 
+    /// Against the general state-space filter, a separate implementation, and
+    /// through leading, interior and trailing missing values.
     #[test]
-    fn ffbs_matches_pre_transition_initial_state_and_preserves_trailing_missing_steps() {
+    fn the_marginal_likelihood_and_terminal_level_match_the_general_filter() {
         use crate::state_space::LinearGaussianStateSpace;
 
-        let observations = [0.3, -0.2, f64::NAN, f64::NAN];
-        let process_variance = 0.4;
-        let observation_variance = 0.7;
-        let initial_mean = -0.1;
-        let initial_variance = 1.2;
-        let filter = LinearGaussianStateSpace::local_level(
-            process_variance,
-            observation_variance,
-            initial_mean,
-            initial_variance,
-        )
-        .unwrap()
-        .filter(&observations)
-        .unwrap();
-        let expected_mean = filter.filtered_means.last().unwrap()[0];
-        let expected_variance = filter.filtered_covariances.last().unwrap()[0];
-
-        let mut rng = ChaCha8Rng::seed_from_u64(88);
-        let draws = 20_000;
-        let mut sum = 0.0;
-        let mut sum_sq = 0.0;
-        for _ in 0..draws {
-            let levels = sample_levels_ffbs(
-                &observations,
-                initial_mean,
-                initial_variance,
-                process_variance,
-                observation_variance,
-                &mut rng,
-            )
-            .unwrap();
-            assert_eq!(levels.len(), observations.len() + 1);
-            let terminal = *levels.last().unwrap();
-            sum += terminal;
-            sum_sq += terminal * terminal;
+        for observations in [
+            vec![0.3, -0.2, f64::NAN, f64::NAN],
+            vec![f64::NAN, 1.4, f64::NAN, 0.2, 0.9],
+            vec![5.0],
+        ] {
+            for (process_variance, observation_variance) in [(0.4, 0.7), (1e-6, 0.3), (2.0, 1e-4)] {
+                let filter = LinearGaussianStateSpace::local_level(
+                    process_variance,
+                    observation_variance,
+                    -0.1,
+                    1.2,
+                )
+                .unwrap()
+                .filter(&observations)
+                .unwrap();
+                let marginal = local_level_marginal(
+                    &observations,
+                    -0.1,
+                    1.2,
+                    process_variance,
+                    observation_variance,
+                );
+                let expected_mean = filter.filtered_means.last().unwrap()[0];
+                let expected_variance = filter.filtered_covariances.last().unwrap()[0];
+                for (actual, expected) in [
+                    (marginal.log_likelihood, filter.log_likelihood),
+                    (marginal.terminal_mean, expected_mean),
+                    (marginal.terminal_variance, expected_variance),
+                ] {
+                    assert!(
+                        (actual - expected).abs() <= 1e-11 * expected.abs().max(1.0),
+                        "{actual} against {expected}"
+                    );
+                }
+            }
         }
-        let sampled_mean = sum / draws as f64;
-        let sampled_variance = sum_sq / draws as f64 - sampled_mean * sampled_mean;
-        assert!((sampled_mean - expected_mean).abs() < 0.03);
-        assert!((sampled_variance - expected_variance).abs() < 0.04);
+        let broken = local_level_marginal(&[1e200, 0.0], 0.0, 1.0, 1.0, 1e-3);
+        assert_eq!(broken.log_likelihood, f64::NEG_INFINITY);
     }
 }

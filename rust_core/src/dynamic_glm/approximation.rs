@@ -749,8 +749,9 @@ impl Approximation {
             latent.population[j] = prior_mean + a * p;
             top[j] = p - self.top_mean[j];
         }
-        for i in k..n {
-            top[i] = latent.shared[i - k] / self.shared_sd - self.top_mean[i];
+        let shared = latent.shared.iter().zip(&self.top_mean[k..]);
+        for (top, (state, mean)) in top[k..].iter_mut().zip(shared) {
+            *top = state / self.shared_sd - mean;
         }
         multiply_transpose(&self.top_factor, n, &top, &mut z[..n]);
         for (g, beta) in latent.coefficients.chunks(k).enumerate() {

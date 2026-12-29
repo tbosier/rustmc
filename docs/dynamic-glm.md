@@ -130,6 +130,14 @@ It is supported only by the two count families. Count observations must be exact
 nonnegative integers below `2^53`. All-missing panels generate a prior-target MCMC
 fit; `prior_predictive` draws independent prior parameters directly.
 
+A fit made with exposure has a rate per unit of exposure, so `fit.forecast(steps)`
+raises until you pass `exposure` with shape `(group, steps)`. The same holds for
+`ForecastSession.forecast()` and `forecast_scenarios()`; `backtest()` slices the
+exposure you give it for both the fit and the forecast. Pass all ones to forecast the
+count at unit exposure. A fit made without exposure has a rate per time step. It
+forecasts without exposure, and if you do pass `exposure`, it multiplies that rate: 2
+doubles the conditional mean. `prior_predictive` uses unit exposure when you pass none.
+
 Hurdle zeros inform occurrence only. Positive amounts inform both components.
 All-zero histories are supported: the severity posterior stays equal to its prior.
 `occurrence_samples` contains occurrence probabilities and `positive_mean_samples`
@@ -151,9 +159,10 @@ whole request. Forecast paths are never filtered to manufacture finite summaries
 prior = model.prior_predictive(12, groups=2, chains=1, draws=2000, seed=14)
 saved = fit.to_json()
 restored = rustmc.DynamicGLMFit.from_json(saved)
+future = [[1., 1., 2.], [1., 2., 2.]]  # fit used exposure, so its forecasts need it
 assert np.array_equal(
-    fit.forecast(3, seed=99).observation_samples,
-    restored.forecast(3, seed=99).observation_samples,
+    fit.forecast(3, exposure=future, seed=99).observation_samples,
+    restored.forecast(3, exposure=future, seed=99).observation_samples,
 )
 ```
 
@@ -163,8 +172,16 @@ restored fit's `forecast()` without a seed draws what the original's does in the
 release. An artifact saved by 0.16.0 has a seed too, so after loading its default
 forecast follows the current rule rather than 0.16.0's fixed `seed=43`. It retains all paired posterior
 draws and missing observations, but not training exog/exposure. Future designs and
-exposures are supplied explicitly. `to_arviz()` exports named posterior draws and
-observations. These artifacts resume forecasting; they do not resume an ESS chain.
+exposures are supplied explicitly.
+
+A fit is written as version 2 of the artifact, which records whether the fit had
+exposure and which releases up to 0.16.0 cannot load. Version 1 artifacts still load,
+and are saved again as version 1. They do not say whether the fit had exposure, so a
+Poisson or negative binomial fit loaded from one raises when you forecast without
+`exposure`. Pass the future exposure, or all ones if the fit had none.
+
+`to_arviz()` exports named posterior draws and observations. These artifacts resume
+forecasting; they do not resume an ESS chain.
 
 Native validation includes an independent quadrature posterior for Poisson with
 exposure, a lattice sum of the posterior of two groups over two periods for Poisson,

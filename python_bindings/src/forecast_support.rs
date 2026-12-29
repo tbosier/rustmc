@@ -359,7 +359,7 @@ pub(crate) fn summary_array<'py>(
 /// What a forecast made without a seed draws with when its fit does not know
 /// the seed it was sampled with: the fixed default every forecasting fit used
 /// through 0.16.0. Only a structural fit loaded from a version 1 artifact is
-/// in that position, and its default forecast is the one 0.16.0 drew for it.
+/// in that position.
 pub(crate) const UNSEEDED_FIT_FORECAST_SEED: u64 = 43;
 
 /// The seed a forecast draws with: `explicit` when the caller passed one,
@@ -374,7 +374,7 @@ pub(crate) fn forecast_seed(explicit: Option<u64>, fit_seed: Option<u64>) -> u64
 /// methods between `#[pyclass]`es, so each class keeps one-line wrappers
 /// around the `fit_*` functions below.
 pub(crate) trait ForecastFit {
-    /// The sampler named in `sampler_stats`, e.g. `"conjugate Gibbs/FFBS"`.
+    /// The sampler named in `sampler_stats`.
     fn sampler(&self) -> &'static str;
     /// Which retained quantities the diagnostics cover.
     fn coverage(&self) -> &'static str;
