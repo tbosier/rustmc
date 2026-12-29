@@ -11,7 +11,10 @@ use super::seasonal::{
 use super::trend::{
     PyBayesianLocalLinearTrend, PyBayesianLocalLinearTrendFit, PyBayesianTrendForecast,
 };
-use crate::forecast_support::{real_matrix, real_vector, DiagnosticsReport, ForecastFit, Schedule};
+use crate::forecast_support::{
+    match_columns, real_matrix, real_vector, training_columns, Columns, DiagnosticsReport,
+    ForecastFit, Schedule,
+};
 use crate::{forecast_diagnostics, InferenceError};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -66,7 +69,7 @@ pub(crate) enum Config {
     Trend(CoreBayesianLocalLinearTrendConfig),
     Ar(CoreBayesianArConfig),
     Hurdle(HurdleLogNormalConfig),
-    Regression(Box<RegressionConfig>, Vec<Vec<f64>>),
+    Regression(Box<RegressionConfig>, Vec<Vec<f64>>, Columns),
 }
 #[derive(Clone)]
 enum CellFit {
@@ -124,7 +127,7 @@ impl Config {
                 c.order.checked_add(2).ok_or("dimension overflow")?,
                 c.order,
             ),
-            Self::Regression(c, _) => {
+            Self::Regression(c, ..) => {
                 let dimension = c
                     .structural_model
                     .dimension()
@@ -152,6 +155,7 @@ impl Config {
     fn with_regression(
         self,
         design: Vec<Vec<f64>>,
+        columns: Columns,
         prior: GaussianCoefficientPrior,
     ) -> Result<Self, String> {
         let config = match self {
@@ -162,7 +166,7 @@ impl Config {
             _ => return Err("exog is supported for local-level, seasonal and trend models".into()),
         }
         .map_err(|error| error.to_string())?;
-        Ok(Self::Regression(Box::new(config), design))
+        Ok(Self::Regression(Box::new(config), design, columns))
     }
     fn fit(&self, observations: &[f64], seed: u64) -> Result<CellFit, String> {
         self.allocation_size(observations.len())?;
@@ -178,7 +182,7 @@ impl Config {
                     config,
                 }))
             }
-            Self::Regression(base, design) => {
+            Self::Regression(base, design, columns) => {
                 let mut config = (**base).clone();
                 config.seed = seed;
                 let posterior = fit_regression(observations, design, &config)
@@ -186,6 +190,7 @@ impl Config {
                 Ok(CellFit::Regression(Box::new(PyBayesianRegressionFit {
                     posterior: Arc::new(posterior),
                     observations: observations.into(),
+                    columns: columns.clone(),
                 })))
             }
             Self::Local(base) => {
@@ -568,13 +573,14 @@ pub(crate) fn fit_batch(
             let config =
                 match (design, prior) {
                     (Some(design), Some(prior)) => {
-                        let design = cell_input(py, real_matrix(design, "exog"))?;
+                        let rows = cell_input(py, real_matrix(design, "exog"))?;
+                        let columns = cell_input(py, training_columns(design, &rows, "exog"))?;
                         let prior = prior
                             .extract::<PyRef<'_, PyGaussianCoefficientPrior>>()
                             .map_err(|error| format!("invalid coefficient prior: {error}"))?
                             .inner
                             .clone();
-                        config.with_regression(design, prior)?
+                        config.with_regression(rows, columns, prior)?
                     }
                     (None, None) => config,
                     _ => return Err(
@@ -722,11 +728,18 @@ impl PyForecastBatchFit {
         let designs = aligned_optional(exog, self.ids.len(), "exog")?;
         let designs = (0..self.ids.len())
             .map(|index| {
+                let trained = match &self.results[index] {
+                    Ok(CellFit::Regression(fit)) => fit.columns.as_deref(),
+                    _ => None,
+                };
                 designs
                     .as_ref()
                     .map(|items| &items[index])
                     .filter(|item| !item.is_none())
-                    .map(|item| cell_input(py, real_matrix(item, "future exog")))
+                    .map(|item| {
+                        let rows = cell_input(py, real_matrix(item, "future exog"))?;
+                        cell_input(py, match_columns(trained, item, "exog")).map(|()| rows)
+                    })
                     .transpose()
             })
             .collect::<Vec<_>>();

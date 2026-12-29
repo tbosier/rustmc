@@ -64,9 +64,11 @@ inferred variance, the observation variance included: two for a local level, thr
 for a local linear trend or a stochastic seasonal.
 Every forecast requires finite future `exog` with shape `(steps, features)`.
 Columns have positional identity: supply them in the same order used for fitting.
-The API cannot detect a caller swapping equally shaped columns. Constant or
-collinear columns are allowed under proper priors, but their separate effects can
-remain weakly identified, especially alongside a structural level or trend.
+If both designs are DataFrames, `forecast()` raises when their
+[column names](reference.md#exog-column-names) or the order of them differ. It cannot
+detect swapped columns in an array. Constant or collinear columns are allowed under
+proper priors, but their separate effects can remain weakly identified, especially
+alongside a structural level or trend.
 
 `get_samples_2d()` retains variance arrays with shape `(chains, draws)`,
 `coefficients` with shape `(chains, draws, features)`, and `terminal_state` with

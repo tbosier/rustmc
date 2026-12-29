@@ -5,7 +5,7 @@
 //! in either language predicts, scores and persists through this one
 //! implementation.
 use crate::autodiff::Evaluator;
-use crate::data::{DataBinding, DataInputs};
+use crate::data::{match_column_names, DataBinding, DataInputs};
 use crate::graph::{Graph, ObservationHead, ParamTransform};
 use crate::sampler::{check_request_size, SampleResult, MAX_RETAINED_VALUES};
 use crate::seeding::{key_draws, posterior_seed, stream_seed, POSTERIOR_PREDICT_SEED_DOMAIN};
@@ -160,13 +160,7 @@ impl ModelFit {
                 .get_mut(&slot.key)
                 .and_then(|matrix| matrix.columns.take());
             if let (Some(trained), Some(given)) = (&matrix.columns, given) {
-                if *trained != given {
-                    return Err(ModelError::invalid(format!(
-                        "matrix '{}': future features {given:?} must match training order \
-                         {trained:?}",
-                        slot.key
-                    )));
-                }
+                match_column_names(&slot.key, trained, &given).map_err(ModelError::invalid)?;
             }
         }
         Ok(())

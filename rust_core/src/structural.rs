@@ -4,6 +4,7 @@
 //! inferred takes one more, on how their sum splits between them. Student-t observations use Gamma
 //! precision mixtures with fixed df, drawn given a state path from FFBS.
 //! Initial state priors are independent of innovation variances.
+use crate::data::check_column_names;
 use crate::forecast_common::{
     checked_value_count, dot, forecast_seed, overdispersed_positive, require_finite_observations,
     run_gibbs_chains, sample_inverse_gamma, simulate_draws_from, standard_normal, DrawValues,
@@ -317,9 +318,18 @@ pub struct StructuralPosterior {
     /// artifact does not have this field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub states_integrated_out: bool,
+    /// The names of the training design's columns, if it had any, to compare
+    /// with those of a future design. [`fit`] is given none, so its caller
+    /// sets them, and [`forecast`](Self::forecast) cannot check them.
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub exog_columns: Option<Vec<String>>,
 }
-/// A stored seed or count is an integer when present. Without this,
-/// `"seed": null` would read as an absent seed and pass as a version 1
+/// A stored seed, count or list of names holds a value when present. Without
+/// this, `"seed": null` would read as an absent seed and pass as a version 1
 /// posterior, which has no `seed` field at all.
 fn recorded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
@@ -518,6 +528,7 @@ impl StructuralConfig {
             training_rows: vec![],
             seed: None,
             states_integrated_out: true,
+            exog_columns: None,
         }
         // `simulate` keys whatever it is given through FORECAST_SEED_DOMAIN,
         // so handing it the prior-predictive key rather than the caller's own
@@ -707,6 +718,7 @@ pub fn fit(
         training_rows: rows,
         seed: Some(sampling.seed),
         states_integrated_out: true,
+        exog_columns: None,
     })
 }
 
@@ -980,6 +992,7 @@ impl StructuralPosterior {
 const SEEDED_POSTERIOR_VERSION: u32 = 2;
 /// The first to record the chain and draw counts as well.
 const COUNTED_POSTERIOR_VERSION: u32 = 3;
+const NAMES_NEED_VERSION: &str = "column names need structural posterior version 3";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1018,6 +1031,14 @@ impl StructuralPosterior {
             return Err(invalid(
                 "invalid posterior chain or training row dimensions",
             ));
+        }
+        if let Some(names) = &self.exog_columns {
+            // Without a seed it is saved as version 1, whose readers refuse them.
+            if self.seed.is_none() {
+                return Err(invalid(NAMES_NEED_VERSION));
+            }
+            check_column_names("exog", names, self.config.features())
+                .map_err(|error| invalid(&error.to_string()))?;
         }
         allocation(
             "structural posterior",
@@ -1072,8 +1093,9 @@ impl StructuralPosterior {
         Ok(())
     }
     /// Serialize as a `rustmc.structural` artifact: version 3, which records
-    /// the fit seed and the chain and draw counts, or version 1, which records
-    /// neither, for a posterior without a seed (one loaded from a version 1
+    /// the fit seed, the chain and draw counts and the names of the training
+    /// design's columns, if it had any, or version 1, which records none of
+    /// these, for a posterior without a seed (one loaded from a version 1
     /// artifact), so that older readers can still load it.
     pub fn to_json(&self) -> Result<String> {
         self.validate()?;
@@ -1109,6 +1131,9 @@ impl StructuralPosterior {
             ));
         }
         saved.posterior.validate()?;
+        if saved.version < COUNTED_POSTERIOR_VERSION && saved.posterior.exog_columns.is_some() {
+            return Err(invalid(NAMES_NEED_VERSION));
+        }
         let held = (
             saved.posterior.chains.len(),
             saved.posterior.chains[0].len(),

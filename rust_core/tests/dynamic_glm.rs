@@ -139,6 +139,7 @@ fn known_posterior(family: Family, draws: usize) -> DynamicGlmPosterior {
         likelihood_evaluations: vec![0],
         observed_count: 0,
         fitted_with_exposure: Some(false),
+        exog_columns: None,
     }
 }
 

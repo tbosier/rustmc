@@ -335,6 +335,20 @@ versioning while the public API is stabilized.
   - A fit with column names is saved as version 5 of the `rustmc.graph-fit` artifact,
     which 0.16.0 and earlier cannot load. A fit without them is saved as before.
     A fit saved by an earlier version has no names, so its predictions are not checked.
+- A forecasting model fitted to a pandas or polars DataFrame `exog` now checks the columns
+  of the DataFrame it forecasts from. Before, a fit on the columns `price` and `holiday`
+  given `holiday` and `price` multiplied each by the other's coefficient, with no error.
+  `forecast()` now raises `ValueError` when the names or their order differ, and shows
+  both lists; nothing is reordered. This covers `BayesianLocalLevel`,
+  `BayesianSeasonalLocalLevel`, `BayesianLocalLinearTrend`, `StructuralModel`, the dynamic
+  GLMs, and `fit_batch()`, where each cell is checked against its own training DataFrame:
+  - Names follow the rules above. An array on either side is accepted as before, and
+    training on two columns of the same name raises.
+  - A dynamic GLM takes one DataFrame per series. `fit()` and `prior_predictive()` raise
+    unless all of them have the same columns in the same order, or none has names.
+  - `to_json()` of a structural or dynamic GLM fit saves the names, in versions 3 and 2 of
+    their artifacts, which 0.16.0 and earlier cannot load. A fit saved by 0.16.0 or
+    earlier has no names, so its forecasts are not checked.
 
 ### Breaking changes
 
@@ -345,7 +359,8 @@ versioning while the public API is stabilized.
   `carried_noise: None` to keep their old meaning. Python is unaffected.
 - Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
   `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
-  artifact, whose count forecasts need exposure).
+  artifact, whose count forecasts need exposure) and the new `exog_columns` field
+  (`Option<Vec<String>>`, `None` for a design without column names).
 - Rust only: struct literals of `data::MatrixBinding` need the new `columns` field, with
   `None` for a matrix without column names. `data::BindError` has two new variants,
   `ColumnNameCount` and `RepeatedColumnName`, so an exhaustive `match` on it needs two
@@ -528,7 +543,8 @@ forecast noise unless the caller passed a seed.
   loaded it forecasts without a seed under the new rule, not with 43.
 - Rust struct literals of `structural::StructuralPosterior` need the new `seed`
   field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
-  version 1 artifact).
+  version 1 artifact) and the new `exog_columns` field (`Option<Vec<String>>`, `None` for
+  a design without column names).
 
 The default seed of graph-model prediction is unchanged: `FitResult.predict()`,
 `FitResult.posterior_predictive()`, `BatchResult.predict()` and

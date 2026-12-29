@@ -39,9 +39,11 @@ interval = np.quantile(realizations, [.025, .975], axis=(0, 1))
 For predictors, pass finite `exog[group][time][feature]` to `fit` and `forecast`.
 An intercept is added automatically. Future design widths must match the fitted
 model, and a future design is required when fitting used predictors. Columns are
-positional; callers must preserve their meaning/order. For hurdle models, the same
-design enters separate occurrence and positive severity regressions; a zero effect
-in either component can be learned independently.
+positional. If the designs are lists with one DataFrame per series, their
+[column names](reference.md#exog-column-names) are checked; in arrays, callers must
+preserve the order. For hurdle models, the same design enters separate occurrence and
+positive severity regressions; a zero effect in either component can be learned
+independently.
 
 ## Statistical specification
 
@@ -171,8 +173,9 @@ state values, chain/draw counts, and observations. It records the fit's seed, so
 restored fit's `forecast()` without a seed draws what the original's does in the same
 release. An artifact saved by 0.16.0 has a seed too, so after loading its default
 forecast follows the current rule rather than 0.16.0's fixed `seed=43`. It retains all paired posterior
-draws and missing observations, but not training exog/exposure. Future designs and
-exposures are supplied explicitly.
+draws and missing observations, but not training exog/exposure, apart from the column
+names of an exog given as DataFrames. Future designs and exposures are supplied
+explicitly.
 
 A fit is written as version 2 of the artifact, which records whether the fit had
 exposure and which releases up to 0.16.0 cannot load. Version 1 artifacts still load,

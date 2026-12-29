@@ -3,6 +3,7 @@
 //! Group coefficients equal an uncertain population coefficient plus a Gaussian
 //! deviation; group random walks can additionally share a common random walk.
 use crate::autodiff::softplus;
+use crate::data::check_column_names;
 use crate::forecast_common::BayesianForecastError as Error;
 use crate::forecast_common::{
     check_iterations, checked_value_count, forecast_seed as keyed_forecast_seed, invalid_config,
@@ -156,17 +157,27 @@ pub struct DynamicGlmPosterior {
     /// count forecast from one must be given exposure too.
     #[serde(
         default,
-        deserialize_with = "recorded_exposure",
+        deserialize_with = "recorded",
         skip_serializing_if = "Option::is_none"
     )]
     pub fitted_with_exposure: Option<bool>,
+    /// The names of the training design's columns, if it had any, to compare
+    /// with those of a future design. [`fit_dynamic_glm`] is given none, so
+    /// its caller sets them, and [`forecast`](Self::forecast) cannot check them.
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub exog_columns: Option<Vec<String>>,
 }
-/// A stored flag is a boolean when present. Without this, a null would read
-/// as an absent flag and pass as a version 1 posterior, which has none.
-fn recorded_exposure<'de, D: serde::Deserializer<'de>>(
+/// A stored optional field holds a value when present. Without this, a null
+/// would read as an absent field, and one for `fitted_with_exposure` would pass
+/// as a version 1 posterior, which has none.
+fn recorded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<bool>, D::Error> {
-    bool::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicGlmForecast {
@@ -387,6 +398,7 @@ pub fn fit_dynamic_glm(
         likelihood_evaluations,
         observed_count,
         fitted_with_exposure: Some(exposure.is_some()),
+        exog_columns: None,
     };
     posterior.validate()?;
     Ok(posterior)
@@ -807,6 +819,7 @@ fn prior_draws(
         likelihood_evaluations: vec![0; config.chains],
         observed_count: 0,
         fitted_with_exposure: Some(exposure.is_some()),
+        exog_columns: None,
     })
 }
 fn log_likelihood(y: f64, eta: f64, occurrence: f64, exposure: f64, cfg: &DynamicGlmConfig) -> f64 {
@@ -845,8 +858,9 @@ const EXPOSURE_RECORDED_VERSION: u32 = 2;
 
 impl DynamicGlmPosterior {
     /// Versioned fitted state with missing observations encoded as JSON null:
-    /// version 2, which records whether the fit had exposure, or version 1 for
-    /// a posterior loaded from a version 1 artifact, which does not know.
+    /// version 2, which records whether the fit had exposure and the names of
+    /// the training design's columns, if it had any, or version 1 for a
+    /// posterior loaded from a version 1 artifact, which knows neither.
     pub fn to_json(&self, observations: &Panel) -> Result<String, Error> {
         self.validate()?;
         validate_saved_observations(observations, self)?;
@@ -902,6 +916,15 @@ impl DynamicGlmPosterior {
             return Err(invalid_config(
                 "exposure is supported only for count families",
             ));
+        }
+        if let Some(names) = &self.exog_columns {
+            if self.fitted_with_exposure.is_none() {
+                return Err(invalid_config(
+                    "column names need dynamic GLM artifact version 2",
+                ));
+            }
+            check_column_names("exog", names, self.features)
+                .map_err(|error| invalid_config(error.to_string()))?;
         }
         let components = if self.config.family == Family::HurdleLogNormal {
             2
@@ -1670,6 +1693,7 @@ mod poisson_density_tests {
             likelihood_evaluations: vec![0],
             observed_count: 0,
             fitted_with_exposure: Some(false),
+            exog_columns: None,
         }
     }
 
