@@ -200,9 +200,9 @@ give. Five things to know:
   not stay paired. `forecast_scenarios()` instead gives each scenario label its own
   seed.
 - `ScenarioForecast.mixture()` picks scenarios by its own seed alone. Mixtures of
-  separate series with the same probabilities pick the same scenario in each draw,
-  which is right when the scenarios are the same event. Pass different seeds when they
-  are not.
+  separate series whose scenarios have the same probabilities in the same order pick the
+  same one in each draw, which is right when the scenarios are the same events. Pass
+  different seeds when they are not, and list them in the same order when they are.
 - Independent draws are not a claim that the series are independent. If their errors
   move together, model them together.
 
