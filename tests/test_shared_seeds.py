@@ -171,9 +171,11 @@ def test_predictions_do_not_share_noise_when_first_draws_saturate():
 def test_one_set_of_values_split_into_other_programs_is_other_data():
     model = mc.BayesianHierarchicalMean(group_variance_prior=IG(3.0, 2.0), program_variance_prior=IG(3.0, 2.0),
                                         observation_variance_prior=IG(3.0, 2.0))
-    a, b = (model.fit(series, [0, 0], **SCHEDULE).get_samples_2d()["population_mean"].ravel()
-            for series in ([[1.0], [2.0, 3.0]], [[1.0, 2.0], [3.0]]))
-    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+    base, *others = (model.fit(series, groups, **SCHEDULE).get_samples_2d()["population_mean"].ravel()
+                     for series, groups in (([[1.0], [2.0, 3.0]], [0, 0]), ([[1.0, 2.0], [3.0]], [0, 0]),
+                                            ([[1.0], [2.0, 3.0]], [0, 1])))
+    for other in others:
+        assert abs(np.corrcoef(base, other)[0, 1]) < LIMIT
 
 
 def test_prior_simulations_at_one_seed_share_their_noise():
@@ -199,7 +201,11 @@ def test_posterior_draws_of_separate_series_are_independent_at_one_seed(name):
     fit, _ = MODELS[name]
     a, b = (fit(k) for k in (1, 2))
     ess = [d["ess_bulk"] for f in (a, b) for d in f.diagnostics()]
-    lowest = min(v for v in ess if np.isfinite(v))
+    # Correlated draws are worth fewer, so chance correlations are larger.
+    limit = 5 / np.sqrt(min(v for v in ess if np.isfinite(v)))
+    if name == "dynamic glm" and limit > 0.2:
+        pytest.skip("the chains mix too slowly for their correlation to mean anything")
+    assert limit < 0.2
     a, b = (f.get_samples_2d() for f in (a, b))
     compared = 0
     for parameter in a:
@@ -207,6 +213,5 @@ def test_posterior_draws_of_separate_series_are_independent_at_one_seed(name):
         x, y = (s.reshape(s.shape[0] * s.shape[1], -1)[:, 0] for s in (x, y))
         if x.std() > 0 and y.std() > 0:
             compared += 1
-            # Correlated draws are worth fewer, so chance correlations are larger.
-            assert abs(np.corrcoef(x, y)[0, 1]) < 5 / np.sqrt(lowest), parameter
+            assert abs(np.corrcoef(x, y)[0, 1]) < limit, parameter
     assert compared

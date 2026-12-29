@@ -31,10 +31,10 @@ versioning while the public API is stabilized.
   `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
   forecasting models, and predictions from separate graph models at 0.97. **Any total,
   difference or probability computed across separately fitted series was affected**: in
-  those ten cases a total's interval was too wide and a difference's too narrow. Forecasts
-  of one series on its own were not affected, nor were cells of `fit_batch` with different
-  IDs, which already had their own seeds. A fit's stream is now keyed to its observations
-  too, and a forecast's or prediction's to the posterior it is made from. This covers
+  those ten cases a total's standard deviation was too large and a difference's too
+  small. Forecasts of one series on its own were not affected, nor were cells of
+  `fit_batch` with different IDs, which already had their own seeds. A fit's stream is now
+  keyed to its observations too, and a forecast's or prediction's to the posterior it is made from. This covers
   every forecasting model, `DirichletMultinomialRunoff`, `FitResult.predict()`,
   `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` predictions and
   `naive_forecast()`. Consequences:

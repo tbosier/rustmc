@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn posterior_seeds_ignore_rounding_noise_and_see_the_eleventh_digit() {
+    fn posterior_seeds_ignore_the_last_bits_and_see_a_change_of_one_in_ten_billion() {
         let key = |value: f64| posterior_seed(42, [0.3, value]);
         for value in [1.7, -1.7, 1e9 + 0.1, 3e-200] {
             assert_eq!(
