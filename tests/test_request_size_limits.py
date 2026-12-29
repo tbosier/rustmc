@@ -173,7 +173,7 @@ def test_the_schedule_limit_is_over_all_chains(sampler):
 
 @pytest.mark.parametrize("sampler", [name for name in SCHEDULED if name != "runoff"])
 def test_the_schedule_limit_multiplies_draws_by_thinning(sampler):
-    # 40 million iterations; adding `thin` to the draws would make it 44,000.
+    # 40 million iterations; adding `thin` to the draws would make it under 50,000.
     assert "safety limit" in refusal(SCHEDULED[sampler].format("chains=4, draws=1000, thin=10_000"))
 
 
