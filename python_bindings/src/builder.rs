@@ -51,12 +51,16 @@ impl std::ops::DerefMut for ModelSpec {
 
 impl ModelSpec {
     /// The data bound at build time, overridden and extended by call-site
-    /// `data`.
+    /// `data`, whose keys must all be ones the model reads: an ignored key is
+    /// usually a misspelled override, and the answer would silently come from
+    /// the bound data. Bound data may hold columns the model does not read.
     pub(crate) fn data_with(&self, data: Option<&Bound<'_, PyDict>>) -> PyResult<(Data1d, Data2d)> {
         let mut data_1d = self.bound_data_1d.clone();
         let mut data_2d = self.bound_data_2d.clone();
         if let Some(data) = data {
             let (extra_1d, extra_2d) = parse_data_dict(data)?;
+            self.reject_unexpected_keys(extra_1d.keys().chain(extra_2d.keys()).map(String::as_str))
+                .map_err(model_error)?;
             merge_data_overrides(&mut data_1d, &mut data_2d, extra_1d, extra_2d);
         }
         validate_matrix_storage(&data_2d)?;

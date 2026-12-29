@@ -215,6 +215,23 @@ impl Display for BindError {
 
 impl std::error::Error for BindError {}
 
+impl BindError {
+    /// An unexpected `key`, suggesting the `required` key that differs only in
+    /// case, or else the nearest one: by edits alone, `Y` is as near `x` as `y`.
+    pub fn unexpected_key(key: &str, required: &BTreeSet<&str>) -> Self {
+        let lowercase = key.to_lowercase();
+        let suggestion = required
+            .iter()
+            .copied()
+            .find(|candidate| candidate.to_lowercase() == lowercase)
+            .or_else(|| crate::param_ref::closest(key, required.iter().copied(), 2));
+        Self::UnexpectedKey {
+            key: key.to_string(),
+            did_you_mean: suggestion.map(str::to_string),
+        }
+    }
+}
+
 /// Whether `x` can index one of `n_groups` groups: a finite, non-negative
 /// integer below `n_groups`. The binding and the evaluator's shape pass both
 /// check `Gather` indices with this, so they cannot disagree about one.
@@ -339,12 +356,7 @@ impl DataBinding {
                 .collect();
             extras.sort_unstable();
             if let Some(key) = extras.first() {
-                let suggestion =
-                    crate::param_ref::closest(key, required.iter().copied(), 2).map(str::to_string);
-                return Err(BindError::UnexpectedKey {
-                    key: (*key).to_string(),
-                    did_you_mean: suggestion,
-                });
+                return Err(BindError::unexpected_key(key, &required));
             }
         }
 
@@ -858,6 +870,17 @@ mod tests {
                 did_you_mean: Some("x".into()),
             }
         );
+    }
+
+    #[test]
+    fn unexpected_key_suggests_the_key_that_differs_only_in_case() {
+        let required = BTreeSet::from(["x", "y", "Price"]);
+        for (key, suggestion) in [("Y", "y"), ("PRICE", "Price"), ("prize", "Price")] {
+            assert_eq!(
+                BindError::unexpected_key(key, &required).to_string(),
+                format!("unexpected data key '{key}'; did you mean '{suggestion}'?")
+            );
+        }
     }
 
     /// The evaluator caches `ln(y)` for LogNormal observations. A rebind to

@@ -1,8 +1,9 @@
 //! The declarative model definition: priors, likelihoods, expressions and
 //! the errors every model operation reports.
+use crate::data::BindError;
 use crate::graph::Graph;
 use crate::param_ref::ParamRefError;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub type Data1d = HashMap<String, Vec<f64>>;
 pub type Data2d = HashMap<String, (Vec<f64>, usize, usize)>;
@@ -237,5 +238,41 @@ impl ModelSpec {
         definition.bound_data_1d.clear();
         definition.bound_data_2d.clear();
         definition
+    }
+
+    /// Refuse data keys supplied with a call that the model does not read, as
+    /// [`crate::data::DataBinding::bind`] does: by name, first in name order.
+    /// `bound_data_1d` and `bound_data_2d` are not checked and may hold more.
+    pub fn reject_unexpected_keys<'a>(
+        &self,
+        supplied: impl IntoIterator<Item = &'a str>,
+    ) -> ModelResult<()> {
+        let mut read: BTreeSet<&str> = BTreeSet::new();
+        let mut pending: Vec<&MuExpr> = Vec::new();
+        for likelihood in &self.likelihoods {
+            read.insert(&likelihood.observed_key);
+            pending.push(&likelihood.mu_expr);
+        }
+        pending.extend(self.potentials.iter().map(|(_, expr)| expr));
+        pending.extend(self.deterministics.iter().map(|(_, expr)| expr));
+        while let Some(expr) = pending.pop() {
+            match expr {
+                MuExpr::Data(data_key)
+                | MuExpr::Gather { data_key, .. }
+                | MuExpr::ParamTimesData { data_key, .. }
+                | MuExpr::MatVec { data_key, .. } => {
+                    read.insert(data_key);
+                }
+                MuExpr::Unary(_, a) | MuExpr::Sum(a) => pending.push(a),
+                MuExpr::Binary(_, a, b) | MuExpr::Add(a, b) => pending.extend([&**a, &**b]),
+                MuExpr::Const(_) | MuExpr::Param(_) => {}
+            }
+        }
+        match supplied.into_iter().filter(|key| !read.contains(key)).min() {
+            Some(key) => Err(ModelError::invalid(
+                BindError::unexpected_key(key, &read).to_string(),
+            )),
+            None => Ok(()),
+        }
     }
 }

@@ -10,12 +10,12 @@ use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use rustmc_core::data::{DataBinding as CoreDataBinding, DataInputs, MatrixBinding};
+use rustmc_core::data::{BindError, DataBinding as CoreDataBinding, DataInputs, MatrixBinding};
 use rustmc_core::graph::Graph;
 use rustmc_core::model::GraphModel;
 use rustmc_core::pathfinder::PathfinderConfig;
 use rustmc_core::sampler::{BatchSeedPolicy, BoundBatchOptions};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 #[pyclass(name = "BoundModel", frozen, module = "rustmc")]
@@ -35,6 +35,13 @@ pub(crate) struct PyCompiledModel {
     pub(crate) default_data_2d: Data2d,
 }
 
+/// `key` is supplied both for a whole batch and by one of its datasets.
+fn shared_conflict(key: &str) -> PyErr {
+    PyValueError::new_err(format!(
+        "data key '{key}' appears in both shared and per-dataset inputs"
+    ))
+}
+
 impl PyCompiledModel {
     fn structure(&self) -> &Arc<Graph> {
         &self.model.structure
@@ -43,7 +50,8 @@ impl PyCompiledModel {
     /// Bind one dataset, given as a dict or a `BoundModel` of this model.
     ///
     /// Dict entries override `base`; a key in `shared` may not be overridden,
-    /// because a batch shares that payload across every dataset.
+    /// because a batch shares that payload across every dataset. A
+    /// `BoundModel` holds every key already, so it takes no `shared` ones.
     fn bind_dataset(
         &self,
         value: &Bound<'_, PyAny>,
@@ -58,6 +66,16 @@ impl PyCompiledModel {
                     "BoundModel belongs to a different CompiledModel",
                 ));
             }
+            let read = self.structure().schema.required_keys();
+            let read: BTreeSet<&str> = read.into_iter().collect();
+            let shared: BTreeSet<&str> = shared.iter().map(String::as_str).collect();
+            if let Some(key) = shared.difference(&read).next() {
+                let error = BindError::unexpected_key(key, &read);
+                return Err(PyValueError::new_err(error.to_string()));
+            }
+            if let Some(key) = shared.first() {
+                return Err(shared_conflict(key));
+            }
             let mut binding = bound.binding.clone();
             binding.set_id(id);
             return self.validated(binding);
@@ -71,10 +89,7 @@ impl PyCompiledModel {
             .chain(extra_2d.keys())
             .find(|key| shared.contains(*key))
         {
-            return Err(PyValueError::new_err(format!(
-                "data key '{}' appears in both shared and per-dataset inputs",
-                key
-            )));
+            return Err(shared_conflict(key));
         }
         // Cloning the base clones Arc handles only, so a default or shared
         // payload stays one allocation however many datasets use it.

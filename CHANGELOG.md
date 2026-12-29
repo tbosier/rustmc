@@ -111,6 +111,21 @@ versioning while the public API is stabilized.
   for the same number of draws: about 6 ms instead of 2 ms with three lag categories,
   and 0.16 s instead of 0.04 s with 24. Fits whose ultimates are all known give the same
   draws as before.
+- `rmc.sample()`, `rmc.batch_sample()` and `rmc.sample_prior_predictive()` now raise for
+  a data key the model does not read, such as `{"Y": y_new}` for a model that observes
+  `"y"`: `unexpected data key 'Y'; did you mean 'y'?`, as `CompiledModel.sample()`
+  already did. Before, the key was ignored, and a builder with `"y"` bound returned the
+  answer for the bound data without an error. A key the builder has bound but the model
+  does not use raises too when passed at the call; bound data itself may still hold
+  unused columns. Calls that passed extra columns and worked now raise; pass only the
+  columns the model reads. The suggestion, here and in `CompiledModel`, now prefers
+  a key that differs only in case: for `"Y"` it used to name `"x"` when the model read
+  both `"x"` and `"y"`.
+- `sample_batch(datasets, shared=...)` and `sample_iter` no longer ignore `shared` for a
+  dataset given as a `BoundModel`. That dataset was fitted to the data it was bound with,
+  beside dict datasets fitted to the shared data. A `BoundModel` already holds every
+  key, so any `shared` key is now an error for that dataset: it raises, or is collected
+  with `errors="collect"`. Bind the shared data into it, or pass the dataset as a dict.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

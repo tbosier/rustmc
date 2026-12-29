@@ -1,5 +1,7 @@
 """Focused safety checks for Python model construction and binding."""
 
+import re
+
 import numpy as np
 import pytest
 
@@ -262,6 +264,85 @@ def test_cross_dimensional_override_removes_stale_bound_value(
             rustmc_module.sample_prior_predictive(
                 spec, data=wrong_kind, n_samples=1
             )
+
+
+def _call_with_data(rustmc, entrypoint, spec, data):
+    config = {"chains": 1, "draws": 5, "warmup": 5, "show_progress": False}
+    if entrypoint == "sample":
+        return rustmc.sample(spec, data, **config)
+    if entrypoint == "batch":
+        return rustmc.batch_sample([(spec, data)], **config)
+    return rustmc.sample_prior_predictive(spec, data, n_samples=3)
+
+
+@pytest.mark.parametrize("entrypoint", ["sample", "batch", "prior_predictive"])
+@pytest.mark.parametrize("bound", [True, False], ids=["bound", "unbound"])
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        ({"Y": np.ones(4)}, "unexpected data key 'Y'; did you mean 'y'?"),
+        ({"X": np.ones((4, 2))}, "unexpected data key 'X'; did you mean 'x'?"),
+        ({"region": np.ones(4)}, "unexpected data key 'region'"),
+        # Another length must not hide the key behind a length error.
+        ({"x": np.ones(3), "Y": np.ones(3)}, "unexpected data key 'Y'"),
+        # The first in name order, whatever the dict's order.
+        ({"b_typo": np.ones(4), "a_typo": np.ones(4)}, "unexpected data key 'a_typo'"),
+    ],
+)
+def test_unknown_data_key_at_the_call_is_rejected(
+    rustmc_module, entrypoint, bound, call, message
+):
+    """It used to be ignored, so the fit silently used the bound data."""
+    builder = rustmc_module.ModelBuilder(
+        {"x": np.ones(4), "y": np.zeros(4)} if bound else None
+    )
+    beta = builder.normal_prior("beta", 0.0, 1.0)
+    builder.normal_likelihood("obs", beta * "x", 1.0, "y")
+    if not bound:
+        call = {"x": np.ones(4), "y": np.zeros(4), **call}
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _call_with_data(rustmc_module, entrypoint, builder.build(), call)
+
+
+@pytest.mark.parametrize("entrypoint", ["sample", "batch", "prior_predictive"])
+def test_bound_columns_the_model_does_not_use(rustmc_module, entrypoint):
+    """The builder may hold spare columns, but a call may not override one.
+
+    Replacing a column the model never reads cannot change the answer, so a
+    caller who does it expects something that will not happen.
+    """
+    spec = _model(
+        rustmc_module, {"x": np.ones(4), "y": np.zeros(4), "spare": np.ones(4)}
+    )
+    _call_with_data(rustmc_module, entrypoint, spec, {})
+    _call_with_data(rustmc_module, entrypoint, spec, {"x": np.zeros(4)})
+    with pytest.raises(ValueError, match="unexpected data key 'spare'"):
+        _call_with_data(rustmc_module, entrypoint, spec, {"spare": np.zeros(4)})
+
+
+def test_every_way_a_model_reads_a_key_is_accepted_at_the_call(rustmc_module):
+    """Observed, index, matrix, bare, potential, and deterministic columns."""
+    data = {
+        "x": np.arange(4.0),
+        "group": np.array([0, 1, 1, 0]),
+        "Z": np.eye(4)[:, :2],
+        "w": np.ones(4),
+        "d": np.ones(4),
+        "offset": np.ones(4),
+        "y": np.zeros(4),
+    }
+    builder = rustmc_module.ModelBuilder()
+    a = builder.vector_normal_prior("a", 2)
+    b = builder.vector_normal_prior("b", 2)
+    c = builder.normal_prior("c", 0.0, 1.0)
+    builder.potential("p", -((c * "w") ** 2).sum())
+    builder.deterministic("doubled", c * "d" * 2.0)
+    mean = a["group"] + b @ "Z" + (c * "x").tanh() + "offset"
+    builder.normal_likelihood("obs", mean, 1.0, "y")
+    spec = builder.build()
+    assert set(builder.compile().required_keys) == set(data)
+    for entrypoint in ("sample", "batch"):
+        _call_with_data(rustmc_module, entrypoint, spec, data)
 
 
 def test_zero_prior_predictive_draws_is_rejected(rustmc_module):
