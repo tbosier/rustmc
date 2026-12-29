@@ -156,6 +156,7 @@ fn bounded_tail_fit_keeps_raw_positions_for_native_prediction() {
         .unwrap();
     assert_eq!(predictions["obs"], vec![vec![vec![1.0; 2]; 3]]);
 }
+
 /// A joint model can use one likelihood's response as another's predictor. The
 /// data made up to compile it without any must suit both, in either order.
 #[test]
