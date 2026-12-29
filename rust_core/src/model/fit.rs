@@ -174,6 +174,15 @@ impl ModelFit {
             for &size in sizes.values() {
                 check_draw_values("prediction", draws, &[size])?;
             }
+            if n_samples.is_some() {
+                // For few draws that leaves room for large placeholders, one
+                // per likelihood, so count the likelihoods together here too.
+                let responses = graph.schema.observations.iter();
+                let per_draw: Vec<usize> = responses
+                    .filter_map(|slot| sizes.get(&slot.dim).copied())
+                    .collect();
+                check_draw_values("prediction", draws, &per_draw)?;
+            }
         }
         if inputs.is_none() && sizes.is_none() {
             graph

@@ -34,9 +34,9 @@ def test_oversized_fits_raise(option):
         model().compile().sample(DATA, **options)
 
 
-def test_too_many_threads_raise():
+def test_too_many_threads_raise(capfd):
     """Starting them takes longer the more there are: 10**6 never returned."""
-    options = dict(draws=10, warmup=10, chains=1, show_progress=False, threads=4_097)
+    options = dict(draws=10, warmup=10, chains=1, show_progress=True, threads=4_097)
     compiled = model().compile()
     prior = r.InverseGammaPrior(3.0, 1.0)
     calls = [
@@ -50,6 +50,7 @@ def test_too_many_threads_raise():
     for call in calls:
         with pytest.raises(ValueError, match="4097 threads is above the safety limit of 4096"):
             call()
+        assert capfd.readouterr().err == ""  # no progress bar was started
 
 
 def test_oversized_prior_predictive_raises():
@@ -74,6 +75,8 @@ def test_a_prediction_from_some_draws_is_limited_by_those():
         fit.posterior_predictive(sizes=sizes)
     with pytest.raises(ValueError, match="safety limit"):
         fit.posterior_predictive(n_samples=3999, sizes={"obs": 250_063})
+    # A posterior draw is used once, however many are asked for.
+    assert fit.posterior_predictive(n_samples=HUGE, sizes={"obs": 2})["obs"].shape == (4000, 2)
     for size in (sizes, {"obs": 2}):
         assert fit.posterior_predictive(n_samples=2, sizes=size)["obs"].shape == (2, size["obs"])
     with pytest.raises(ValueError, match="safety limit"):
@@ -170,7 +173,7 @@ def test_the_schedule_limit_is_over_all_chains(sampler):
 
 @pytest.mark.parametrize("sampler", [name for name in SCHEDULED if name != "runoff"])
 def test_the_schedule_limit_multiplies_draws_by_thinning(sampler):
-    # 40 million iterations; adding `thin` to the draws would make it 44,000.
+    # 40 million iterations; adding `thin` to the draws would make it under 50,000.
     assert "safety limit" in refusal(SCHEDULED[sampler].format("chains=4, draws=1000, thin=10_000"))
 
 
