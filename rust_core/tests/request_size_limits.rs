@@ -270,3 +270,25 @@ fn oversized_predictions_are_refused() {
     let prediction = fit.predict(DataInputs::default(), sizes, 1, false).unwrap();
     assert_eq!(prediction["obs"][1][19].len(), 5);
 }
+
+/// `beta @ "x"` turns a scalar normal prior into one parameter per column, so
+/// the model's size is only known once the matrix is.
+#[test]
+fn priors_widened_by_a_matrix_count_toward_the_parameter_limit() {
+    let compile_beside = |n: usize| {
+        let definition: ModelSpec = serde_json::from_value(serde_json::json!({
+            "dimensions": {}, "potentials": [], "likelihoods": [],
+            "priors": [
+                {"VectorNormal": {"name": "a", "mu": 0.0, "sigma": 1.0, "n": n}},
+                {"Normal": {"name": "b", "mu": {"Const": 0.0}, "sigma": {"Const": 1.0}}}
+            ],
+            "deterministics": [["m", {"MatVec": {"param_name": "b", "data_key": "x"}}]]
+        }))
+        .unwrap();
+        let three_columns = HashMap::from([("x".to_string(), (vec![1.0; 3], 1, 3))]);
+        compile(&definition, &HashMap::new(), &three_columns)
+    };
+    assert_eq!(compile_beside(4).unwrap().graph.param_count, 7);
+    // At the limit of 25 million with `b` as one parameter, and over it as three.
+    assert_refused(compile_beside(24_999_999).map(|_| ()));
+}

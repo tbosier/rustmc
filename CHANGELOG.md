@@ -243,6 +243,26 @@ versioning while the public API is stabilized.
   `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
   another arm. A failed R-hat of such a fit now says that the two halves of the chain do
   not agree, where it spoke of "the chains".
+- Three calls that took the Python interpreter down now raise.
+  `BayesianSeasonalLocalLevel` and `LinearGaussianStateSpace.seasonal_local_level`
+  allocated a zero for each step of `period` before checking it, so a period of `10**13`
+  aborted the process and one of `2**62` raised a `PanicException`. Compiling a model
+  with an oversized `vector_normal_prior` allocated a name or a column per element
+  first. A graph model may now have at most 25 million parameters, counting the elements of
+  vector priors and the columns of a matrix that multiplies a scalar one. A saved model
+  or fit with more than that no longer loads.
+- Every forecasting fit that iterates is limited to 25 million iterations over all of its
+  chains, counting `warmup + draws * thin` for each, and raises above that. Before,
+  `warmup=2**63` or `thin=10**13` was accepted and never returned. This covers the
+  local-level, trend, seasonal, regression, hurdle, hierarchical-mean, structural and
+  dynamic GLM fits, each cell of `fit_batch`, and runoff fits with an unknown total. A
+  `BayesianHurdleLogNormal` fit with no positive amount is sampled exactly and is not
+  affected. Graph models already had the limit on `chains * (warmup + draws)`. A longer
+  schedule that would have finished is refused too; saved fits load whatever schedule
+  they record.
+- `num_leapfrog_steps` is limited to 25 million. Before, `num_leapfrog_steps=10**13`
+  was accepted and the first HMC transition never ended. NUTS does not use the setting
+  but checks it too, as before.
 
 ### Breaking changes
 

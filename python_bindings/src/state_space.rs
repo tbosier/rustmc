@@ -154,7 +154,7 @@ impl PyLinearGaussianStateSpace {
     ) -> PyResult<Self> {
         let effects = match initial_seasonal_effects {
             Some(effects) => real_vector(effects, "initial_seasonal_effects")?,
-            None => vec![0.0; period],
+            None => zero_seasonal_effects(period).map_err(state_space_error)?,
         };
         Ok(Self {
             inner: CoreLinearGaussianStateSpace::seasonal_local_level(

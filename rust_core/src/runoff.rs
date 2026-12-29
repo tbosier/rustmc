@@ -12,7 +12,7 @@ use rand_distr::{Beta, Binomial, Distribution, Gamma};
 
 use crate::count_sampling::MAX_EXACT_COUNT;
 use crate::forecast_common::{
-    checked_value_count, run_chains, slice_step, MAX_MATERIALIZED_VALUES,
+    check_iterations, checked_value_count, run_chains, slice_step, MAX_MATERIALIZED_VALUES,
     RUNOFF_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
 };
 use crate::numerics::softplus;
@@ -550,6 +550,8 @@ pub fn fit_runoff(
             .ok_or_else(|| invalid("lag count overflow"))?,
     ])?;
     let exact = triangle.known_totals.iter().all(Option::is_some);
+    let warmup = if exact { 0 } else { config.warmup };
+    check_iterations(config.chains, warmup + config.draws).map_err(invalid)?;
     let hazards = if exact {
         Some(known_total_hazard_posterior(triangle, &config.alpha)?)
     } else {
@@ -571,7 +573,6 @@ pub fn fit_runoff(
             Some(lags) => lags.start(&config.alpha, rng)?,
             None => Vec::new(),
         };
-        let warmup = if exact { 0 } else { config.warmup };
         let mut retained = Vec::with_capacity(config.draws);
         for iteration in 0..warmup + config.draws {
             let mut exact_hazards = Vec::new();

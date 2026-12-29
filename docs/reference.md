@@ -173,6 +173,21 @@ pool trends or seasonal shapes and is not a stochastic local-level model. A comm
 within-program observation variance and shared group/program variances are assumed;
 variance priors can materially influence singleton programs and weakly populated groups.
 
+## Limits on the sampling schedule
+
+A forecasting fit is limited to 25 million iterations over all of its chains, where each
+chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
+sampling starts. `fit_batch` applies the limit to each cell; with `errors="collect"` the
+error is in the batch's `.errors` instead of being raised. Two kinds of fit are sampled
+exactly and run neither warmup nor thinned iterations, so the limit does not apply: a
+runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no positive
+amount.
+
+`sample()`, `CompiledModel.sample()` and the graph-model batch calls have the same limit
+on `chains * (warmup + draws)` and raise `ValueError`. An HMC transition can take at most
+25 million leapfrog steps. A graph model may have at most 25 million parameters, counting
+each element of a vector prior and each column of a matrix that multiplies a scalar one.
+
 ## Forecast seeds
 
 Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix the

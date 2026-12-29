@@ -1,15 +1,42 @@
 //! Checks a definition must pass before it is compiled: names, references,
 //! hyperparameters and observed values.
+use crate::forecast_common::MAX_MATERIALIZED_VALUES;
 use crate::graph::{Graph, NodeId};
 use crate::param_ref::{validate_param_references, ParamReference};
+use crate::sampler::check_request_size;
 use std::collections::HashMap;
 
 use super::*;
+
+/// Refuse a definition that declares more than [`MAX_MATERIALIZED_VALUES`]
+/// parameters. Compiling allocates a name for each and the template data a
+/// column for each, so this runs before both. `widths` holds the scalar priors
+/// a matrix widens to one parameter per column, once the matrices are known.
+pub(super) fn validate_parameter_count(
+    spec: &ModelSpec,
+    widths: &HashMap<String, usize>,
+) -> ModelResult<()> {
+    let count = spec.priors.iter().fold(0usize, |total, prior| {
+        total.saturating_add(match prior {
+            PriorSpec::VectorNormal { n, .. } => *n,
+            _ => widths.get(prior_name(prior)).copied().unwrap_or(1),
+        })
+    });
+    check_request_size(
+        "the model's parameters",
+        &[count],
+        MAX_MATERIALIZED_VALUES,
+        "shorten its vector priors or narrow the matrices they multiply",
+    )
+    .map_err(ModelError::invalid)?;
+    Ok(())
+}
 
 /// One made-up value for each data key without bound data, to compile a model's
 /// structure. A key can be a response, a predictor and an index at once, and its
 /// value has to be valid as each: 0 is, except as a log-normal response.
 pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)> {
+    validate_parameter_count(spec, &HashMap::new())?;
     let mut one_d = spec.bound_data_1d.clone();
     let mut two_d = spec.bound_data_2d.clone();
     let vector_sizes: HashMap<&str, usize> = spec

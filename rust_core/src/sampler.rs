@@ -787,12 +787,12 @@ pub(crate) fn validate_max_tree_depth(max_tree_depth: usize) -> Result<(), Strin
 }
 
 /// With no leapfrog step an HMC proposal is its own start, with a stale
-/// gradient.
+/// gradient; with too many the first transition never ends.
 pub(crate) fn validate_leapfrog_steps(num_leapfrog_steps: usize) -> Result<(), String> {
-    if num_leapfrog_steps > 0 {
+    if (1..=MAX_MATERIALIZED_VALUES).contains(&num_leapfrog_steps) {
         Ok(())
     } else {
-        Err("num_leapfrog_steps must be >= 1".to_string())
+        Err("num_leapfrog_steps must be between 1 and 25 million".to_string())
     }
 }
 
@@ -1472,7 +1472,14 @@ mod tests {
                     num_leapfrog_steps: 0,
                     ..batch.clone()
                 },
-                "num_leapfrog_steps must be >= 1",
+                "num_leapfrog_steps must be between 1 and 25 million",
+            ),
+            (
+                BatchSampleConfig {
+                    num_leapfrog_steps: 25_000_001,
+                    ..batch.clone()
+                },
+                "num_leapfrog_steps must be between 1 and 25 million",
             ),
         ];
         for (config, message) in refused {

@@ -305,6 +305,24 @@ pub fn checked_value_count(
     }
 }
 
+/// Refuse a schedule of more than [`MAX_MATERIALIZED_VALUES`] iterations over
+/// all chains, counting warmup and thinned iterations.
+///
+/// `SamplerConfig::validate` puts the same limit on a graph fit, which keeps a
+/// record of every iteration. These samplers keep nothing for a warmup or
+/// thinned iteration, so no allocation limit covers them: without this check
+/// `warmup=2**63` is accepted and never returns.
+pub(crate) fn check_iterations(chains: usize, per_chain: usize) -> Result<(), String> {
+    match chains.checked_mul(per_chain) {
+        Some(total) if total <= MAX_MATERIALIZED_VALUES => Ok(()),
+        _ => Err(format!(
+            "{chains} chain(s) of {per_chain} iterations, counting warmup and thinning, exceed \
+             the safety limit of {} million iterations in all; run fewer or shorter chains",
+            MAX_MATERIALIZED_VALUES / 1_000_000
+        )),
+    }
+}
+
 /// Guard a forecast that stores `arrays` values per step for every retained
 /// draw of possibly ragged `chains`.
 pub(crate) fn check_forecast_size<D>(
@@ -758,6 +776,9 @@ where
 /// independently of the Rayon pool.
 /// `step` performs one full sweep and, when its `retain` argument is true,
 /// returns the draw to keep.
+///
+/// The schedule's length is limited here and not in [`GibbsSchedule::new`]:
+/// a fit that is sampled exactly has a schedule too, and never runs it.
 pub(crate) fn run_gibbs_chains<S, T, E, Start, Step>(
     schedule: &GibbsSchedule,
     seed: u64,
@@ -767,10 +788,12 @@ pub(crate) fn run_gibbs_chains<S, T, E, Start, Step>(
 ) -> Result<Vec<Vec<T>>, E>
 where
     T: Send,
-    E: Send,
+    E: Send + From<BayesianForecastError>,
     Start: Fn(&mut ChaCha8Rng) -> Result<S, E> + Sync,
     Step: Fn(&mut S, &mut ChaCha8Rng, bool) -> Result<Option<T>, E> + Sync,
 {
+    check_iterations(schedule.chains, schedule.iterations)
+        .map_err(BayesianForecastError::InvalidConfiguration)?;
     run_chains(schedule.chains, seed, fit_domain, |_, key, rng| {
         let mut start_rng = ChaCha8Rng::seed_from_u64(chain_seed(key, 0, START_SEED_DOMAIN));
         let mut state = start(&mut start_rng)?;
@@ -1123,6 +1146,30 @@ mod tests {
     }
 
     #[test]
+    fn schedules_are_limited_by_iterations_over_all_chains() {
+        let limit = MAX_MATERIALIZED_VALUES;
+        assert!(check_iterations(5, limit / 5).is_ok());
+        assert!(check_iterations(1, limit).is_ok());
+        for (chains, warmup, draws, thinning) in [
+            (5, limit / 5 - 3, 2, 2),
+            (1, 0, 1, limit + 1),
+            (1, usize::MAX - 1, 1, 1),
+            (usize::MAX, 1, 1, 1),
+        ] {
+            let schedule = GibbsSchedule::new(chains, warmup, draws, thinning).unwrap();
+            let error = run_gibbs_chains(
+                &schedule,
+                1,
+                0x1234,
+                |_| Ok::<_, BayesianForecastError>(()),
+                |_, _, _| -> Result<Option<()>, _> { panic!("a chain ran") },
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("safety limit"), "{error}");
+        }
+    }
+
+    #[test]
     fn overdispersed_starts_stay_inside_their_window_and_use_it() {
         let mut rng = ChaCha8Rng::seed_from_u64(3);
         let starts: Vec<f64> = (0..2000)
@@ -1159,7 +1206,7 @@ mod tests {
                         &schedule,
                         seed,
                         0x1234,
-                        |rng| Ok::<_, ()>(overdispersed_positive(1.0, rng)),
+                        |rng| Ok::<_, BayesianForecastError>(overdispersed_positive(1.0, rng)),
                         |start: &mut f64, _, retain| Ok(retain.then_some(*start)),
                     )
                     .unwrap()

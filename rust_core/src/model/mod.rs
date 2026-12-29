@@ -41,6 +41,7 @@ pub(crate) use spec::collect_expr_param_names;
 // `use super::*`.
 use fit::constrained_draw_to_raw;
 use spec::{param_error, LinearTerms};
+use validate::validate_parameter_count;
 pub(crate) use validate::{
     resolve_hyper, resolve_hyper_value, validate_binary_observations, validate_count_observations,
     validate_integer_observations, validate_positive_observations,

@@ -31,7 +31,10 @@ use rustmc_core::bayesian_forecast::{
 };
 pub(crate) use rustmc_core::diagnostics::DiagnosticsReport;
 use rustmc_core::diagnostics::{fit_warnings, FitWarning, SamplerTelemetry};
-use rustmc_core::forecast_common::{sorted_quantile, ShiftedBetaPrior as CoreShiftedBetaPrior};
+use rustmc_core::forecast_common::{
+    checked_value_count, sorted_quantile, ShiftedBetaPrior as CoreShiftedBetaPrior,
+    MAX_MATERIALIZED_VALUES,
+};
 use rustmc_core::seeding::default_forecast_seed;
 use rustmc_core::state_space::StateSpaceError as CoreStateSpaceError;
 
@@ -50,6 +53,20 @@ pub(crate) fn inference_error(error: impl std::fmt::Display) -> PyErr {
 
 pub(crate) fn bayesian_forecast_error(error: CoreBayesianForecastError) -> PyErr {
     inference_error(error)
+}
+
+/// The default `initial_seasonal_effects`: one cycle of zeros.
+///
+/// `period` is unchecked here, so this makes the check the core constructor
+/// makes on its `period x period` matrices before allocating the cycle. An
+/// allocation that fails aborts the interpreter.
+pub(crate) fn zero_seasonal_effects(period: usize) -> Result<Vec<f64>, CoreStateSpaceError> {
+    checked_value_count(
+        "seasonal state-space matrices",
+        &[period, period],
+        MAX_MATERIALIZED_VALUES,
+    )?;
+    Ok(vec![0.0; period])
 }
 
 /// Real numbers with exactly `ndim` axes from any numeric array-like, by the
