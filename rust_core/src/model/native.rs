@@ -28,8 +28,10 @@ pub struct GraphModel {
 }
 impl GraphModel {
     pub fn from_json(text: &str) -> ModelResult<Self> {
-        let artifact: ModelArtifact = serde_json::from_str(text)
-            .map_err(|e| ModelError::invalid(format!("invalid graph model artifact: {e}")))?;
+        let artifact: ModelArtifact = json::read(text, |artifact: &ModelArtifact| {
+            artifact.definition.validate_depth()
+        })
+        .map_err(|e| ModelError::invalid(format!("invalid graph model artifact: {e}")))?;
         Self::from_artifact(artifact)
     }
     pub fn from_artifact(artifact: ModelArtifact) -> ModelResult<Self> {
@@ -90,8 +92,12 @@ impl GraphModel {
             display_params: compiled.display_params,
         })
     }
+    /// The model as a `rustmc.graph-model` artifact, once [`Self::from_json`]
+    /// has accepted it: a model that could not be loaded is not saved.
     pub fn to_json(&self) -> ModelResult<String> {
-        serde_json::to_string(&self.artifact()).map_err(|e| ModelError::invalid(e.to_string()))
+        json::write(&self.artifact(), &self.definition)
+            .and_then(|text| Self::from_json(&text).map(|_| text))
+            .map_err(|e| ModelError::invalid(format!("this model cannot be saved: {e}")))
     }
     pub fn artifact(&self) -> ModelArtifact {
         ModelArtifact {
@@ -365,6 +371,12 @@ pub fn sample_model_batch(
     Ok(fits)
 }
 
+fn inconsistent_lengths(dimension: &str) -> ModelError {
+    ModelError::invalid(format!(
+        "prediction dimension '{dimension}' has inconsistent lengths"
+    ))
+}
+
 pub(crate) fn bind_prediction(
     graph: &Graph,
     mut inputs: DataInputs,
@@ -397,12 +409,25 @@ pub(crate) fn bind_prediction(
             .insert(slot.dim.clone(), len)
             .is_some_and(|n| n != len)
         {
-            return Err(ModelError::invalid(format!(
-                "prediction dimension '{}' has inconsistent lengths",
-                slot.dim
-            )));
+            return Err(inconsistent_lengths(&slot.dim));
         }
     }
+    // The values of a supplied response are not read, but its length is the
+    // size of a dimension that neither a predictor nor `lengths` gives.
+    let mut from_responses: HashMap<String, usize> = HashMap::new();
+    for slot in &graph.schema.observations {
+        let Some(len) = inputs.vectors.get(&slot.key).map(|v| v.len()) else {
+            continue;
+        };
+        if !lengths.contains_key(&slot.dim)
+            && from_responses
+                .insert(slot.dim.clone(), len)
+                .is_some_and(|n| n != len)
+        {
+            return Err(inconsistent_lengths(&slot.dim));
+        }
+    }
+    lengths.extend(from_responses);
     for (i, slot) in graph.schema.observations.iter().enumerate() {
         if graph.schema.vectors.iter().any(|s| s.key == slot.key) {
             continue;

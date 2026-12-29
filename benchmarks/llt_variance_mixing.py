@@ -11,9 +11,9 @@ Prints its configuration and seeds, then:
 2. posterior summaries from long runs on one short series, beside posterior means
    computed by quadrature with the general Kalman filter, for checking that a build
    samples the intended posterior; run the script under two builds to compare them;
-3. with ``--other-models``, the same mixing numbers for the forecasting samplers that
-   still update their state variances from sampled states: local level, seasonal
-   local level, a ``StructuralModel`` trend, and the trend fitted with ``exog``.
+3. with ``--other-models``, the same mixing numbers for four other samplers: local
+   level, seasonal local level, a ``StructuralModel`` trend, and the trend fitted with
+   ``exog``.
 
 To compare builds, run the script once against each: for example against a wheel of
 the previous revision on ``PYTHONPATH`` and against this one. Seconds depend on the
@@ -236,7 +236,7 @@ def other_model_fits(y, seed):
 
 
 def other_model_rows(seeds):
-    print("\n## Samplers not changed here: state variances drawn given sampled states")
+    print("\n## Other samplers")
     print(f"n=200, chains={CHAINS} warmup={WARMUP} draws={DRAWS} seeds={list(seeds)}; "
           "the same series and priors as above (the seasonal variance takes the slope "
           "prior); worst R-hat and smallest bulk ESS over seeds")

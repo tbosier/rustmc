@@ -7,7 +7,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rustmc_core::bayesian_regression::{
     self as core, GaussianCoefficientPrior, RegressionConfig, RegressionForecast,
-    RegressionPosterior,
+    RegressionPosterior, SAMPLER_NAME,
 };
 use rustmc_core::forecast_common::{path_means, path_quantiles};
 use rustmc_core::state_space::StateSpaceError;
@@ -98,7 +98,7 @@ impl ForecastFit for PyBayesianRegressionFit {
         self.posterior.config.seed
     }
     fn sampler(&self) -> &'static str {
-        "joint conjugate Gibbs/FFBS"
+        SAMPLER_NAME
     }
     fn coverage(&self) -> &'static str {
         "all variance parameters, regression coefficients and terminal structural states; historical states are not retained"
@@ -106,8 +106,6 @@ impl ForecastFit for PyBayesianRegressionFit {
     fn report(&self) -> DiagnosticsReport {
         self.posterior.diagnostics()
     }
-    /// The core rule, plus the local-linear-trend limitation for a trend
-    /// fitted with `exog`.
     fn warnings(&self) -> Vec<rustmc_core::diagnostics::FitWarning> {
         self.posterior.warnings()
     }

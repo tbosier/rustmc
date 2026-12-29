@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "{}",
         json!({"log_density": density, "gradient": gradient,
         "param_names": fit.samples.param_names, "posterior_mean": fit.samples.mean(),
-        "predictions": predictions, "artifact": serde_json::from_str::<Value>(&model.to_json()?)?})
+        "predictions": predictions, "artifact": model.to_json()?})
     );
     Ok(())
 }

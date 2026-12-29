@@ -1,0 +1,404 @@
+benchmarks/state_variance_mixing.py, one run per model on a shared AMD Ryzen 9 5900X, so its times are rough
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianHurdleLogNormal                balanced                          200 process_variance      1.185      19
+BayesianHurdleLogNormal                balanced                         1000 process_variance      1.059      54
+BayesianHurdleLogNormal                near-zero second variance         200 process_variance      1.185      19
+BayesianHurdleLogNormal                near-zero second variance        1000 process_variance      1.059      54
+BayesianHurdleLogNormal                near-zero first variance          200 process_variance      1.172      22
+BayesianHurdleLogNormal                near-zero first variance         1000 process_variance      1.277      12
+BayesianHurdleLogNormal                low signal-to-noise               200 process_variance      1.258      16
+BayesianHurdleLogNormal                low signal-to-noise              1000 process_variance      1.294      11
+BayesianHurdleLogNormal                near-zero observation variance    200 process_variance      1.019     286
+BayesianHurdleLogNormal                near-zero observation variance   1000 process_variance      1.030     196
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianHurdleLogNormal                process_variance      1.019 to  1.294      11
+BayesianHurdleLogNormal                0.8 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianLocalLevel                     balanced                          200 process_variance      1.061      80
+BayesianLocalLevel                     balanced                         1000 process_variance      1.072      50
+BayesianLocalLevel                     near-zero second variance         200 process_variance      1.061      80
+BayesianLocalLevel                     near-zero second variance        1000 process_variance      1.072      50
+BayesianLocalLevel                     near-zero first variance          200 process_variance      1.105      29
+BayesianLocalLevel                     near-zero first variance         1000 process_variance      1.149      21
+BayesianLocalLevel                     low signal-to-noise               200 process_variance      1.163      18
+BayesianLocalLevel                     low signal-to-noise              1000 process_variance      1.171      18
+BayesianLocalLevel                     near-zero observation variance    200 process_variance      1.004     419
+BayesianLocalLevel                     near-zero observation variance   1000 process_variance      1.022     229
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianLocalLevel                     process_variance      1.004 to  1.171      18
+BayesianLocalLevel                     1.5 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianLocalLevel with exog           balanced                          200 process_variance      1.061      58
+BayesianLocalLevel with exog           balanced                         1000 process_variance      1.063      80
+BayesianLocalLevel with exog           near-zero second variance         200 process_variance      1.061      58
+BayesianLocalLevel with exog           near-zero second variance        1000 process_variance      1.063      80
+BayesianLocalLevel with exog           near-zero first variance          200 process_variance      1.066      56
+BayesianLocalLevel with exog           near-zero first variance         1000 process_variance      1.196      15
+BayesianLocalLevel with exog           low signal-to-noise               200 process_variance      1.104      31
+BayesianLocalLevel with exog           low signal-to-noise              1000 process_variance      1.250      13
+BayesianLocalLevel with exog           near-zero observation variance    200 process_variance      1.007     361
+BayesianLocalLevel with exog           near-zero observation variance   1000 process_variance      1.014     275
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianLocalLevel with exog           process_variance      1.007 to  1.250      13
+BayesianLocalLevel with exog           39.7 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianLocalLinearTrend               balanced                          200 level_variance        1.001     889
+BayesianLocalLinearTrend               balanced                          200 slope_variance        1.007    1345
+BayesianLocalLinearTrend               balanced                         1000 level_variance        1.008     388
+BayesianLocalLinearTrend               balanced                         1000 slope_variance        1.006     474
+BayesianLocalLinearTrend               near-zero second variance         200 level_variance        1.004    1351
+BayesianLocalLinearTrend               near-zero second variance         200 slope_variance        1.005    1449
+BayesianLocalLinearTrend               near-zero second variance        1000 level_variance        1.002    1164
+BayesianLocalLinearTrend               near-zero second variance        1000 slope_variance        1.001    1404
+BayesianLocalLinearTrend               near-zero first variance          200 level_variance        1.005     918
+BayesianLocalLinearTrend               near-zero first variance          200 slope_variance        1.004    1098
+BayesianLocalLinearTrend               near-zero first variance         1000 level_variance        1.002    1286
+BayesianLocalLinearTrend               near-zero first variance         1000 slope_variance        1.002    1441
+BayesianLocalLinearTrend               low signal-to-noise               200 level_variance        1.007    1592
+BayesianLocalLinearTrend               low signal-to-noise               200 slope_variance        1.001    1538
+BayesianLocalLinearTrend               low signal-to-noise              1000 level_variance        1.003    1275
+BayesianLocalLinearTrend               low signal-to-noise              1000 slope_variance        1.002    1586
+BayesianLocalLinearTrend               near-zero observation variance    200 level_variance        1.007     460
+BayesianLocalLinearTrend               near-zero observation variance    200 slope_variance        1.002     622
+BayesianLocalLinearTrend               near-zero observation variance   1000 level_variance        1.006     479
+BayesianLocalLinearTrend               near-zero observation variance   1000 slope_variance        1.004     766
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianLocalLinearTrend               level_variance        1.001 to  1.008     388
+BayesianLocalLinearTrend               slope_variance        1.001 to  1.007     474
+BayesianLocalLinearTrend               22.7 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianLocalLinearTrend with exog     balanced                          200 level_variance        1.432       8
+BayesianLocalLinearTrend with exog     balanced                          200 slope_variance        1.132      34
+BayesianLocalLinearTrend with exog     balanced                         1000 level_variance        2.621       5
+BayesianLocalLinearTrend with exog     balanced                         1000 slope_variance        1.757       6
+BayesianLocalLinearTrend with exog     near-zero second variance         200 level_variance        1.283      11
+BayesianLocalLinearTrend with exog     near-zero second variance         200 slope_variance        1.132      26
+BayesianLocalLinearTrend with exog     near-zero second variance        1000 level_variance        1.217      19
+BayesianLocalLinearTrend with exog     near-zero second variance        1000 slope_variance        1.241      13
+BayesianLocalLinearTrend with exog     near-zero first variance          200 level_variance        1.516       8
+BayesianLocalLinearTrend with exog     near-zero first variance          200 slope_variance        1.159      17
+BayesianLocalLinearTrend with exog     near-zero first variance         1000 level_variance        1.959       6
+BayesianLocalLinearTrend with exog     near-zero first variance         1000 slope_variance        1.084      34
+BayesianLocalLinearTrend with exog     low signal-to-noise               200 level_variance        1.367       9
+BayesianLocalLinearTrend with exog     low signal-to-noise               200 slope_variance        1.170      17
+BayesianLocalLinearTrend with exog     low signal-to-noise              1000 level_variance        2.021       5
+BayesianLocalLinearTrend with exog     low signal-to-noise              1000 slope_variance        1.112      25
+BayesianLocalLinearTrend with exog     near-zero observation variance    200 level_variance        1.206      15
+BayesianLocalLinearTrend with exog     near-zero observation variance    200 slope_variance        1.108      26
+BayesianLocalLinearTrend with exog     near-zero observation variance   1000 level_variance        1.109      28
+BayesianLocalLinearTrend with exog     near-zero observation variance   1000 slope_variance        1.057      52
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianLocalLinearTrend with exog     level_variance        1.109 to  2.621       5
+BayesianLocalLinearTrend with exog     slope_variance        1.057 to  1.757       6
+BayesianLocalLinearTrend with exog     62.8 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianSeasonalLocalLevel             balanced                          200 level_variance        1.064      46
+BayesianSeasonalLocalLevel             balanced                          200 seasonal_variance     1.423       9
+BayesianSeasonalLocalLevel             balanced                         1000 level_variance        1.076      43
+BayesianSeasonalLocalLevel             balanced                         1000 seasonal_variance     1.171      17
+BayesianSeasonalLocalLevel             near-zero second variance         200 level_variance        1.047      52
+BayesianSeasonalLocalLevel             near-zero second variance         200 seasonal_variance     1.231      14
+BayesianSeasonalLocalLevel             near-zero second variance        1000 level_variance        1.078      51
+BayesianSeasonalLocalLevel             near-zero second variance        1000 seasonal_variance     1.595       7
+BayesianSeasonalLocalLevel             near-zero first variance          200 level_variance        1.102      34
+BayesianSeasonalLocalLevel             near-zero first variance          200 seasonal_variance     1.262      14
+BayesianSeasonalLocalLevel             near-zero first variance         1000 level_variance        1.255      13
+BayesianSeasonalLocalLevel             near-zero first variance         1000 seasonal_variance     1.241      13
+BayesianSeasonalLocalLevel             low signal-to-noise               200 level_variance        1.103      37
+BayesianSeasonalLocalLevel             low signal-to-noise               200 seasonal_variance     1.222      15
+BayesianSeasonalLocalLevel             low signal-to-noise              1000 level_variance        1.282      11
+BayesianSeasonalLocalLevel             low signal-to-noise              1000 seasonal_variance     1.595       7
+BayesianSeasonalLocalLevel             near-zero observation variance    200 level_variance        1.028     231
+BayesianSeasonalLocalLevel             near-zero observation variance    200 seasonal_variance     1.031     105
+BayesianSeasonalLocalLevel             near-zero observation variance   1000 level_variance        1.011     257
+BayesianSeasonalLocalLevel             near-zero observation variance   1000 seasonal_variance     1.053     111
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianSeasonalLocalLevel             level_variance        1.011 to  1.282      11
+BayesianSeasonalLocalLevel             seasonal_variance     1.031 to  1.595       7
+BayesianSeasonalLocalLevel             86.3 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianSeasonalLocalLevel, ma1 noise  balanced                          200 level_variance        1.002    1398
+BayesianSeasonalLocalLevel, ma1 noise  balanced                          200 seasonal_variance     1.004    1342
+BayesianSeasonalLocalLevel, ma1 noise  balanced                          200 observation_variance  1.005    1520
+BayesianSeasonalLocalLevel, ma1 noise  balanced                          200 ma_coefficient        1.005    1259
+BayesianSeasonalLocalLevel, ma1 noise  balanced                         1000 level_variance        1.004    1238
+BayesianSeasonalLocalLevel, ma1 noise  balanced                         1000 seasonal_variance     1.003    1487
+BayesianSeasonalLocalLevel, ma1 noise  balanced                         1000 observation_variance  1.004    1185
+BayesianSeasonalLocalLevel, ma1 noise  balanced                         1000 ma_coefficient        1.002    1585
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance         200 level_variance        1.002    1562
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance         200 seasonal_variance     1.003    1600
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance         200 observation_variance  1.005    1426
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance         200 ma_coefficient        1.003    1789
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance        1000 level_variance        1.000    1234
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance        1000 seasonal_variance     1.003    1928
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance        1000 observation_variance  1.003    1096
+BayesianSeasonalLocalLevel, ma1 noise  near-zero second variance        1000 ma_coefficient        1.002    1736
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance          200 level_variance        1.006    1731
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance          200 seasonal_variance     1.002    1299
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance          200 observation_variance  1.003    1293
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance          200 ma_coefficient        1.002    1145
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance         1000 level_variance        1.002    1666
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance         1000 seasonal_variance     1.002    1389
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance         1000 observation_variance  1.001    1748
+BayesianSeasonalLocalLevel, ma1 noise  near-zero first variance         1000 ma_coefficient        1.007    1677
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise               200 level_variance        1.004    1699
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise               200 seasonal_variance     1.003    1531
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise               200 observation_variance  1.002    1784
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise               200 ma_coefficient        1.004    1559
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise              1000 level_variance        1.006    1787
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise              1000 seasonal_variance     1.003    1721
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise              1000 observation_variance  1.003    1911
+BayesianSeasonalLocalLevel, ma1 noise  low signal-to-noise              1000 ma_coefficient        1.009    1849
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance    200 level_variance        1.002     960
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance    200 seasonal_variance     1.002    1532
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance    200 observation_variance  1.003     985
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance    200 ma_coefficient        1.002    1406
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance   1000 level_variance        1.004     995
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance   1000 seasonal_variance     1.004    1450
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance   1000 observation_variance  1.001     997
+BayesianSeasonalLocalLevel, ma1 noise  near-zero observation variance   1000 ma_coefficient        1.004    1216
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianSeasonalLocalLevel, ma1 noise  level_variance        1.000 to  1.006     960
+BayesianSeasonalLocalLevel, ma1 noise  seasonal_variance     1.002 to  1.004    1299
+BayesianSeasonalLocalLevel, ma1 noise  observation_variance  1.001 to  1.005     985
+BayesianSeasonalLocalLevel, ma1 noise  ma_coefficient        1.002 to  1.009    1145
+BayesianSeasonalLocalLevel, ma1 noise  129.2 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+BayesianSeasonalLocalLevel with exog   balanced                          200 level_variance        1.087      36
+BayesianSeasonalLocalLevel with exog   balanced                          200 seasonal_variance     1.140      24
+BayesianSeasonalLocalLevel with exog   balanced                         1000 level_variance        1.082      71
+BayesianSeasonalLocalLevel with exog   balanced                         1000 seasonal_variance     1.080      59
+BayesianSeasonalLocalLevel with exog   near-zero second variance         200 level_variance        1.110      35
+BayesianSeasonalLocalLevel with exog   near-zero second variance         200 seasonal_variance     1.196      15
+BayesianSeasonalLocalLevel with exog   near-zero second variance        1000 level_variance        1.040      74
+BayesianSeasonalLocalLevel with exog   near-zero second variance        1000 seasonal_variance     1.423       8
+BayesianSeasonalLocalLevel with exog   near-zero first variance          200 level_variance        1.076      47
+BayesianSeasonalLocalLevel with exog   near-zero first variance          200 seasonal_variance     1.116      22
+BayesianSeasonalLocalLevel with exog   near-zero first variance         1000 level_variance        1.166      21
+BayesianSeasonalLocalLevel with exog   near-zero first variance         1000 seasonal_variance     1.191      15
+BayesianSeasonalLocalLevel with exog   low signal-to-noise               200 level_variance        1.221      17
+BayesianSeasonalLocalLevel with exog   low signal-to-noise               200 seasonal_variance     1.186      16
+BayesianSeasonalLocalLevel with exog   low signal-to-noise              1000 level_variance        1.166      17
+BayesianSeasonalLocalLevel with exog   low signal-to-noise              1000 seasonal_variance     1.412       9
+BayesianSeasonalLocalLevel with exog   near-zero observation variance    200 level_variance        1.012     254
+BayesianSeasonalLocalLevel with exog   near-zero observation variance    200 seasonal_variance     1.073      56
+BayesianSeasonalLocalLevel with exog   near-zero observation variance   1000 level_variance        1.029     181
+BayesianSeasonalLocalLevel with exog   near-zero observation variance   1000 seasonal_variance     1.034     107
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+BayesianSeasonalLocalLevel with exog   level_variance        1.012 to  1.221      17
+BayesianSeasonalLocalLevel with exog   seasonal_variance     1.034 to  1.423       8
+BayesianSeasonalLocalLevel with exog   96.4 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+StructuralModel dynamic regression     balanced                          200 level.innovation[0]   1.189      17
+StructuralModel dynamic regression     balanced                          200 x.innovation[0]       1.202      16
+StructuralModel dynamic regression     balanced                         1000 level.innovation[0]   1.069      58
+StructuralModel dynamic regression     balanced                         1000 x.innovation[0]       1.353      10
+StructuralModel dynamic regression     near-zero second variance         200 level.innovation[0]   1.168      20
+StructuralModel dynamic regression     near-zero second variance         200 x.innovation[0]       1.216      17
+StructuralModel dynamic regression     near-zero second variance        1000 level.innovation[0]   1.062     101
+StructuralModel dynamic regression     near-zero second variance        1000 x.innovation[0]       1.420       8
+StructuralModel dynamic regression     near-zero first variance          200 level.innovation[0]   1.132      25
+StructuralModel dynamic regression     near-zero first variance          200 x.innovation[0]       1.154      20
+StructuralModel dynamic regression     near-zero first variance         1000 level.innovation[0]   1.270      11
+StructuralModel dynamic regression     near-zero first variance         1000 x.innovation[0]       1.504       8
+StructuralModel dynamic regression     low signal-to-noise               200 level.innovation[0]   1.247      14
+StructuralModel dynamic regression     low signal-to-noise               200 x.innovation[0]       1.374      10
+StructuralModel dynamic regression     low signal-to-noise              1000 level.innovation[0]   1.251      13
+StructuralModel dynamic regression     low signal-to-noise              1000 x.innovation[0]       1.544       7
+StructuralModel dynamic regression     near-zero observation variance    200 level.innovation[0]   1.084      36
+StructuralModel dynamic regression     near-zero observation variance    200 x.innovation[0]       1.162      19
+StructuralModel dynamic regression     near-zero observation variance   1000 level.innovation[0]   1.027     174
+StructuralModel dynamic regression     near-zero observation variance   1000 x.innovation[0]       1.267      12
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+StructuralModel dynamic regression     level.innovation[0]   1.027 to  1.270      11
+StructuralModel dynamic regression     x.innovation[0]       1.154 to  1.544       7
+StructuralModel dynamic regression     23.0 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+StructuralModel level                  balanced                          200 level.innovation[0]   1.052      75
+StructuralModel level                  balanced                         1000 level.innovation[0]   1.047      65
+StructuralModel level                  near-zero second variance         200 level.innovation[0]   1.052      75
+StructuralModel level                  near-zero second variance        1000 level.innovation[0]   1.047      65
+StructuralModel level                  near-zero first variance          200 level.innovation[0]   1.140      22
+StructuralModel level                  near-zero first variance         1000 level.innovation[0]   1.139      23
+StructuralModel level                  low signal-to-noise               200 level.innovation[0]   1.201      15
+StructuralModel level                  low signal-to-noise              1000 level.innovation[0]   1.152      21
+StructuralModel level                  near-zero observation variance    200 level.innovation[0]   1.016     357
+StructuralModel level                  near-zero observation variance   1000 level.innovation[0]   1.019     257
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+StructuralModel level                  level.innovation[0]   1.016 to  1.201      15
+StructuralModel level                  18.7 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+StructuralModel level and harmonics    balanced                          200 level.innovation[0]   1.058      62
+StructuralModel level and harmonics    balanced                          200 season.innovation[0]  1.674       7
+StructuralModel level and harmonics    balanced                          200 season.innovation[1]  1.859       6
+StructuralModel level and harmonics    balanced                          200 season.innovation[2]  1.497       8
+StructuralModel level and harmonics    balanced                          200 season.innovation[3]  1.507       8
+StructuralModel level and harmonics    balanced                         1000 level.innovation[0]   1.067      77
+StructuralModel level and harmonics    balanced                         1000 season.innovation[0]  2.299       5
+StructuralModel level and harmonics    balanced                         1000 season.innovation[1]  2.505       5
+StructuralModel level and harmonics    balanced                         1000 season.innovation[2]  2.173       5
+StructuralModel level and harmonics    balanced                         1000 season.innovation[3]  2.278       5
+StructuralModel level and harmonics    near-zero second variance         200 level.innovation[0]   1.040     133
+StructuralModel level and harmonics    near-zero second variance         200 season.innovation[0]  1.240      12
+StructuralModel level and harmonics    near-zero second variance         200 season.innovation[1]  1.239      15
+StructuralModel level and harmonics    near-zero second variance         200 season.innovation[2]  1.168      19
+StructuralModel level and harmonics    near-zero second variance         200 season.innovation[3]  1.241      17
+StructuralModel level and harmonics    near-zero second variance        1000 level.innovation[0]   1.072      67
+StructuralModel level and harmonics    near-zero second variance        1000 season.innovation[0]  1.549       8
+StructuralModel level and harmonics    near-zero second variance        1000 season.innovation[1]  1.303      11
+StructuralModel level and harmonics    near-zero second variance        1000 season.innovation[2]  1.549       7
+StructuralModel level and harmonics    near-zero second variance        1000 season.innovation[3]  1.447       8
+StructuralModel level and harmonics    near-zero first variance          200 level.innovation[0]   1.156      21
+StructuralModel level and harmonics    near-zero first variance          200 season.innovation[0]  1.543       7
+StructuralModel level and harmonics    near-zero first variance          200 season.innovation[1]  1.408       9
+StructuralModel level and harmonics    near-zero first variance          200 season.innovation[2]  1.363      10
+StructuralModel level and harmonics    near-zero first variance          200 season.innovation[3]  1.282      11
+StructuralModel level and harmonics    near-zero first variance         1000 level.innovation[0]   1.139      22
+StructuralModel level and harmonics    near-zero first variance         1000 season.innovation[0]  2.042       5
+StructuralModel level and harmonics    near-zero first variance         1000 season.innovation[1]  1.713       6
+StructuralModel level and harmonics    near-zero first variance         1000 season.innovation[2]  2.138       5
+StructuralModel level and harmonics    near-zero first variance         1000 season.innovation[3]  2.027       5
+StructuralModel level and harmonics    low signal-to-noise               200 level.innovation[0]   1.239      15
+StructuralModel level and harmonics    low signal-to-noise               200 season.innovation[0]  1.268      12
+StructuralModel level and harmonics    low signal-to-noise               200 season.innovation[1]  1.211      14
+StructuralModel level and harmonics    low signal-to-noise               200 season.innovation[2]  1.116      27
+StructuralModel level and harmonics    low signal-to-noise               200 season.innovation[3]  1.144      25
+StructuralModel level and harmonics    low signal-to-noise              1000 level.innovation[0]   1.191      15
+StructuralModel level and harmonics    low signal-to-noise              1000 season.innovation[0]  2.107       5
+StructuralModel level and harmonics    low signal-to-noise              1000 season.innovation[1]  1.602       7
+StructuralModel level and harmonics    low signal-to-noise              1000 season.innovation[2]  1.584       7
+StructuralModel level and harmonics    low signal-to-noise              1000 season.innovation[3]  1.794       6
+StructuralModel level and harmonics    near-zero observation variance    200 level.innovation[0]   1.024     134
+StructuralModel level and harmonics    near-zero observation variance    200 season.innovation[0]  1.396       9
+StructuralModel level and harmonics    near-zero observation variance    200 season.innovation[1]  1.499       8
+StructuralModel level and harmonics    near-zero observation variance    200 season.innovation[2]  1.736       6
+StructuralModel level and harmonics    near-zero observation variance    200 season.innovation[3]  1.571       7
+StructuralModel level and harmonics    near-zero observation variance   1000 level.innovation[0]   1.040      98
+StructuralModel level and harmonics    near-zero observation variance   1000 season.innovation[0]  2.308       5
+StructuralModel level and harmonics    near-zero observation variance   1000 season.innovation[1]  1.731       6
+StructuralModel level and harmonics    near-zero observation variance   1000 season.innovation[2]  2.296       5
+StructuralModel level and harmonics    near-zero observation variance   1000 season.innovation[3]  2.575       5
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+StructuralModel level and harmonics    level.innovation[0]   1.024 to  1.239      15
+StructuralModel level and harmonics    season.innovation[0]  1.240 to  2.308       5
+StructuralModel level and harmonics    season.innovation[1]  1.211 to  2.505       5
+StructuralModel level and harmonics    season.innovation[2]  1.116 to  2.296       5
+StructuralModel level and harmonics    season.innovation[3]  1.144 to  2.575       5
+StructuralModel level and harmonics    66.9 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+StructuralModel trend                  balanced                          200 trend.innovation[0]   1.778       6
+StructuralModel trend                  balanced                          200 trend.innovation[1]   1.128      27
+StructuralModel trend                  balanced                         1000 trend.innovation[0]   2.587       5
+StructuralModel trend                  balanced                         1000 trend.innovation[1]   1.415       9
+StructuralModel trend                  near-zero second variance         200 trend.innovation[0]   1.288      11
+StructuralModel trend                  near-zero second variance         200 trend.innovation[1]   1.123      35
+StructuralModel trend                  near-zero second variance        1000 trend.innovation[0]   1.226      14
+StructuralModel trend                  near-zero second variance        1000 trend.innovation[1]   1.210      15
+StructuralModel trend                  near-zero first variance          200 trend.innovation[0]   1.679       7
+StructuralModel trend                  near-zero first variance          200 trend.innovation[1]   1.131      25
+StructuralModel trend                  near-zero first variance         1000 trend.innovation[0]   1.639       7
+StructuralModel trend                  near-zero first variance         1000 trend.innovation[1]   1.237      13
+StructuralModel trend                  low signal-to-noise               200 trend.innovation[0]   1.596       7
+StructuralModel trend                  low signal-to-noise               200 trend.innovation[1]   1.063      44
+StructuralModel trend                  low signal-to-noise              1000 trend.innovation[0]   1.851       6
+StructuralModel trend                  low signal-to-noise              1000 trend.innovation[1]   1.381       9
+StructuralModel trend                  near-zero observation variance    200 trend.innovation[0]   1.110      31
+StructuralModel trend                  near-zero observation variance    200 trend.innovation[1]   1.152      31
+StructuralModel trend                  near-zero observation variance   1000 trend.innovation[0]   1.063      43
+StructuralModel trend                  near-zero observation variance   1000 trend.innovation[1]   1.077      48
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+StructuralModel trend                  trend.innovation[0]   1.063 to  2.587       5
+StructuralModel trend                  trend.innovation[1]   1.063 to  1.415       9
+StructuralModel trend                  46.2 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+StructuralModel trend, Student-t       balanced                          200 trend.innovation[0]   1.515       8
+StructuralModel trend, Student-t       balanced                          200 trend.innovation[1]   1.142      30
+StructuralModel trend, Student-t       balanced                         1000 trend.innovation[0]   1.872       6
+StructuralModel trend, Student-t       balanced                         1000 trend.innovation[1]   1.181      19
+StructuralModel trend, Student-t       near-zero second variance         200 trend.innovation[0]   1.204      18
+StructuralModel trend, Student-t       near-zero second variance         200 trend.innovation[1]   1.105      37
+StructuralModel trend, Student-t       near-zero second variance        1000 trend.innovation[0]   1.431       8
+StructuralModel trend, Student-t       near-zero second variance        1000 trend.innovation[1]   1.764       6
+StructuralModel trend, Student-t       near-zero first variance          200 trend.innovation[0]   1.410       9
+StructuralModel trend, Student-t       near-zero first variance          200 trend.innovation[1]   1.086      46
+StructuralModel trend, Student-t       near-zero first variance         1000 trend.innovation[0]   1.505       8
+StructuralModel trend, Student-t       near-zero first variance         1000 trend.innovation[1]   1.177      17
+StructuralModel trend, Student-t       low signal-to-noise               200 trend.innovation[0]   1.231      16
+StructuralModel trend, Student-t       low signal-to-noise               200 trend.innovation[1]   1.136      24
+StructuralModel trend, Student-t       low signal-to-noise              1000 trend.innovation[0]   1.528       8
+StructuralModel trend, Student-t       low signal-to-noise              1000 trend.innovation[1]   1.267      12
+StructuralModel trend, Student-t       near-zero observation variance    200 trend.innovation[0]   1.163      18
+StructuralModel trend, Student-t       near-zero observation variance    200 trend.innovation[1]   1.119      27
+StructuralModel trend, Student-t       near-zero observation variance   1000 trend.innovation[0]   1.052      69
+StructuralModel trend, Student-t       near-zero observation variance   1000 trend.innovation[1]   1.098      39
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+StructuralModel trend, Student-t       trend.innovation[0]   1.052 to  1.872       6
+StructuralModel trend, Student-t       trend.innovation[1]   1.086 to  1.764       6
+StructuralModel trend, Student-t       29.0 s for 30 fits
+
+rustmc 0.16.0, commit 43834f0
+chains=4 warmup=300 draws=500 lengths=(200, 1000) seeds=(0, 1, 2) (sampler seed 100 + s) priors={'level': (2.0, 0.01), 'slope': (2.0, 0.001), 'observation': (2.0, 0.1)}
+StructuralModel trend, damping 0.9     balanced                          200 trend.innovation[0]   2.184       5
+StructuralModel trend, damping 0.9     balanced                          200 trend.innovation[1]   1.444       9
+StructuralModel trend, damping 0.9     balanced                         1000 trend.innovation[0]   2.387       5
+StructuralModel trend, damping 0.9     balanced                         1000 trend.innovation[1]   1.699       7
+StructuralModel trend, damping 0.9     near-zero second variance         200 trend.innovation[0]   1.476       8
+StructuralModel trend, damping 0.9     near-zero second variance         200 trend.innovation[1]   1.082      38
+StructuralModel trend, damping 0.9     near-zero second variance        1000 trend.innovation[0]   1.846       6
+StructuralModel trend, damping 0.9     near-zero second variance        1000 trend.innovation[1]   1.882       6
+StructuralModel trend, damping 0.9     near-zero first variance          200 trend.innovation[0]   1.809       6
+StructuralModel trend, damping 0.9     near-zero first variance          200 trend.innovation[1]   1.261      14
+StructuralModel trend, damping 0.9     near-zero first variance         1000 trend.innovation[0]   1.848       6
+StructuralModel trend, damping 0.9     near-zero first variance         1000 trend.innovation[1]   1.181      15
+StructuralModel trend, damping 0.9     low signal-to-noise               200 trend.innovation[0]   1.461       9
+StructuralModel trend, damping 0.9     low signal-to-noise               200 trend.innovation[1]   1.113      26
+StructuralModel trend, damping 0.9     low signal-to-noise              1000 trend.innovation[0]   1.451       8
+StructuralModel trend, damping 0.9     low signal-to-noise              1000 trend.innovation[1]   1.290      11
+StructuralModel trend, damping 0.9     near-zero observation variance    200 trend.innovation[0]   1.179      16
+StructuralModel trend, damping 0.9     near-zero observation variance    200 trend.innovation[1]   1.271      12
+StructuralModel trend, damping 0.9     near-zero observation variance   1000 trend.innovation[0]   1.080      33
+StructuralModel trend, damping 0.9     near-zero observation variance   1000 trend.innovation[1]   1.109      28
+
+over the ten settings: range of the worst R-hat over seeds, smallest bulk ESS
+StructuralModel trend, damping 0.9     trend.innovation[0]   1.080 to  2.387       5
+StructuralModel trend, damping 0.9     trend.innovation[1]   1.082 to  1.882       6
+StructuralModel trend, damping 0.9     44.5 s for 30 fits
