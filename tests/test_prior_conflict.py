@@ -127,6 +127,9 @@ def test_slopes_effects_and_coefficients_are_checked_by_name():
     assert record["parameter"] == "coefficient[0]"
     assert "the data put coefficient[0] near" in record["message"]
     assert "coefficient_prior.mean[0]=0; set coefficient_prior.mean[0] near" in record["message"]
+    # Its arrays are copies, so an assignment to one would do nothing.
+    assert ("or raise coefficient_prior.covariance[0][0], in a new GaussianCoefficientPrior. "
+            in record["message"])
     assert conflicts(level().fit(y, **SCHEDULE, **exog(coefficient(30.0)))) == []
 
 

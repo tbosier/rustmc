@@ -112,21 +112,33 @@ def test_backtest_keeps_the_draws_of_a_model_that_reuses_its_output_array():
     assert result.summary()["absolute_error"] == result.accuracy()["mae"] == 0.
 
 
-@pytest.mark.parametrize("schedule", [
-    dict(origins=[np.int8(126)], horizon=3),
-    dict(origins=np.array([126], dtype=np.int8), horizon=np.int8(3)),
-    dict(initial=np.int8(126), horizon=np.int8(3), step=np.int8(127)),
+@pytest.mark.parametrize("schedule, origins", [
+    (dict(origins=[np.int8(126)], horizon=3), [126]),
+    (dict(origins=np.array([126], dtype=np.int8), horizon=np.int8(3)), [126]),
+    (dict(initial=np.int8(126), horizon=np.int8(3), step=np.int8(127)), [126, 253]),
 ])
-def test_backtest_schedules_in_a_small_integer_type_do_not_wrap_around(schedule):
+def test_backtest_schedules_in_a_small_integer_type_do_not_wrap_around(schedule, origins):
     # 126 + 3 is -127 in int8, which cuts the test window from the wrong end.
     class Model:
         def fit(self, y, **kwargs):
-            assert len(y) in (126, 253)
             return SimpleNamespace(forecast=lambda steps, **kw: SimpleNamespace(
                 observation_samples=np.zeros((1, 10, steps))))
 
     result = r.backtest(Model(), np.arange(257.), baseline_period=None, **schedule)
+    assert [fold.origin for fold in result.folds] == origins
     np.testing.assert_array_equal(result.folds[0].actual, [126., 127., 128.])
+
+
+@pytest.mark.parametrize("schedule", [
+    dict(origins=[np.timedelta64(2, "D")]),
+    dict(origins=[2], horizon=np.timedelta64(3, "ns")),
+    dict(initial=np.timedelta64(2, "ns")),
+    dict(initial=2, step=np.timedelta64(30, "ns")),
+])
+def test_a_length_of_time_is_not_a_number_of_backtest_steps(schedule):
+    # NumPy counts timedelta64 among its integer types.
+    with pytest.raises(TypeError, match="cannot be interpreted as an integer"):
+        r.backtest(None, np.zeros(100), **{"horizon": 1, **schedule})
 
 
 def test_summary_keeps_smallest_representable_scores_and_missing_horizons():
