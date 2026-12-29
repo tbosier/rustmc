@@ -77,7 +77,8 @@ Independent fits do not share information. For related groups, build one
   log-density terms. See [custom models](https://tbosier.github.io/rustmc/custom-models/).
 - Prior and posterior prediction, pointwise log likelihood, R-hat, effective sample
   size, Monte Carlo error, and ArviZ export.
-- Per-fit `warnings()` for R-hat, ESS, divergences, E-BFMI and tree depth, and
+- Per-fit `warnings()` for R-hat, ESS, divergences, E-BFMI, tree depth and state-space
+  series that start far from their prior, and
   `flagged()` to list the fits in a batch that fail them.
 - Exact Gaussian AR regression, Gaussian hierarchical models, and Kalman
   filtering, smoothing and state sampling for state-space models.

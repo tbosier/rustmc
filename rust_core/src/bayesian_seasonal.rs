@@ -21,7 +21,9 @@
 //! `eps[T - 1]`, drawn jointly from their filtered distribution, which the
 //! forecast needs: the first future error is `eps[T] + coefficient eps[T - 1]`.
 
-use crate::diagnostics::{fit_warnings, DiagnosticsReport, FitWarning, SamplerTelemetry};
+use crate::diagnostics::{
+    fit_warnings, DiagnosticsReport, FitWarning, InitialStateCheck, SamplerTelemetry,
+};
 use crate::forecast_common::{
     check_forecast_size, in_open_unit_interval, invalid_config, numerical, overdispersed_positive,
     overdispersed_unit_interval, path_means, path_quantiles, require_finite_observations,
@@ -33,6 +35,10 @@ use crate::forecast_common::{
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
 use crate::marginal_filter::{slice_sweep, state_stream, MarginalFilter};
+use crate::prior_conflict::{
+    check_initial_state, check_seed, conflict_warning, widened_covariance, Drawn, Precisions,
+    StateLabel, Sweeps,
+};
 use crate::seasonal_ma1::{Ma1Parameters, SeasonalMa1Filter};
 use crate::seeding::data_seed;
 use crate::state_space::LinearGaussianStateSpace;
@@ -178,6 +184,27 @@ pub struct Ma1NoiseDraw {
 pub struct SeasonalLocalLevelPosterior {
     pub period: usize,
     pub chains: Vec<Vec<SeasonalLocalLevelPosteriorDraw>>,
+    /// How far the data put the initial state from its prior, which
+    /// [`Self::warnings`] reads; `None` if that could not be computed.
+    pub initial_state: Option<InitialStateCheck>,
+}
+
+/// The initial state's coordinates and the arguments that set their priors.
+/// Seasonal state `k`, newest first, holds effect `period - k` of the cycle.
+pub(crate) fn seasonal_label(period: usize, state: usize) -> StateLabel {
+    if state == 0 {
+        StateLabel::new("initial level", "initial_level", "initial_level_variance")
+    } else {
+        let effect = period - state;
+        StateLabel {
+            caveat: ", with the effects still summing to 0,",
+            ..StateLabel::new(
+                &format!("initial seasonal effect {effect}"),
+                &format!("initial_seasonal_effects[{effect}]"),
+                "initial_seasonal_variance",
+            )
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -257,13 +284,19 @@ impl SeasonalLocalLevelPosterior {
     /// Every failed or unavailable check of this fit (see
     /// [`fit_warnings`]).
     pub fn warnings(&self) -> Vec<FitWarning> {
-        fit_warnings(
+        let mut warnings = fit_warnings(
             &self.diagnostics(),
             SamplerTelemetry::NonHamiltonian {
                 sampler: self.sampler_name(),
                 constant: &[],
             },
-        )
+        );
+        warnings.extend(conflict_warning(
+            self.initial_state.as_ref(),
+            "first observation",
+            |state| seasonal_label(self.period, state),
+        ));
+        warnings
     }
 
     pub fn forecast(
@@ -473,6 +506,124 @@ pub fn fit_bayesian_seasonal_local_level(
     observations: &[f64],
     config: &BayesianSeasonalLocalLevelConfig,
 ) -> Result<SeasonalLocalLevelPosterior, BayesianForecastError> {
+    let mut posterior = sample_posterior(observations, config)?;
+    posterior.initial_state = check_prior(observations, config);
+    Ok(posterior)
+}
+
+/// The model the check of the initial state filters, and the coordinates whose
+/// innovation variances [`drawn`] gives.
+///
+/// MA(1) noise of coefficient `c` and innovation variance `r` has the
+/// autocovariances of independent noise of variance `r (1 - |c|)^2` plus
+/// `e[t] + sign(c) e[t - 1]` with `e` of variance `r |c|`. That is two more
+/// states, `e[t]` and `e[t - 1]`, for each sign, of which one pair has
+/// variance 0. The first observation's `e[-1]` is not a state but part of its
+/// independent noise, so the pairs start at 0, or as near as a positive
+/// definite covariance allows.
+fn check_model(
+    config: &BayesianSeasonalLocalLevelConfig,
+) -> Option<(LinearGaussianStateSpace, Vec<usize>)> {
+    let d = config.period;
+    let model = LinearGaussianStateSpace::seasonal_local_level(
+        d,
+        1.0,
+        1.0,
+        1.0,
+        config.initial_level,
+        config.initial_seasonal_effects.clone(),
+        config.initial_level_variance,
+        config.initial_seasonal_variance,
+    )
+    .ok()?;
+    if matches!(config.observation_noise, ObservationNoise::Iid) {
+        return Some((model, vec![0, 1]));
+    }
+    let n = d + 4;
+    let extend = |matrix: &[f64]| {
+        let mut wide = vec![0.0; n * n];
+        for (row, wide_row) in matrix.chunks(d).zip(wide.chunks_mut(n)) {
+            wide_row[..d].copy_from_slice(row);
+        }
+        wide
+    };
+    let mut transition = extend(model.transition());
+    let mut initial = extend(model.initial_covariance());
+    for pair in [d, d + 2] {
+        transition[(pair + 1) * n + pair] = 1.0;
+        initial[pair * n + pair] = f64::MIN_POSITIVE;
+        initial[(pair + 1) * n + pair + 1] = f64::MIN_POSITIVE;
+    }
+    let model = LinearGaussianStateSpace::new(
+        n,
+        transition,
+        [model.observation(), &[1.0, 1.0, 1.0, -1.0]].concat(),
+        extend(model.process_covariance()),
+        1.0,
+        [model.initial_mean(), &[0.0; 4]].concat(),
+        initial,
+    )
+    .ok()?;
+    Some((model, vec![0, 1, d, d + 2]))
+}
+
+/// One draw in the terms of [`check_model`].
+fn drawn(draw: &SeasonalLocalLevelPosteriorDraw) -> Drawn {
+    let mut variances = vec![draw.level_variance, draw.seasonal_variance];
+    let Some(noise) = &draw.ma1 else {
+        return Drawn {
+            variances,
+            noise: draw.observation_variance,
+            precisions: Precisions::One,
+        };
+    };
+    let (size, rest) = (noise.coefficient.abs(), 1.0 - noise.coefficient.abs());
+    let shared = draw.observation_variance * size;
+    variances.extend(if noise.coefficient < 0.0 {
+        [0.0, shared]
+    } else {
+        [shared, 0.0]
+    });
+    Drawn {
+        variances,
+        noise: draw.observation_variance * rest * rest,
+        precisions: Precisions::First(rest * rest / (rest * rest + size)),
+    }
+}
+
+/// Compare the initial level and seasonal effects the data imply with their
+/// prior.
+fn check_prior(y: &[f64], config: &BayesianSeasonalLocalLevelConfig) -> Option<InitialStateCheck> {
+    let (model, inferred) = check_model(config)?;
+    let (period, n) = (config.period, model.dimension());
+    let mut widened = widened_covariance(y, &model, period);
+    // The model gives every effect one variance.
+    let widest = (1..period).map(|k| widened[k * n + k]).fold(0.0, f64::max);
+    for k in 1..period {
+        widened[k * n + k] = widest;
+    }
+    let refit = |sweeps: Sweeps| {
+        let widened = BayesianSeasonalLocalLevelConfig {
+            initial_level_variance: widened[0],
+            initial_seasonal_variance: widest,
+            num_chains: 1,
+            num_warmup: sweeps.warmup,
+            num_draws: sweeps.draws,
+            thinning: 1,
+            seed: check_seed(config.seed),
+            ..config.clone()
+        };
+        let draws = sample_posterior(y, &widened).ok()?.chains.pop()?;
+        Some(draws.iter().map(drawn).collect())
+    };
+    check_initial_state(y, &model, &widened, &inferred, period, refit)
+}
+
+/// Fit without the check of the initial state.
+fn sample_posterior(
+    observations: &[f64],
+    config: &BayesianSeasonalLocalLevelConfig,
+) -> Result<SeasonalLocalLevelPosterior, BayesianForecastError> {
     let schedule = config.validate()?;
     // Level, seasonal and observation variances.
     require_finite_observations(observations, 3, "seasonal local-level")?;
@@ -543,6 +694,7 @@ pub fn fit_bayesian_seasonal_local_level(
     Ok(SeasonalLocalLevelPosterior {
         period: config.period,
         chains,
+        initial_state: None,
     })
 }
 
@@ -683,6 +835,7 @@ fn fit_ma1(
     Ok(SeasonalLocalLevelPosterior {
         period: config.period,
         chains,
+        initial_state: None,
     })
 }
 
@@ -706,6 +859,60 @@ mod tests {
             num_draws: 40,
             thinning: 1,
             seed: 7,
+        }
+    }
+
+    /// The prior check reads MA(1) noise as more states.
+    #[test]
+    fn noise_written_as_states_has_the_likelihood_of_the_ma1_filter() {
+        let mut config = config();
+        config.observation_noise = ObservationNoise::Ma1 {
+            coefficient_prior: ShiftedBetaPrior::new(2.0, 2.0).unwrap(),
+        };
+        let y = [6.0, 4.0, f64::NAN, 7.5, 5.0, 9.0, 3.0, 4.5];
+        let (model, inferred) = check_model(&config).unwrap();
+        let mut states = MarginalFilter::new(&model, &inferred).unwrap();
+        let mut filter = SeasonalMa1Filter::new(
+            config.period,
+            config.initial_level,
+            &config.initial_seasonal_effects,
+            config.initial_level_variance,
+            config.initial_seasonal_variance,
+        );
+        // The two may differ by a constant.
+        let mut offset = None;
+        for coefficient in [0.6, -0.7, 0.0, 0.99] {
+            for innovation_variance in [0.3, 2.0] {
+                let draw = SeasonalLocalLevelPosteriorDraw {
+                    level_variance: 0.4,
+                    seasonal_variance: 0.1,
+                    observation_variance: innovation_variance,
+                    terminal_state: Vec::new(),
+                    ma1: Some(Ma1NoiseDraw {
+                        coefficient,
+                        terminal_innovation: 0.0,
+                    }),
+                };
+                let drawn = drawn(&draw);
+                let precisions: Vec<f64> = (0..y.len()).map(|t| drawn.precision(t)).collect();
+                let extended =
+                    states.log_likelihood(&y, &drawn.variances, drawn.noise, Some(&precisions));
+                let direct = filter.log_likelihood(
+                    &y,
+                    Ma1Parameters {
+                        level_variance: 0.4,
+                        seasonal_variance: 0.1,
+                        innovation_variance,
+                        coefficient,
+                    },
+                );
+                let difference = extended - direct;
+                let first = *offset.get_or_insert(difference);
+                assert!(
+                    (difference - first).abs() < 1e-9,
+                    "{coefficient} {innovation_variance}: {difference} against {first}"
+                );
+            }
         }
     }
 
@@ -1112,6 +1319,7 @@ mod tests {
         let posterior = SeasonalLocalLevelPosterior {
             period: 4,
             chains: vec![vec![draw; 50_000]; 4],
+            initial_state: None,
         };
         let forecast = posterior.forecast(3, 11).unwrap();
         let errors = (0..3)

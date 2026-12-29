@@ -76,6 +76,7 @@ mod tests {
                             .collect()
                     })
                     .collect(),
+                initial_state: None,
             };
             let samples: Vec<Vec<Vec<f64>>> = posterior
                 .chains

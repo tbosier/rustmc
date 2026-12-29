@@ -147,9 +147,33 @@ versioning while the public API is stabilized.
 - Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
   `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
   artifact, whose count forecasts need exposure).
+- Rust only: struct literals of `StructuralPosterior`, `LocalLevelPosterior`,
+  `LocalLinearTrendPosterior`, `SeasonalLocalLevelPosterior`, `RegressionPosterior` or
+  `HurdleLogNormalPosterior` need the new `initial_state` field (`None` if there is no
+  result), and a `match` on `WarningCode` needs an arm for the new `PriorConflict`.
 
 ### Added
 
+- `warnings()` has a new code, `prior_conflict`, for a series that starts far outside the
+  prior of the model's initial state. The defaults are a mean of 0 and a variance of 100,
+  so a series near 200 is 20 prior standard deviations from its start. A large process
+  variance explains such a jump best, but chains can all stay at a small one, with an
+  R-hat of 1.00 and nothing else flagged: that was 11 of 100 seeds on 20 points near 200.
+  The message gives the distance and what to set. It covers `BayesianLocalLevel`,
+  `BayesianLocalLinearTrend`, `BayesianSeasonalLocalLevel`, their `exog` versions,
+  `BayesianHurdleLogNormal` and `StructuralModel`. In simulations from each model's own
+  prior it raised a false alarm on at most 0.15% of series. It can miss a start 5 prior
+  standard deviations away in a short series or under a narrow prior. Draws and forecasts
+  do not change. Consequences:
+  - A fit that fails the check has a `"fail"` record, so `flagged()` lists its cell.
+    `ignore=["prior_conflict"]` leaves the code out.
+  - The check refits the model briefly. It took 2 to 5% of a default fit's CPU time in
+    our runs, up to 10% for fits of under 0.05 s, and 10 to 42% when it had to look
+    twice. Fits with few draws pay a larger share.
+  - A `StructuralFit` saves the result. One saved by an earlier version reports the check
+    as `"unavailable"`.
+  See "Initial state far from the data" in `docs/reference.md`. The reconciliation example
+  and guide had the problem and now set `initial_mean`.
 - `BayesianSeasonalLocalLevel(observation_noise="ma1")` fits MA(1) observation errors,
   `e[t] = eps[t] + theta * eps[t-1]`, with a prior on `theta` from the new
   `ShiftedBetaPrior(alpha, beta)` (default `ShiftedBetaPrior(2.0, 2.0)`, density

@@ -17,7 +17,9 @@
 //! Independent chains execute on the active Rayon pool (or its global pool),
 //! while indexed collection preserves deterministic chain ordering.
 
-use crate::diagnostics::DiagnosticsReport;
+use crate::diagnostics::{
+    fit_warnings, DiagnosticsReport, FitWarning, InitialStateCheck, SamplerTelemetry,
+};
 use crate::forecast_common::{
     check_forecast_size, overdispersed_positive, require_finite_observations, run_gibbs_chains,
     simulate_draws, split_paths, standard_normal, validate_positive_variance, DrawValues,
@@ -31,7 +33,12 @@ pub use crate::forecast_common::{
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
 use crate::marginal_filter::{slice_sweep, state_stream};
+use crate::prior_conflict::{
+    check_initial_state, check_seed, conflict_warning, widened_covariance, Drawn, Precisions,
+    StateLabel, Sweeps,
+};
 use crate::seeding::data_seed;
+use crate::state_space::LinearGaussianStateSpace;
 use rand_chacha::ChaCha8Rng;
 
 #[derive(Debug, Clone)]
@@ -94,6 +101,9 @@ impl DrawValues for LocalLevelPosteriorDraw {
 pub struct LocalLevelPosterior {
     /// Joint posterior samples indexed as `[chain][draw]`.
     pub chains: Vec<Vec<LocalLevelPosteriorDraw>>,
+    /// How far the data put the initial state from its prior, which
+    /// [`Self::warnings`] reads; `None` if that could not be computed.
+    pub initial_state: Option<InitialStateCheck>,
 }
 
 impl LocalLevelPosterior {
@@ -111,6 +121,25 @@ impl LocalLevelPosterior {
             })
             .collect::<Vec<_>>();
         parameter_diagnostics(&samples, &names)
+    }
+
+    /// Every failed or unavailable check of this fit (see
+    /// [`fit_warnings`]).
+    pub fn warnings(&self) -> Vec<FitWarning> {
+        let mut warnings = fit_warnings(
+            &self.diagnostics(),
+            SamplerTelemetry::NonHamiltonian {
+                sampler: SAMPLER_NAME,
+                constant: &[],
+            },
+        );
+        let label = |_| StateLabel::new("initial level", "initial_mean", "initial_variance");
+        warnings.extend(conflict_warning(
+            self.initial_state.as_ref(),
+            "first observation",
+            label,
+        ));
+        warnings
     }
 
     /// Draw future observations, pairing each posterior draw with one path.
@@ -181,6 +210,43 @@ pub fn fit_bayesian_local_level(
     observations: &[f64],
     config: &BayesianLocalLevelConfig,
 ) -> Result<LocalLevelPosterior, BayesianForecastError> {
+    let chains = sample_chains(observations, config)?;
+    Ok(LocalLevelPosterior {
+        chains,
+        initial_state: check_prior(observations, config),
+    })
+}
+
+/// Compare the initial level the data imply with its prior.
+fn check_prior(y: &[f64], config: &BayesianLocalLevelConfig) -> Option<InitialStateCheck> {
+    let (mean, variance) = (config.initial_mean, config.initial_variance);
+    let model = LinearGaussianStateSpace::local_level(1.0, 1.0, mean, variance).ok()?;
+    let widened = widened_covariance(y, &model, 1);
+    let refit = |sweeps: Sweeps| {
+        let widened = BayesianLocalLevelConfig {
+            initial_variance: widened[0],
+            num_chains: 1,
+            num_warmup: sweeps.warmup,
+            num_draws: sweeps.draws,
+            thinning: 1,
+            seed: check_seed(config.seed),
+            ..config.clone()
+        };
+        let draws = sample_chains(y, &widened).ok()?.pop()?.into_iter();
+        let drawn = draws.map(|draw| Drawn {
+            variances: vec![draw.process_variance],
+            noise: draw.observation_variance,
+            precisions: Precisions::One,
+        });
+        Some(drawn.collect())
+    };
+    check_initial_state(y, &model, &widened, &[0], 1, refit)
+}
+
+fn sample_chains(
+    observations: &[f64],
+    config: &BayesianLocalLevelConfig,
+) -> Result<Vec<Vec<LocalLevelPosteriorDraw>>, BayesianForecastError> {
     let schedule = config.validate()?;
     require_finite_observations(observations, 2, "local-level")?;
     // Three values per draw. The filter keeps only its current moments.
@@ -191,7 +257,7 @@ pub fn fit_bayesian_local_level(
     ];
     let slice_priors = priors.map(|prior| Some(prior.into()));
 
-    let chains = run_gibbs_chains(
+    run_gibbs_chains(
         &schedule,
         data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
@@ -227,9 +293,7 @@ pub fn fit_bayesian_local_level(
                 terminal_level: marginal(variances).sample_terminal(&mut state_rng)?,
             }))
         },
-    )?;
-
-    Ok(LocalLevelPosterior { chains })
+    )
 }
 
 /// One forward-filtering pass of the local-level Kalman recursion.

@@ -56,6 +56,7 @@ _WarningCode = Literal[
     "e_bfmi",
     "tree_depth_saturation",
     "known_limitation",
+    "prior_conflict",
 ]
 _FitWarning = TypedDict(
     "_FitWarning",

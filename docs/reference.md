@@ -1177,6 +1177,7 @@ list means every check ran and passed.
 | `e_bfmi` | a chain's E-BFMI is below 0.3 | Betancourt (2016); 0.3 is where Stan and ArviZ warn |
 | `tree_depth_saturation` | any draw transition's NUTS tree reached `max_tree_depth` (more than 0) | Stan's tree-depth check |
 | `known_limitation` | a sampler with a documented problem that its diagnostics may not show; no current sampler reports it (see [state-variance mixing](#state-variance-mixing)) | none |
+| `prior_conflict` | the data put a state-space model's initial state more than 4 standard deviations from where its prior says (see [initial state far from the data](#initial-state-far-from-the-data)) | a standard normal is that far out with probability 6e-5; false alarms on series drawn from the prior were 0.15% or fewer in every setting we ran |
 
 A parameter whose draws are finite but do not vary has no R-hat or ESS. A model
 declares the quantities it can hold constant: a `StructuralModel` variance set with
@@ -1199,6 +1200,9 @@ each of the three once with status `"unavailable"`, and static HMC fits report
 tree-depth saturation that way. A fit restored from an artifact older than version 3
 has no energies or tree-depth limit and reports those two checks as unavailable.
 Unavailable is never a pass.
+
+The state-space models also compare the initial state with its prior, which is
+`prior_conflict`: see [initial state far from the data](#initial-state-far-from-the-data).
 
 E-BFMI is computed per chain over the draw transitions as the ratio ArviZ's `bfmi`
 computes: the sum of squared differences of successive energies over the sum of
@@ -1247,6 +1251,81 @@ folding, and localization: an improved R-hat for assessing convergence of MCMC",
 *Bayesian Analysis* 16(2). Betancourt (2016), "Diagnosing suboptimal cotangent
 disintegrations in Hamiltonian Monte Carlo", arXiv:1604.00695.
 
+
+### Initial state far from the data
+
+A state-space model starts from a prior on its first level. `BayesianLocalLevel`,
+`BayesianLocalLinearTrend` and `BayesianSeasonalLocalLevel` default to a mean of 0 and a
+variance of 100. A series near 200 is then 20 prior standard deviations from its start.
+The model has two ways to explain that: an initial level the prior all but rules out, or
+a process variance large enough to jump there in one step.
+
+We fitted 20 points alternating between 200 and 201 with `InverseGamma(3, 1)` priors and
+those defaults, at 100 seeds. Almost all of the exact posterior has the large variance,
+with a mean of 1,446. At 11 seeds all four chains stayed at small variances, with a mean
+near 0.3, and nothing else was flagged. At the other 89 at least one chain found the large
+variance, and R-hat or ESS failed. `prior_conflict` failed at all 100, with this message:
+
+> the first observation is 200, and the data put the initial level near 200, 20 prior
+> standard deviations from initial_mean=0; set initial_mean near 200 or raise
+> initial_variance.
+
+Do what it says unless you do mean a prior that far from the data. The forecast then
+changes, because the variances do. On 100 simulated series of 20 points near 1,000, the
+default `initial_mean` of `BayesianLocalLevel` gave 90% intervals of the next four values
+that averaged 1,983 wide. With `initial_mean` at the first observation they averaged 4.8
+and covered 89%.
+
+The check covers `BayesianLocalLevel`, `BayesianLocalLinearTrend` and
+`BayesianSeasonalLocalLevel`, with or without `exog`, `BayesianHurdleLogNormal`, on the
+log scale of its positive amounts, and `StructuralModel`. It looks at every initial state
+(level, slope, seasonal effects, each component's states) and at regression coefficients,
+and the record's `parameter` names the one furthest out. It works in three steps:
+
+1. It refits the model for one chain of 100 iterations with the initial variances raised
+   until the prior covers the data. The jump is then no reason for a large process
+   variance.
+2. At each draw of those variances it computes how far the data move each initial state
+   from its prior mean under the model as you set it, divided by the standard deviation
+   of that move over series the model generates. At the variances that generated the
+   data, that is a standard normal.
+3. It averages the two-sided tail probability over the draws. `value` is the standard
+   normal quantile of the average. If it is above 4, a second refit of 500 iterations
+   decides.
+
+The refits use their own random numbers, so the fit's draws are the same with or without
+them. They took 2 to 5% of a default fit's CPU time in our runs, up to 10% for fits of
+under 0.05 s, and 10 to 42% when the second one ran.
+
+`benchmarks/prior_conflict.py` measured the error rates of the check on ten models, at 6
+and 40 observations.
+
+- False alarms: of 2,000 series per setting drawn from the model's own prior, with three
+  choices of variance prior, between 0 and 3 were flagged (0.15%). Hurdle series began
+  with a positive amount and had later ones with probability 0.6.
+- Detections: we started 200 series per setting 5, 10 or 20 prior standard deviations
+  from `initial_mean`, with each variance at its prior mode. With 40 observations and an
+  initial variance of 100, at least 99.5% were flagged in every setting. With 6
+  observations and `InverseGamma(3, 1)` variances, all were. With 6 observations and
+  `InverseGamma(0.5, 0.5)`, which allows huge variances, structural models were flagged 0
+  to 1% of the time at 5 standard deviations, 54 to 57% at 10 and 86 to 88% at 20. The
+  other models were flagged at least 70% of the time at 5 and 96% at 10.
+- With an initial variance of 1, the hurdle's default, 5 standard deviations is not far
+  next to the noise, and only 0 to 54% were flagged. At 10 and 20 it was 100% for
+  `InverseGamma(3, 1)`.
+- The initial state of a structural model's autoregression, with coefficient 0.6 and
+  initial variance 1, was flagged in at most 3% of series, even at 20 standard
+  deviations. Its effect fades within a few observations, and the model's other states
+  can explain them.
+
+The other forecasting models do not have the check and never report the code. The scales
+of a dynamic GLM are fixed, so none can grow to explain a jump, and
+`BayesianAutoRegression` has no initial state to set.
+
+A `StructuralFit` saves the result but no observations, so a loaded fit reports the same
+record as the original except that its message leaves out the first observation. One saved
+by an earlier version has no result to load and reports `prior_conflict` as
+`"unavailable"`. Refit the model to have it checked.
 
 ### State-variance mixing
 
@@ -1305,12 +1384,8 @@ repeat two others.
 R-hat compares chains, so it cannot show a region that no chain visits. Two cases are
 known:
 
-- An initial state far from the data. We fitted 20 points alternating between 200 and
-  201 with `InverseGamma(3, 1)` priors and the default `initial_mean=0` and
-  `initial_variance=100`. Almost all of the exact posterior has a process variance large
-  enough to jump from 0 to 200, with a mean of 1,446. Every chain instead stayed at small
-  variances, with a mean of 0.27 and an R-hat of 1.00. Set the initial mean to about the
-  first observation, or raise the initial variance to cover it.
+- An initial state far from the data. The `prior_conflict` warning reports it: see
+  [initial state far from the data](#initial-state-far-from-the-data).
 - Two components that explain the same variation, such as an autoregression with a
   coefficient near 0 beside the observation noise, with priors far below the data's scale.
   A chain stays at one way of dividing the variation. R-hat shows it unless all chains

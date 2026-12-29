@@ -14,6 +14,8 @@ pub use warnings::{
     ESS_THRESHOLD, E_BFMI_THRESHOLD, R_HAT_THRESHOLD,
 };
 
+pub use crate::prior_conflict::{InitialStateCheck, PRIOR_CONFLICT_THRESHOLD};
+
 /// The fewest retained draws per chain for which R-hat, bulk/tail ESS and the
 /// MCSE are reported, for every engine. Defined next to the forecasting
 /// samplers' diagnostics, which is a crate-private module.

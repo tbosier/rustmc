@@ -205,6 +205,9 @@ impl ForecastFit for PyBayesianLocalLevelFit {
     fn report(&self) -> DiagnosticsReport {
         self.posterior.diagnostics()
     }
+    fn warnings(&self) -> Vec<rustmc_core::diagnostics::FitWarning> {
+        self.posterior.warnings()
+    }
     fn shape(&self) -> (usize, usize) {
         chain_shape(&self.posterior.chains)
     }

@@ -200,13 +200,15 @@ base forecast for every node. Give each cell the node's name as its ID:
 
 ```python
 prior = rmc.InverseGammaPrior(3.0, 1.0)
-model = rmc.BayesianLocalLevel(process_variance_prior=prior,
-                               observation_variance_prior=prior)
 small = rmc.Hierarchy.from_labels([("north",), ("south",)])
 history = 50 + np.cumsum(rng.normal(0, 1, (40, 2)), axis=0)
 series = history @ small.summing_matrix.T                # (time, node): total, north, south
-batch = model.fit_batch(list(series.T), ids=small.node_names,
-                        chains=2, draws=200, warmup=200, seed=1)
+# Each node starts at its own level, far from the default initial_mean of 0.
+models = [rmc.BayesianLocalLevel(process_variance_prior=prior,
+                                 observation_variance_prior=prior,
+                                 initial_mean=node[0]) for node in series.T]
+batch = models[0].fit_batch(list(series.T), ids=small.node_names, models=models,
+                            chains=2, draws=200, warmup=200, seed=1)
 forecast = batch.forecast(4, seed=2)
 coherent = rmc.reconcile(forecast, small, method="ols")
 print(coherent.observation_mean[:, 0])

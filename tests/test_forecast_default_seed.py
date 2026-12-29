@@ -227,7 +227,8 @@ def test_structural_artifacts_record_the_seed_and_old_ones_keep_the_old_default(
     np.testing.assert_array_equal(draws(restored.forecast(STEPS)), draws(fit.forecast(STEPS)))
     # A version 1 artifact, written before the seed was recorded, forecasts
     # without a seed with 43, the 0.16.0 default.
-    del artifact["posterior"]["seed"], artifact["posterior"]["states_integrated_out"]
+    for field in ("seed", "states_integrated_out", "initial_state"):
+        del artifact["posterior"][field]
     artifact["version"] = 1
     old = mc.StructuralFit.from_json(json.dumps(artifact))
     assert old.default_forecast_seed == 43
