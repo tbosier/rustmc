@@ -593,9 +593,10 @@ impl CompoundResult {
 
     /// The draws as a [`SampleResult`], for code that consumes one.
     ///
-    /// `samples`, `param_names`, `divergences` (per chain, summed over
-    /// kernels) and `accept_rates` ([`Self::accept_rates`]) carry over, so
-    /// its `diagnostics`, `mean` and `std` equal this result's.
+    /// `samples`, `param_names` and `accept_rates` ([`Self::accept_rates`])
+    /// carry over, and `divergences` holds, per chain, the draw sweeps in
+    /// which any kernel diverged, so its `diagnostics`, `mean` and `std`
+    /// equal this result's.
     ///
     /// A `SampleResult` describes one kernel, so its `transitions` are a
     /// summary when there is more than one block:
