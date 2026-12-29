@@ -323,7 +323,6 @@ versioning while the public API is stabilized.
   that float64 would round raise. Before, they were converted. So were the elements of a
   `range`, a `memoryview`, a DataFrame or a Series inside a list that also holds floats:
   a boolean DataFrame beside a float one in a dynamic GLM's `exog` now raises.
-  `range` or a `memoryview` inside a list that also holds floats.
 - A `StructuralFit` artifact stores its numbers of chains and draws, and `from_json()`
   refuses one that holds different numbers. Before, an artifact with one of its chains
   deleted loaded without an error and forecast from the chains that were left. The counts
