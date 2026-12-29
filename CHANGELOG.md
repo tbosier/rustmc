@@ -523,8 +523,8 @@ versioning while the public API is stabilized.
   term (167 of 200 at 1000 draws, so the test uses 4000, where it was 200 of 200 with
   smallest error 7.4 MCSE). R-hat and bulk ESS show neither.
 A forecast made without a seed now derives its seed from the fit's own seed. Before,
-every forecasting fit defaulted to `seed=43`, so two fits of one model drew the same
-forecast noise unless the caller passed a seed.
+every forecast defaulted to `seed=43`, so two fits of one model drew the same forecast
+noise unless the caller passed a seed.
 
 ### Breaking changes
 
