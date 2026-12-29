@@ -149,13 +149,36 @@ impl ModelFit {
         inputs: Option<DataInputs>,
         sizes: Option<HashMap<String, usize>>,
     ) -> ModelResult<Graph> {
+        self.prediction_graph_for_samples(None, inputs, sizes)
+    }
+
+    /// [`Self::prediction_graph`] for a [`Self::posterior_predictive`] call
+    /// with the same `n_samples`: only the draws it uses count toward the
+    /// size limit.
+    pub fn prediction_graph_for_samples(
+        &self,
+        n_samples: Option<usize>,
+        inputs: Option<DataInputs>,
+        sizes: Option<HashMap<String, usize>>,
+    ) -> ModelResult<Graph> {
         let graph = self.graph();
         if let Some(sizes) = &sizes {
-            // Every prediction holds one value per posterior draw and
+            // Every prediction holds one value per posterior draw used and
             // observation, so refuse a size that could never be simulated
             // before its placeholder response is allocated.
+            let total = self.total_draws();
+            let draws = n_samples.unwrap_or(total).min(total).max(1);
             for &size in sizes.values() {
-                check_draw_values("prediction", self.total_draws().max(1), &[size])?;
+                check_draw_values("prediction", draws, &[size])?;
+            }
+            if n_samples.is_some() {
+                // For few draws that leaves room for large placeholders, one
+                // per likelihood, so count the likelihoods together here too.
+                let responses = graph.schema.observations.iter();
+                let per_draw: Vec<usize> = responses
+                    .filter_map(|slot| sizes.get(&slot.dim).copied())
+                    .collect();
+                check_draw_values("prediction", draws, &per_draw)?;
             }
         }
         if inputs.is_none() && sizes.is_none() {

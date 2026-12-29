@@ -165,6 +165,7 @@ impl SamplerConfig {
         validate_target_accept(self.target_accept)?;
         validate_max_tree_depth(self.max_tree_depth)?;
         validate_leapfrog_steps(self.num_leapfrog_steps)?;
+        check_thread_count(self.num_threads)?;
         // Every iteration keeps a transition record; refuse a run whose
         // records alone could not be allocated before any chain starts.
         check_request_size(
@@ -580,11 +581,29 @@ impl SampleResult {
     }
 }
 
+/// The most worker threads a call may ask for.
+///
+/// It is above the core count of any one machine this is likely to run on. A
+/// pool of this size takes seconds to start, and the time grows faster than the
+/// count, so that a request for a million did not return.
+pub const MAX_THREADS: usize = 4096;
+
+/// Refuse a pool of more than [`MAX_THREADS`] workers.
+pub(crate) fn check_thread_count(threads: usize) -> Result<(), String> {
+    if threads > MAX_THREADS {
+        return Err(format!(
+            "{threads} threads is above the safety limit of {MAX_THREADS}"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn with_thread_pool<T, F>(num_threads: usize, f: F) -> Result<T, String>
 where
     F: FnOnce() -> T + Send,
     T: Send,
 {
+    check_thread_count(num_threads)?;
     if num_threads > 0 {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(num_threads)
@@ -1133,6 +1152,7 @@ pub fn sample_batch_cells(
 ) -> Result<Vec<Result<SampleResult, String>>, String> {
     use crate::forecast_batch::{execute_batch, execute_batch_fail_fast, BatchError};
     config.validate()?;
+    check_thread_count(options.threads)?;
     let progress_state = config.show_progress.then(|| {
         Arc::new(ProgressState::new(
             cells.len() * config.num_chains,

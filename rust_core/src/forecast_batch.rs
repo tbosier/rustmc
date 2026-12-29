@@ -3,6 +3,7 @@
 //! The forecasting batches and the generic-model batch
 //! (`sampler::sample_batch_cells`) both run their cells through these
 //! executors.
+use crate::sampler::check_thread_count;
 use rayon::prelude::*;
 use std::collections::HashSet;
 
@@ -35,6 +36,7 @@ fn batch_pool<T>(
     if threads == 0 || chunk_size == 0 {
         return Err("threads and chunk_size must be positive".into());
     }
+    check_thread_count(threads)?;
     let mut ids = HashSet::with_capacity(cells.len());
     if cells.iter().any(|(id, _)| !ids.insert(id)) {
         return Err("cell IDs must be unique".into());
