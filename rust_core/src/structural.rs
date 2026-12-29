@@ -1,14 +1,20 @@
-//! Composable structural models with exact Gaussian FFBS and conjugate variance
-//! updates. Student-t observations use Gamma precision mixtures with fixed df.
-//! Initial state priors are independent of innovation variances; x[-1] is included
-//! in every state draw so every transition contributes to the variance update.
+//! Composable structural models. Each inferred variance is updated by one slice
+//! step on its conditional given the others, with every state integrated out by a
+//! Kalman filter (see `marginal_filter`). A harmonic whose two variances are both
+//! inferred takes one more, on how their sum splits between them. Student-t observations use Gamma
+//! precision mixtures with fixed df, drawn given a state path from FFBS.
+//! Initial state priors are independent of innovation variances.
 use crate::forecast_common::{
-    checked_value_count, dot, overdispersed_positive, require_finite_observations,
-    run_gibbs_chains, simulate_draws, standard_normal, GibbsSchedule, InverseGammaPrior,
-    MAX_MATERIALIZED_VALUES, STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
+    checked_value_count, dot, forecast_seed, overdispersed_positive, require_finite_observations,
+    run_gibbs_chains, sample_inverse_gamma, simulate_draws_from, standard_normal, DrawValues,
+    GibbsSchedule, InverseGammaPrior, MAX_MATERIALIZED_VALUES,
+    STRUCTURAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     STRUCTURAL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN, STRUCTURAL_PRIOR_SEED_DOMAIN,
 };
-use crate::seeding::chain_seed;
+use crate::marginal_filter::{
+    slice_split, slice_sweep, state_stream, MarginalFilter, VariancePrior,
+};
+use crate::seeding::{chain_seed, data_seed};
 use crate::state_space::{LinearGaussianStateSpace, StateSpaceError};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -54,15 +60,19 @@ impl VarianceParameter {
             Self::InverseGamma { .. } => overdispersed_positive(self.initial(), rng),
         }
     }
-    /// The fixed value, or a draw from the conjugate conditional given `n`
-    /// residuals with sum of squares `ss` (`n = 0` draws from the prior).
-    fn sample<R: Rng + ?Sized>(&self, n: usize, ss: f64, rng: &mut R) -> Result<f64> {
+    /// The fixed value, or a draw from the prior.
+    fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> Result<f64> {
         match *self {
             Self::Fixed(v) => Ok(v),
-            // The enum keeps its own serde shape; the update is the shared one.
-            Self::InverseGamma { shape, scale } => {
-                Ok(InverseGammaPrior { shape, scale }.conditional_draw(n, ss, rng)?)
-            }
+            Self::InverseGamma { shape, scale } => Ok(sample_inverse_gamma(shape, scale, rng)?),
+        }
+    }
+    /// The prior a slice step updates this variance under, or `None` when it
+    /// is fixed.
+    fn slice_prior(&self) -> Option<VariancePrior> {
+        match *self {
+            Self::Fixed(_) => None,
+            Self::InverseGamma { shape, scale } => Some(InverseGammaPrior { shape, scale }.into()),
         }
     }
 }
@@ -273,6 +283,17 @@ pub struct StructuralDraw {
     pub terminal_state: Vec<f64>,
     pub states: Option<Vec<Vec<f64>>>,
 }
+
+impl DrawValues for StructuralDraw {
+    fn values(&self) -> Vec<f64> {
+        [
+            &self.variances[..],
+            &[self.observation_variance],
+            &self.terminal_state,
+        ]
+        .concat()
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructuralPosterior {
@@ -290,6 +311,12 @@ pub struct StructuralPosterior {
         skip_serializing_if = "Option::is_none"
     )]
     pub seed: Option<u64>,
+    /// Whether the variances were drawn with the states integrated out, as
+    /// [`fit`] draws them. False for a posterior saved by an earlier version,
+    /// which drew them given sampled states and mixed slowly, and whose
+    /// artifact does not have this field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub states_integrated_out: bool,
 }
 /// A stored seed or count is an integer when present. Without this,
 /// `"seed": null` would read as an absent seed and pass as a version 1
@@ -473,9 +500,9 @@ impl StructuralConfig {
             let q = self
                 .priors()
                 .iter()
-                .map(|p| p.sample(0, 0.0, &mut rng))
+                .map(|p| p.sample(&mut rng))
                 .collect::<Result<Vec<_>>>()?;
-            let r = self.observation_variance.sample(0, 0.0, &mut rng)?;
+            let r = self.observation_variance.sample(&mut rng)?;
             // The initial state distribution does not depend on the variances.
             let state = template.simulate_initial(&mut rng)?;
             chain.push(StructuralDraw {
@@ -490,12 +517,13 @@ impl StructuralConfig {
             chains: vec![chain],
             training_rows: vec![],
             seed: None,
+            states_integrated_out: true,
         }
-        // `forecast` re-keys whatever it is given through FORECAST_SEED_DOMAIN,
+        // `simulate` keys whatever it is given through FORECAST_SEED_DOMAIN,
         // so handing it the prior-predictive key rather than the caller's own
         // separates these paths from both the prior draws above and a posterior
         // forecast made with the same caller seed.
-        .forecast(steps, design, prior_seed)
+        .simulate(steps, design, prior_seed)
     }
 }
 /// Overwrite a [`StructuralConfig::template`]'s diagonal innovation variances
@@ -516,13 +544,13 @@ pub fn fit(
     // No infinite observations, and one finite observation per inferred
     // (inverse-gamma) variance, and at least one even when every variance is
     // fixed.
-    let inferred = config
+    let inferred_count = config
         .priors()
         .into_iter()
         .chain(std::iter::once(&config.observation_variance))
         .filter(|prior| matches!(prior, VarianceParameter::InverseGamma { .. }))
         .count();
-    let observed = require_finite_observations(y, inferred, "structural")?;
+    require_finite_observations(y, inferred_count, "structural")?;
     let schedule = GibbsSchedule::new(
         sampling.chains,
         sampling.warmup,
@@ -530,10 +558,21 @@ pub fn fit(
         sampling.thinning,
     )?;
     let d = config.dimension();
-    allocation(
-        "structural FFBS working state",
-        &[sampling.chains, y.len() + 1, d, d, 6],
-    )?;
+    // Student-t precisions are drawn given the states, and stored states are
+    // drawn as whole paths; otherwise only the filter's current moments and
+    // the observation rows are held.
+    let needs_paths = config.student_df.is_some() || sampling.store_states;
+    if needs_paths {
+        allocation(
+            "structural FFBS working state",
+            &[sampling.chains, y.len() + 1, d, d, 6],
+        )?;
+    } else {
+        allocation(
+            "structural filter working state",
+            &[sampling.chains, y.len() + 4 * d, d],
+        )?;
+    }
     allocation(
         "structural posterior",
         &[
@@ -548,60 +587,104 @@ pub fn fit(
         ],
     )?;
     let rows = config.observation_rows(y.len(), design)?;
+    let precisions = if config.student_df.is_some() {
+        y.len()
+    } else {
+        0
+    };
     let template = config.template()?.with_observation_rows(rows.clone())?;
-    let priors = config.priors();
+    let specifications = config.priors();
+    let inferred: Vec<usize> = (0..d)
+        .filter(|&i| specifications[i].slice_prior().is_some())
+        .collect();
+    // The inferred innovation variances, then the observation variance, which
+    // is left alone when it is fixed.
+    let priors: Vec<Option<VariancePrior>> = inferred
+        .iter()
+        .map(|&i| specifications[i].slice_prior())
+        .chain(std::iter::once(config.observation_variance.slice_prior()))
+        .collect();
+    // The two coordinates of a harmonic, where both variances are inferred.
+    let transition = template.transition();
+    let pairs: Vec<_> = (1..inferred.len())
+        .filter_map(|k| {
+            let (i, j) = (inferred[k - 1], inferred[k]);
+            let turn = transition[i * d + j];
+            let (Some(first), Some(second)) = (priors[k - 1], priors[k]) else {
+                return None;
+            };
+            (turn != 0.0 && transition[j * d + i] == -turn)
+                .then_some(((k - 1, k), (first.prior, second.prior)))
+        })
+        .collect();
+    let filter = MarginalFilter::new(&template, &inferred)?;
     let chains = run_gibbs_chains(
         &schedule,
-        sampling.seed,
+        data_seed(sampling.seed, y.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
+            let mut variances: Vec<f64> = inferred
+                .iter()
+                .map(|&i| specifications[i].start(rng))
+                .collect();
+            variances.push(config.observation_variance.start(rng));
             Ok::<_, StateSpaceError>(ChainState {
-                model: template.clone(),
-                q: priors.iter().map(|p| p.start(rng)).collect(),
-                r: config.observation_variance.start(rng),
-                lambda: vec![1.0; y.len()],
+                model: needs_paths.then(|| template.clone()),
+                filter: filter.clone(),
+                variances,
+                lambda: vec![1.0; precisions],
             })
         },
         |ChainState {
              model,
-             q,
-             r,
+             filter,
+             variances,
              lambda,
          },
          rng,
          retain| {
-            with_variances(model, q, *r);
+            // Every variance given the others, with the states integrated out
+            // (and, for Student-t observations, given the precisions).
+            let mut log_likelihood = |variances: &[f64]| {
+                let (innovations, noise) = variances.split_at(inferred.len());
+                let precisions = config.student_df.map(|_| lambda.as_slice());
+                filter.log_likelihood(y, innovations, noise[0], precisions)
+            };
+            slice_sweep(variances, &priors, &mut log_likelihood, rng)?;
+            for &(pair, pair_priors) in &pairs {
+                slice_split(variances, pair, pair_priors, &mut log_likelihood, rng)?;
+            }
+            let mut state_rng = state_stream(rng);
+            if !retain && config.student_df.is_none() {
+                return Ok(None);
+            }
+            let r = variances[inferred.len()];
+            let mut q: Vec<f64> = specifications.iter().map(|v| v.initial()).collect();
+            for (&i, &variance) in inferred.iter().zip(variances.iter()) {
+                q[i] = variance;
+            }
+            let Some(model) = model else {
+                // Leaves the filter at its terminal distribution.
+                log_likelihood(variances);
+                return Ok(Some(StructuralDraw {
+                    variances: q,
+                    observation_variance: r,
+                    terminal_state: filter.sample_terminal(&mut state_rng)?,
+                    states: None,
+                }));
+            };
+            with_variances(model, &q, r);
             if config.student_df.is_some() {
-                model.set_observation_variances(lambda.iter().map(|l| *r / l).collect())?;
+                model.set_observation_variances(lambda.iter().map(|l| r / l).collect())?;
             }
-            let states = model.sample_states_ffbs(y, rng)?;
-            for i in 0..d {
-                if matches!(priors[i], VarianceParameter::Fixed(_)) {
-                    continue;
-                }
-                let ss = states
-                    .windows(2)
-                    .map(|w| {
-                        let e = w[1][i] - dot(&model.transition()[i * d..(i + 1) * d], &w[0]);
-                        e * e
-                    })
-                    .sum();
-                q[i] = priors[i].sample(y.len(), ss, rng)?;
-            }
-            let ss = y
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| v.is_finite())
-                .map(|(t, v)| lambda[t] * (v - dot(&rows[t], &states[t + 1])).powi(2))
-                .sum();
-            *r = config.observation_variance.sample(observed, ss, rng)?;
+            let states = model.sample_states_ffbs(y, &mut state_rng)?;
             if let Some(df) = config.student_df {
                 for (t, v) in y.iter().enumerate() {
                     if v.is_finite() {
                         let e = v - dot(&rows[t], &states[t + 1]);
-                        lambda[t] = Gamma::new((df + 1.0) / 2.0, 2.0 / (df + e * e / *r))
+                        lambda[t] = Gamma::new((df + 1.0) / 2.0, 2.0 / (df + e * e / r))
                             .map_err(|_| invalid("invalid Student-t conditional"))?
-                            .sample(rng);
+                            .sample(&mut state_rng);
                         if !lambda[t].is_finite() || lambda[t] <= 0.0 {
                             return Err(invalid(
                                 "Student-t precision draw overflowed or underflowed",
@@ -611,14 +694,10 @@ pub fn fit(
                 }
             }
             Ok(retain.then(|| StructuralDraw {
-                variances: q.clone(),
-                observation_variance: *r,
+                variances: q,
+                observation_variance: r,
                 terminal_state: states[y.len()].clone(),
-                states: if sampling.store_states {
-                    Some(states)
-                } else {
-                    None
-                },
+                states: sampling.store_states.then_some(states),
             }))
         },
     )?;
@@ -627,6 +706,7 @@ pub fn fit(
         chains,
         training_rows: rows,
         seed: Some(sampling.seed),
+        states_integrated_out: true,
     })
 }
 
@@ -641,13 +721,15 @@ struct DrawPath {
     cumulative: Vec<f64>,
 }
 
-/// The Gibbs state carried between sweeps: innovation variances, the
-/// observation variance and, for Student-t observations, the per-time
-/// precision multipliers.
+/// The Gibbs state carried between sweeps: the inferred innovation variances
+/// followed by the observation variance and, for Student-t observations, the
+/// per-time precision multipliers. The model and the filter are working
+/// storage.
 struct ChainState {
-    model: LinearGaussianStateSpace,
-    q: Vec<f64>,
-    r: f64,
+    /// Only for a fit that samples state paths.
+    model: Option<LinearGaussianStateSpace>,
+    filter: MarginalFilter,
+    variances: Vec<f64>,
     lambda: Vec<f64>,
 }
 
@@ -674,6 +756,15 @@ impl StructuralPosterior {
             })
             .collect()
     }
+    /// The sampler that ran, as `sampler_stats` reports it.
+    pub fn sampler_name(&self) -> &'static str {
+        match (self.states_integrated_out, self.config.student_df.is_some()) {
+            (true, true) => "gibbs_collapsed_student_t",
+            (true, false) => "gibbs_collapsed_structural",
+            (false, true) => "gibbs_ffbs_student_t",
+            (false, false) => "gibbs_ffbs_structural",
+        }
+    }
     pub fn diagnostics(&self) -> crate::diagnostics::DiagnosticsReport {
         crate::forecast_diagnostics::parameter_diagnostics(
             &self.parameter_samples(),
@@ -681,17 +772,10 @@ impl StructuralPosterior {
         )
     }
     /// Every failed or unavailable check of this fit (see
-    /// [`crate::diagnostics::fit_warnings`]), followed by a
-    /// `known_limitation` record for each trend component in the
-    /// configuration measured to mix its variances slowly: level, slope and
-    /// observation variances inferred, Gaussian observations, and damping
-    /// from 0.9 to 1.
+    /// [`crate::diagnostics::fit_warnings`]), and a `known_limitation` record
+    /// if an earlier version sampled any of its variances.
     pub fn warnings(&self) -> Vec<crate::diagnostics::FitWarning> {
-        let sampler = if self.config.student_df.is_some() {
-            "gibbs_ffbs_student_t"
-        } else {
-            "gibbs_ffbs_structural"
-        };
+        let sampler = self.sampler_name();
         // A fixed variance is constant by construction. A terminal state is
         // deterministic only if no innovation or initial variance can reach
         // it (an AR coordinate with coefficient 0 and its innovation fixed at
@@ -737,41 +821,32 @@ impl StructuralPosterior {
                 constant: &constant,
             },
         );
-        for component in &self.config.components {
-            // Only the measured configuration: both state variances and the
-            // observation variance inferred, Gaussian observations, and damping
-            // from 0.9 to 1. With a variance fixed the others can mix well,
-            // and the Student-t sampler and stronger damping were not measured.
-            let both_inferred = component
-                .innovations
-                .iter()
-                .all(|v| matches!(v, VarianceParameter::InverseGamma { .. }));
-            let observation_inferred = matches!(
-                self.config.observation_variance,
-                VarianceParameter::InverseGamma { .. }
-            );
-            // A trend's transition is [[1, phi], [0, phi]], so phi is entry 1.
-            if component.is_trend()
-                && (0.9..=1.0).contains(&component.transition[1])
-                && both_inferred
-                && observation_inferred
-                && self.config.student_df.is_none()
-            {
-                // Range over damping 1 and 0.9, measured by
-                // benchmarks/state_variance_mixing.py.
-                warnings.push(crate::diagnostics::warnings::slow_state_variance_mixing(
-                    &format!(
-                        "the level and slope variances of the trend component '{}'",
-                        component.name
-                    ),
-                    1.063,
-                    2.587,
-                ));
-            }
+        let any_inferred = innovations
+            .into_iter()
+            .chain([&self.config.observation_variance])
+            .any(|v| matches!(v, VarianceParameter::InverseGamma { .. }));
+        if any_inferred && !self.states_integrated_out {
+            warnings.push(crate::diagnostics::warnings::known_limitation(
+                "known limitation: this fit was saved by an earlier version of rustmc, whose \
+                 sampler drew each variance given sampled states and mixed slowly, often with an \
+                 R-hat above the 1.01 threshold; refit the model rather than rely on its \
+                 variances or forecast intervals"
+                    .into(),
+            ));
         }
         warnings
     }
     pub fn forecast(
+        &self,
+        steps: usize,
+        design: Option<&[Vec<f64>]>,
+        seed: u64,
+    ) -> Result<StructuralPaths> {
+        self.simulate(steps, design, forecast_seed(seed, &self.chains))
+    }
+
+    /// [`Self::forecast`] with a seed that is already keyed.
+    fn simulate(
         &self,
         steps: usize,
         design: Option<&[Vec<f64>]>,
@@ -792,7 +867,7 @@ impl StructuralPosterior {
         )?;
         let rows = self.config.observation_rows(steps, design)?;
         let template = self.config.template()?;
-        let per_draw = simulate_draws(
+        let per_draw = simulate_draws_from(
             &self.chains,
             seed,
             FORECAST_SEED_DOMAIN,
@@ -1090,9 +1165,10 @@ mod tests {
     #[test]
     fn prior_predictive_forecasts_do_not_reuse_fit_or_forecast_streams() {
         // The domains themselves are checked for collisions in forecast_common.
-        // These are the keys the three sampling roles actually build, for one caller seed:
-        // `fit` and `forecast` key per chain, while `prior_predict` keys its
-        // prior draws once and then hands that key to `forecast`.
+        // These are the keys the three sampling roles build from one seed: `fit` and
+        // `forecast` key per chain, each from a seed first keyed to its data or
+        // posterior, while `prior_predict` keys its prior draws once and simulates
+        // from that key.
         for seed in [0, 1, 42, 491, u64::MAX] {
             let prior = chain_seed(seed, 0, STRUCTURAL_PRIOR_SEED_DOMAIN);
             for chain in 0..4 {
@@ -1552,7 +1628,9 @@ mod tests {
         // back as version 1, so a reader that predates the seed still loads it.
         let old = saved
             .replace(header, "\"version\":1")
-            .replace(",\"seed\":491", "");
+            .replace(",\"seed\":491", "")
+            .replace(",\"states_integrated_out\":true", "");
+        assert!(!old.contains("states_integrated_out"));
         let loaded = StructuralPosterior::from_json(&old).unwrap();
         assert_eq!(loaded.seed, None);
         assert_eq!(loaded.to_json().unwrap(), old);
@@ -1686,5 +1764,331 @@ mod tests {
         assert!(fit(&[0.], None, &c, &sampling).is_err());
         let posterior = fit(&[0.], None, &c, &settings(2)).unwrap();
         assert!(posterior.forecast(usize::MAX, None, 1).is_err());
+    }
+
+    fn inverse_gamma(prior: InverseGammaPrior) -> VarianceParameter {
+        VarianceParameter::InverseGamma {
+            shape: prior.shape,
+            scale: prior.scale,
+        }
+    }
+
+    /// Every inferred variance, then every terminal state.
+    fn named_draws(
+        posterior: &StructuralPosterior,
+        inferred: &[usize],
+    ) -> crate::exact_reference::Draws {
+        let collect = |name: String, pick: &dyn Fn(&StructuralDraw) -> f64| {
+            let chains = posterior
+                .chains
+                .iter()
+                .map(|chain| chain.iter().map(pick).collect())
+                .collect();
+            (name, chains)
+        };
+        let mut all: Vec<_> = inferred
+            .iter()
+            .map(|&i| collect(format!("innovation {i}"), &|d| d.variances[i]))
+            .collect();
+        all.push(collect("observation variance".into(), &|d| {
+            d.observation_variance
+        }));
+        for i in 0..posterior.config.dimension() {
+            all.push(collect(format!("terminal state {i}"), &|d| {
+                d.terminal_state[i]
+            }));
+        }
+        all
+    }
+
+    fn long_run(seed: u64, store_states: bool) -> SamplingConfig {
+        SamplingConfig {
+            chains: 4,
+            draws: if store_states { 12_000 } else { 25_000 },
+            warmup: 1000,
+            thinning: 1,
+            seed: seed + crate::exact_reference::seed_offset(),
+            store_states,
+        }
+    }
+
+    /// Moments of a damped trend beside a coefficient that drifts with a fixed
+    /// variance, against quadrature over the three log variances from the model
+    /// as written, with no filter or state-space matrices. Fits that keep their
+    /// states draw whole paths instead of the terminal state alone, so both are
+    /// checked.
+    #[test]
+    fn draws_match_the_exact_posterior_of_a_trend_with_a_drifting_coefficient() {
+        use crate::exact_reference::TermVariance::{Fixed, Inferred};
+        use crate::exact_reference::{
+            assert_matches, exact_posterior, Axis, Linear, LinearGaussianModel,
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(3301);
+        let steps = 15;
+        let damping = 0.9;
+        let design: Vec<Vec<f64>> = (0..steps).map(|t| vec![(0.9 * t as f64).sin()]).collect();
+        let (mut level, mut slope) = (0.4, 0.3);
+        let mut y = Vec::with_capacity(steps);
+        for row in &design {
+            level += damping * slope + standard_normal(&mut rng) * 0.6;
+            slope = damping * slope + standard_normal(&mut rng) * 0.4;
+            y.push(level - row[0] + standard_normal(&mut rng) * 0.4);
+        }
+        y[5] = f64::NAN;
+        y[steps - 1] = f64::NAN;
+        let ig = |shape, scale| InverseGammaPrior { shape, scale };
+        let priors = [ig(3.0, 0.6), ig(4.0, 0.6), ig(5.0, 1.5)];
+        let config = StructuralConfig {
+            components: vec![
+                Component::regression("x".into(), vec![-0.5], vec![1.2], vec![fixed(0.05)]),
+                Component::trend(
+                    "trend".into(),
+                    damping,
+                    inverse_gamma(priors[0]),
+                    inverse_gamma(priors[1]),
+                    vec![0.2, 0.1],
+                    vec![1.5, 0.0, 0.0, 0.5],
+                )
+                .unwrap(),
+            ],
+            observation_variance: inverse_gamma(priors[2]),
+            student_df: None,
+        };
+
+        // Terms: the three initial states, then per step one coefficient, one
+        // level and one slope innovation and one error.
+        let mut terms = vec![Fixed(1.2), Fixed(1.5), Fixed(0.5)];
+        terms.extend((0..steps).map(|_| Fixed(0.05)));
+        for variance in 0..3 {
+            terms.extend((0..steps).map(|_| Inferred(variance)));
+        }
+        let count = terms.len();
+        let start = |index, constant| Linear {
+            constant,
+            ..Linear::term(index, count)
+        };
+        let (mut coefficient, mut level, mut slope) =
+            (start(0, -0.5), start(1, 0.2), start(2, 0.1));
+        let mut observed = Vec::new();
+        for t in 0..steps {
+            let term = |kind: usize| Linear::term(3 + kind * steps + t, count);
+            coefficient = coefficient.plus(&term(0));
+            level = level.scaled_plus(damping, &slope).plus(&term(1));
+            let still = Linear {
+                constant: 0.0,
+                coefficients: vec![0.0; count],
+            };
+            slope = still.scaled_plus(damping, &slope).plus(&term(2));
+            if y[t].is_finite() {
+                let mean = level.scaled_plus(design[t][0], &coefficient);
+                observed.push((mean.plus(&term(3)), y[t]));
+            }
+        }
+        let model = LinearGaussianModel {
+            terms,
+            observed,
+            latents: vec![coefficient, level, slope],
+        };
+        let axis = |low, high, points| Axis { low, high, points };
+        let exact = exact_posterior(
+            &model,
+            &priors,
+            &[
+                axis(-7.0, 4.0, 67),
+                axis(-7.0, 3.0, 61),
+                axis(-5.0, 3.0, 55),
+            ],
+        );
+        for store_states in [false, true] {
+            let posterior = fit(&y, Some(&design), &config, &long_run(3302, store_states)).unwrap();
+            assert_matches(&named_draws(&posterior, &[1, 2]), &exact, &priors);
+        }
+    }
+
+    /// Moments of a level beside one harmonic whose two variances have
+    /// different priors, against the same kind of reference: the sampler also
+    /// updates how those two split their sum. The period is longer than the
+    /// series, so the second coordinate acts as a slope and the data say much
+    /// about the split, against the priors: a split step that ignored them fails.
+    #[test]
+    fn draws_match_the_exact_posterior_of_a_harmonic() {
+        use crate::exact_reference::TermVariance::{Fixed, Inferred};
+        use crate::exact_reference::{
+            assert_matches, exact_posterior, Axis, Linear, LinearGaussianModel,
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(4401);
+        let steps = 16;
+        let (sine, cosine) = (2.0 * std::f64::consts::PI / 24.0).sin_cos();
+        let (mut a, mut b) = (1.0, -0.5);
+        let mut y = Vec::with_capacity(steps);
+        for _ in 0..steps {
+            (a, b) = (cosine * a + sine * b, cosine * b - sine * a);
+            a += standard_normal(&mut rng) * 0.2;
+            b += standard_normal(&mut rng) * 1.2;
+            y.push(0.7 + a + standard_normal(&mut rng) * 0.4);
+        }
+        y[7] = f64::NAN;
+        y[steps - 1] = f64::NAN;
+        let ig = |shape, scale| InverseGammaPrior { shape, scale };
+        let priors = [ig(3.0, 0.7), ig(4.0, 0.4), ig(5.0, 1.0)];
+        let mut season =
+            Component::seasonal("season".into(), 24.0, 1, inverse_gamma(priors[0]), 1.3).unwrap();
+        season.innovations[1] = inverse_gamma(priors[1]);
+        let config = StructuralConfig {
+            components: vec![
+                Component::level("level".into(), fixed(0.02), 0.5, 0.8),
+                season,
+            ],
+            observation_variance: inverse_gamma(priors[2]),
+            student_df: None,
+        };
+
+        let mut terms = vec![Fixed(0.8), Fixed(1.3), Fixed(1.3)];
+        terms.extend((0..steps).map(|_| Fixed(0.02)));
+        for variance in 0..3 {
+            terms.extend((0..steps).map(|_| Inferred(variance)));
+        }
+        let count = terms.len();
+        let mut level = Linear {
+            constant: 0.5,
+            ..Linear::term(0, count)
+        };
+        let (mut a, mut b) = (Linear::term(1, count), Linear::term(2, count));
+        let mut observed = Vec::new();
+        for (t, &value) in y.iter().enumerate() {
+            let term = |kind: usize| Linear::term(3 + kind * steps + t, count);
+            let still = Linear {
+                constant: 0.0,
+                coefficients: vec![0.0; count],
+            };
+            level = level.plus(&term(0));
+            (a, b) = (
+                still
+                    .scaled_plus(cosine, &a)
+                    .scaled_plus(sine, &b)
+                    .plus(&term(1)),
+                still
+                    .scaled_plus(cosine, &b)
+                    .scaled_plus(-sine, &a)
+                    .plus(&term(2)),
+            );
+            if value.is_finite() {
+                observed.push((level.plus(&a).plus(&term(3)), value));
+            }
+        }
+        let model = LinearGaussianModel {
+            terms,
+            observed,
+            latents: vec![level, a, b],
+        };
+        let axis = |low, high, points| Axis { low, high, points };
+        let exact = exact_posterior(
+            &model,
+            &priors,
+            &[
+                axis(-7.0, 4.0, 67),
+                axis(-8.0, 4.5, 77),
+                axis(-6.0, 3.0, 61),
+            ],
+        );
+        let posterior = fit(&y, None, &config, &long_run(4402, false)).unwrap();
+        assert_matches(&named_draws(&posterior, &[1, 2]), &exact, &priors);
+    }
+
+    /// Student-t observations around a level with both variances inferred,
+    /// against importance sampling from the prior: variances, then the level's
+    /// path, weighted by the Student-t density of the data. It uses neither the
+    /// Gamma precisions nor a filter.
+    #[test]
+    fn student_draws_match_prior_importance_sampling() {
+        use rayon::prelude::*;
+        let y = [0.5, 2.4, f64::NAN, -1.3, 1.6, 3.4];
+        let df: f64 = 3.0;
+        let priors =
+            [(4.0, 1.5), (5.0, 2.0)].map(|(shape, scale)| InverseGammaPrior { shape, scale });
+        let mut config = level(0.0, 1.0);
+        config.components[0].innovations[0] = inverse_gamma(priors[0]);
+        config.observation_variance = inverse_gamma(priors[1]);
+        config.student_df = Some(df);
+        // q, r, the terminal level, and products that carry their dependence.
+        let quantities = |q: f64, r: f64, x: f64| [q, r, x, q * q, r * r, x * x, q * x * x, r * x];
+        const COUNT: usize = 8;
+
+        // The weights' own spread gives the reference's standard error.
+        let blocks: Vec<[f64; COUNT + 1]> = (0..200_u64)
+            .into_par_iter()
+            .map(|block| {
+                let mut rng = ChaCha8Rng::seed_from_u64(90_000 + block);
+                let gammas = priors.map(|p| Gamma::new(p.shape, 1.0 / p.scale).unwrap());
+                let mut sums = [0.0; COUNT + 1];
+                for _ in 0..40_000 {
+                    let [q, r] = [0, 1].map(|k| 1.0 / gammas[k].sample(&mut rng));
+                    let mut x = standard_normal(&mut rng) * 2.0_f64.sqrt();
+                    let mut log_weight = 0.0;
+                    for value in y {
+                        x += standard_normal(&mut rng) * q.sqrt();
+                        if value.is_finite() {
+                            let e = value - x;
+                            log_weight -=
+                                0.5 * r.ln() + 0.5 * (df + 1.0) * (e * e / (df * r)).ln_1p();
+                        }
+                    }
+                    let weight = f64::exp(log_weight);
+                    sums[0] += weight;
+                    for (sum, value) in sums[1..].iter_mut().zip(quantities(q, r, x)) {
+                        *sum += weight * value;
+                    }
+                }
+                sums
+            })
+            .collect();
+        let total = |k: usize| blocks.iter().map(|b| b[k]).sum::<f64>();
+
+        for store_states in [false, true] {
+            let posterior = fit(&y, None, &config, &long_run(5502, store_states)).unwrap();
+            for k in 0..COUNT {
+                let expected = total(k + 1) / total(0);
+                let reference_error = blocks
+                    .iter()
+                    .map(|b| (b[k + 1] - expected * b[0]).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+                    / total(0);
+                // `[chain][draw][parameter]`, with one parameter.
+                let samples: Vec<Vec<Vec<f64>>> = posterior
+                    .chains
+                    .iter()
+                    .map(|chain| {
+                        chain
+                            .iter()
+                            .map(|d| {
+                                let (q, r) = (d.variances[0], d.observation_variance);
+                                vec![quantities(q, r, d.terminal_state[0])[k]]
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let report = crate::forecast_diagnostics::parameter_diagnostics(
+                    &samples,
+                    &["quantity".to_string()],
+                );
+                let summary = &report.params[0];
+                let error = summary.mcse_mean.hypot(reference_error);
+                let z = (summary.mean - expected) / error;
+                assert!(
+                    z.abs() < 4.5,
+                    "quantity {k}: {} against {expected}, {z:.1} standard errors",
+                    summary.mean
+                );
+                // Neither the prior's variances nor its level at 0 would pass.
+                let prior = [0.5, 0.5, 0.0];
+                if k < 3 {
+                    assert!(
+                        (prior[k] - expected).abs() > 10.0 * error,
+                        "quantity {k}: {expected} is too close to its prior mean"
+                    );
+                }
+            }
+        }
     }
 }

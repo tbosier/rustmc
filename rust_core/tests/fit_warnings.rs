@@ -8,12 +8,14 @@
 //! a funnel between the group scale and the school effects that NUTS cannot
 //! follow at the shipped target acceptance of 0.8, which shows up as
 //! divergences, and the rule must flag it on every seed.
-use rustmc_core::bayesian_forecast::{fit_bayesian_local_level, BayesianLocalLevelConfig};
+use rustmc_core::bayesian_forecast::{
+    fit_bayesian_local_level, BayesianLocalLevelConfig, SAMPLER_NAME,
+};
 use rustmc_core::bayesian_trend::{
     fit_bayesian_local_linear_trend, BayesianLocalLinearTrendConfig,
 };
 use rustmc_core::diagnostics::{
-    fit_warnings, FitWarning, SamplerTelemetry, WarningCode, WarningStatus,
+    fit_warnings, has_failure, FitWarning, SamplerTelemetry, WarningCode, WarningStatus,
 };
 use rustmc_core::forecast_common::InverseGammaPrior;
 use rustmc_core::sampler::{SampleResult, SamplerConfig, SamplerType};
@@ -264,7 +266,7 @@ fn gibbs_fits_report_hamiltonian_checks_as_unavailable_never_as_passes() {
     let warnings = fit_warnings(
         &posterior.diagnostics(),
         SamplerTelemetry::NonHamiltonian {
-            sampler: "conjugate Gibbs/FFBS",
+            sampler: SAMPLER_NAME,
             constant: &[],
         },
     );
@@ -277,7 +279,7 @@ fn gibbs_fits_report_hamiltonian_checks_as_unavailable_never_as_passes() {
         assert_eq!(records.len(), 1, "{code:?}: {warnings:#?}");
         assert_eq!(records[0].status, WarningStatus::Unavailable);
         assert!(records[0].value.is_nan());
-        assert!(records[0].message.contains("conjugate Gibbs/FFBS"));
+        assert!(records[0].message.contains(SAMPLER_NAME));
     }
     assert_messages_state_thresholds(&warnings);
 }
@@ -392,6 +394,27 @@ fn a_stuck_hamiltonian_chain_fails() {
     assert_eq!(stuck[0].status, WarningStatus::Fail);
     assert!(stuck[0].message.contains("stuck"));
     assert_messages_state_thresholds(&warnings);
+}
+
+#[test]
+fn one_chain_is_an_unavailable_check_and_not_a_failure() {
+    for (num_chains, expected) in [(1, 1), (2, 0), (4, 0)] {
+        let config = SamplerConfig {
+            num_chains,
+            num_draws: 4000,
+            ..defaults(3)
+        };
+        let result = sample_target(&StandardNormals(2), config, None).unwrap();
+        let warnings = result.warnings();
+        assert_eq!(warnings.len(), expected, "{num_chains}: {warnings:#?}");
+        for warning in &warnings {
+            assert_eq!(warning.code, WarningCode::SingleChain);
+            assert_eq!(warning.status, WarningStatus::Unavailable);
+            assert_eq!((warning.value, warning.threshold), (1.0, 2.0));
+        }
+        assert!(!has_failure(&warnings, &[]));
+        assert_messages_state_thresholds(&warnings);
+    }
 }
 
 #[test]

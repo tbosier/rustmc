@@ -173,11 +173,58 @@ pool trends or seasonal shapes and is not a stochastic local-level model. A comm
 within-program observation variance and shared group/program variances are assumed;
 variance priors can materially influence singleton programs and weakly populated groups.
 
+## Limits on the sampling schedule
+
+A forecasting fit is limited to 25 million iterations over all of its chains, where each
+chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
+sampling starts. `fit_batch` applies the limit to each cell; with `errors="collect"` the
+error is in the batch's `.errors` instead of being raised. A fit that is sampled exactly
+runs neither its warmup nor its thinned iterations, so they do not count: this is the
+case for a runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no
+positive amount.
+
+`sample()`, `CompiledModel.sample()` and the graph-model batch calls have the same limit
+on `chains * (warmup + draws)` and raise `ValueError`. An HMC transition can take at most
+25 million leapfrog steps. A graph model may have at most 25 million parameters, counting
+each element of a vector prior and each column of a matrix that multiplies a scalar one.
+
 ## Forecast seeds
 
 Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix the
 draws: the same fit, horizon, inputs and seed give the same draws on one build and
-platform, and an explicit seed draws what it drew in 0.16.0.
+platform.
+
+You can use one seed for a whole run of forecasting models. A fit's random stream is
+keyed to its observations as well as its seed, and a forecast's or graph prediction's to
+the posterior it is made from, so series fitted separately get unrelated draws whether
+you pass one seed for all of them or none. You can add their forecast draws up for a
+total, or subtract them for a comparison, and the spread is what independent forecasts
+give. Five things to know:
+
+- Series with identical observations, such as two products that never sold, still share
+  a stream at one seed, even when their predictors or exposure differ. Give them
+  different seeds, or fit them with `fit_batch`, which derives a seed from each cell's
+  ID.
+- **The posterior draws of graph models are keyed by the seed alone.** Two models with
+  different data can then get draws that move together, most of all with Pathfinder or
+  `init="pathfinder"`. Give separate graph fits different seeds before comparing their
+  parameters.
+- Forecasts of one fit at one seed and horizon draw from one stream, so two sets of
+  future inputs to a Gaussian model can be compared draw by draw. Count and hurdle
+  models use up random numbers at a rate that depends on the inputs, so their draws do
+  not stay paired. `forecast_scenarios()` instead gives each scenario label its own
+  seed.
+- `ScenarioForecast.mixture()` picks scenarios by its own seed alone. Mixtures of
+  separate series with the same probabilities pick the same scenario in each draw,
+  which is right when the scenarios are the same event. Pass different seeds when they
+  are not.
+- Independent draws are not a claim that the series are independent. If their errors
+  move together, model them together.
+
+Through 0.16.0 the seed alone keyed these streams, and every fit defaults to
+`seed=42`, so separately fitted series moved together: the forecasts of two
+unrelated series could correlate at 0.99. The same seed does not reproduce the draws
+of those versions.
 
 Without a seed, a fit forecasts with `fit.default_forecast_seed`, an integer derived
 from the seed the fit was sampled with:
@@ -201,8 +248,7 @@ covers `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
 use the fit's default when you pass no seed. A batch cell uses its own fit's default;
 see [independent batches](forecast-batches.md).
 
-Through 0.16.0 every forecasting fit defaulted to `seed=43`. Pass `seed=43` to
-reproduce a forecast made then without a seed. A `DynamicGLMFit` artifact saved by
+Through 0.16.0 every forecast defaulted to `seed=43`. A `DynamicGLMFit` artifact saved by
 0.16.0 already records its fit seed, so once loaded its default forecast follows the
 new rule. A `StructuralFit` loaded from a version 1 artifact, which does not record
 its seed, still defaults to 43.
@@ -214,8 +260,8 @@ seeds derived from its own `seed` argument and the origin, unless `fit_kwargs` o
 `naive_forecast()` and `ScenarioForecast.mixture()` have no fit seed to derive from
 and keep their fixed defaults. Graph-model prediction is not
 covered: `FitResult.predict()`, `posterior_predictive()` and `to_arviz(include_ppc=True)`
-still default to `seed=42` whatever seed the fit was sampled with, so pass a seed to
-them when you compare fits.
+still default to `seed=42` whatever seed the fit was sampled with. Their noise is keyed to
+the posterior too, so separate fits do not share it.
 
 ## Bayesian local-level forecasting
 
@@ -227,10 +273,10 @@ x[t] = x[t-1] + Normal(0, process_variance)
 y[t] = x[t] + Normal(0, observation_variance)
 ```
 
-It uses joint forward-filtering/backward-sampling state draws and conjugate Gibbs
-updates for the variances, following the FFBS/data-augmentation approach described by
-[Frühwirth-Schnatter (1994)](https://doi.org/10.1111/j.1467-9892.1994.tb00184.x)
-and [Carter and Kohn (1994)](https://doi.org/10.1093/biomet/81.3.541).
+Each sweep updates the two variances one at a time with a slice step
+([Neal, 2003](https://doi.org/10.1214/aos/1056562461)) on that variance's conditional
+given the other, with the level integrated out by a Kalman filter. A retained draw then
+samples the terminal level from its filtered distribution.
 
 Priors are deliberately explicit because variance scales depend on the units of the
 series:
@@ -274,8 +320,9 @@ than treating it as an analytic posterior.
 ## Bayesian seasonal local-level forecasting
 
 `BayesianSeasonalLocalLevel` adds one stochastic sum-to-zero dummy-seasonal component
-to a stochastic local level. It jointly samples latent states with multivariate FFBS and
-updates level, seasonal, and observation variances from explicit inverse-gamma priors.
+to a stochastic local level. The level, seasonal, and observation variances have explicit
+inverse-gamma priors. Each takes one slice step per sweep with the latent states
+integrated out, and a retained draw then samples the terminal state jointly.
 
 ```python
 model = rmc.BayesianSeasonalLocalLevel(
@@ -312,8 +359,7 @@ strongly sensitive to initial-state and variance priors. The regression extensio
 Pass `observation_noise="ma1"` when neighboring errors are correlated, for example
 when part of a measurement error or a one-off shock spills into the next period. Each error is then `e[t] = eps[t] + theta * eps[t-1]`, where `eps[t]` is
 independent `Normal(0, observation_variance)` and `theta` lies in (-1, 1). The default,
-`observation_noise="iid"`, is the model above, and its draws are the same as before
-this option existed.
+`observation_noise="iid"`, is the model above.
 
 ```python
 import numpy as np
@@ -371,26 +417,15 @@ plus the seasonal effect, plus `theta * eps[T-1]` at the first step only, becaus
 part of the first error is already known given the draw. Intervals, cumulative paths,
 `ForecastDraws`, backtests and batches use these paths unchanged.
 
-The `"ma1"` sampler is different from the default one. It integrates the states out
+The `"ma1"` sampler integrates the states out, as the default one does,
 with a square-root Kalman filter on the state augmented by `eps`, which keeps its
 precision when some variances are many orders of magnitude below others (within the
 limits under "Precision limits" below), and updates the three variances and `theta` one
 at a time with slice steps on that marginal likelihood. Each retained draw then samples the terminal state and `eps[T-1]` jointly.
-`sampler_stats["sampler"]` names which ran. Every slice step runs the filter over the
-whole series several times, while the default's sweep is one pass of FFBS, whose cost
-grows faster with the period. Which is faster depends on the priors and the data as
-well as the period, because they set how many filter passes each slice step takes. These
-timings are for one setting only: series simulated with `theta` 0.4, priors
-`InverseGamma(2, 0.01)`, `(2, 0.001)` and `(2, 0.1)` on the three variances, the default
-`theta` prior, `initial_level_variance=10`, and 4 chains of 300 warmup and 500 draws
-(median of three fits, wall clock on a heavily shared machine, so rough). The MA(1) fit
-against the default took:
-
-| Period | 200 points | 1000 points |
-|---|---|---|
-| 4 | 0.77 s against 0.21 s | 3.82 s against 0.98 s |
-| 12 | 2.45 s against 2.23 s | 12.87 s against 11.21 s |
-| 24 | 4.39 s against 11.04 s | 25.55 s against 54.36 s |
+`sampler_stats["sampler"]` names which ran. The default does the same for its three
+variances with a smaller state. On series simulated with `theta` 0.4, at periods 4 and
+12 with 200 and 1000 points and period 24 with 200, the MA(1) fit took 1.3 to 1.5 times
+as long (median of three fits, wall clock on a heavily shared machine, so rough).
 
 `benchmarks/seasonal_ma1_validation.py` fits 24 simulated series (`theta` of -0.6, 0,
 0.4 and 0.8, 200 and 1000 points, three seeds, each series from its own random
@@ -401,9 +436,7 @@ at 0.00033 against a true 0.005; the benchmark did not separate prior pull from 
 causes. Mixing was slowest at `theta` -0.6, where `theta` and `observation_variance`
 had bulk ESS of 148 to 497 of 2000 draws and R-hat up to 1.032 and 1.028, enough to
 raise the fit's R-hat warning. At the other three values every parameter's R-hat was
-at most 1.010 and its bulk ESS at least 466. The same series fitted with `"iid"` gave
-level variance R-hat of 1.023 to 1.592 and seasonal variance R-hat of 1.069 to 1.483.
-Treat an R-hat warning on `theta` as real and run longer chains.
+at most 1.010 and its bulk ESS at least 466. Treat an R-hat warning on `theta` as real and run longer chains.
 
 The same script checks forecasts. With every parameter and the initial state drawn
 from the model's own prior, 600 series of 120 points, the pointwise 90% interval
@@ -534,11 +567,10 @@ in each setting, over the three variances, is 388 to 1538. A fit takes about twi
 mixes least well in the balanced regime at 1000 points and when the observation
 variance is near zero, where its smallest bulk ESS is 388 to 479.
 
-`fit(..., exog=X)` does not use this sampler. It uses the joint regression sampler,
-which still draws the variances given sampled states and mixes as slowly as the old
-one, so its fits carry a `known_limitation` record (see
-[slow state-variance mixing](#slow-state-variance-mixing)). `benchmarks/llt_variance_mixing.py` reproduces these
-numbers.
+`fit(..., exog=X)` uses the joint regression sampler, which updates the variances the
+same way with the coefficients integrated out as well (see
+[state-variance mixing](#state-variance-mixing)). `benchmarks/llt_variance_mixing.py`
+reproduces these numbers.
 
 ## Bayesian autoregression AR(p)
 
@@ -597,6 +629,16 @@ builder = rmc.ModelBuilder(data=None, dims=None)
 Constructs a model. Data can be bound at build time or passed later to `rmc.sample()`,
 `rmc.batch_sample()`, or `rmc.sample_prior_predictive()`. `dims` maps a data key to a
 named population dimension; keys left out use the compatibility dimension `"obs"`.
+
+Bound data may hold columns the model does not use. A key passed to one of those three
+functions must be one the model reads, as an observed value, index, vector or matrix; it
+replaces the bound column of the same name. Any other key raises `ValueError`, with the
+closest key the model reads when there is a near one. That includes a column the builder
+has bound but the model does not use, since replacing it could not change the result.
+Select the columns before passing a dict that holds more. A `CompiledModel` checks the
+columns bound in the builder as well, so there a spare one raises at the first `sample()`
+or `bind()`. Only `bind(data, strict=False)` skips the check: it ignores every key the
+model does not read, a misspelled one included.
 
 Data values must be 1-D or 2-D arrays (or lists) of real numbers. Integer arrays are
 accepted when every value is exactly representable as a float64. Scalars, arrays
@@ -709,8 +751,9 @@ the observation row count belongs to each binding.
 
 `BoundModel` exposes `id` and `n_obs` and can be reused only with the `CompiledModel`
 that created it. In `sample_batch()`, keys supplied through `shared` are converted once
-and cannot be shadowed by a per-dataset dictionary. Dataset IDs must be unique and match
-the number of datasets.
+and cannot be shadowed by a per-dataset dictionary. A dataset given as a `BoundModel`
+already holds every key, so any `shared` key is an error for that dataset. Dataset IDs
+must be unique and match the number of datasets.
 
 `BatchFit.ids` preserves caller order; `len(batch_fit)` returns the dataset count and
 `batch_fit[i]` returns a `BatchResult`. `batch_fit.flagged()` lists the successful
@@ -814,7 +857,7 @@ Notes:
   not fit at twice its size is stretched to the terminal buffer, so no window after
   the first is shorter than 25 draws. Below 41 warmup iterations only the step size
   adapts.
-- `threads=0` uses Rayon defaults.
+- `threads=0` uses Rayon defaults. No call that takes `threads` accepts more than 4,096.
 - `max_tree_depth` applies to NUTS.
 - `num_leapfrog_steps` applies to HMC.
 - `step_size=0.0` means auto-tune.
@@ -1067,7 +1110,7 @@ than absolute batch throughput.
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `summary()` | `str` | Formatted diagnostics table |
+| `summary()` | `str` | Formatted diagnostics table, ending with the checks `warnings()` reports as failed |
 | `mean()` | `dict[str, float]` | Posterior mean per parameter |
 | `std()` | `dict[str, float]` | Posterior std per parameter |
 | `get_samples()` | `dict[str, np.ndarray]` | Flattened samples across chains |
@@ -1078,8 +1121,8 @@ than absolute batch throughput.
 | `accept_rates()` | `list[float]` | Per-chain accept rates |
 | `step_sizes()` | `list[float]` | Per-chain adapted step sizes |
 | `divergences()` | `list[int]` | Per-chain divergence counts |
-| `posterior_predictive(n_samples=None, seed=42, data=None, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Posterior predictive samples shaped `(n_samples, n_obs)` per likelihood. `data` substitutes new predictors; `expected=True` returns conditional means instead of sampled draws |
-| `predict(data=None, seed=42, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Predictive draws on `(chain, draw, obs)` axes |
+| `posterior_predictive(n_samples=None, seed=42, data=None, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Posterior predictive samples shaped `(rows, n_obs)` per likelihood, one row per posterior draw used: every draw by default, or `n_samples` of them chosen without replacement. A request for more than `chains * draws` returns one row per draw. `data` substitutes new predictors; `expected=True` returns conditional means instead of sampled draws |
+| `predict(data=None, seed=42, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Predictive draws on `(chain, draw, obs)` axes. [Custom models](custom-models.md) explains what sets the length of `obs` |
 | `deterministics(data=None, sizes=None)` | `dict[str, np.ndarray]` | Draws of each declared `deterministic()`, on `(chain, draw)` or `(chain, draw, obs)` axes |
 | `log_likelihood()` | `dict[str, np.ndarray]` | Pointwise log-likelihood shaped `(chain, draw, obs)` per likelihood |
 | `to_arviz(include_ppc=False, ppc_samples=None, ppc_seed=42, include_log_likelihood=True)` | ArviZ inference container | Convert to ArviZ's version-native container (`InferenceData` on 0.x, `DataTree` on 1.x) with observed data, optionally including predictive draws and pointwise log-likelihood. `sample_stats` holds `diverging`, `step_size`, `energy` and, for NUTS, `tree_depth` and `reached_max_treedepth`, so `az.bfmi()` works on it |
@@ -1094,7 +1137,7 @@ draw `(c, d)`. `ppc_samples` thins the draw axis rather than a flattened pool: t
 written onto the predictive group's `draw` coordinate, so
 `idata.posterior.sel(draw=idata.posterior_predictive.draw)` recovers the parameter draws
 that produced each predictive draw. `fit.posterior_predictive()` is unaffected and still
-returns `(n_samples, n_obs)`.
+returns a flat `(rows, n_obs)`.
 
 ## `rmc.sample_prior_predictive()`
 
@@ -1150,16 +1193,22 @@ E-BFMI only), `value` (`None` when there is none), `threshold`, and a one-line
 `message` that states the threshold. A check that passes adds nothing, so an empty
 list means every check ran and passed.
 
+`summary()` ends with a `WARNING:` line for each code that has a `"fail"` record. The
+line is that record's message; when a code has several, it is the one furthest past the
+threshold, followed by how many there are. `summary()` does not print `"unavailable"`
+records, so read `warnings()` to see which checks were not made.
+
 | Code | Status `"fail"` when | Where the threshold comes from |
 |------|----------------------|--------------------------------|
 | `r_hat` | a parameter's rank-normalized split R-hat is above 1.01 | Vehtari et al. (2021) |
 | `ess_bulk` | a parameter's bulk ESS is below 400 | Vehtari et al. (2021): 100 per chain at 4 chains |
 | `ess_tail` | a parameter's tail ESS is below 400 | Vehtari et al. (2021) |
 | `diagnostics_unavailable` | R-hat and ESS cannot be computed: fewer than 4 draws per chain, a non-finite draw, or draws that do not vary for a quantity the model does not hold constant | 4 is two draws per split half, the fewest the split statistics use |
+| `single_chain` | never: a fit with one chain reports it as `"unavailable"` | 2 is the fewest chains that can be compared |
 | `divergences` | any draw transition diverged (more than 0) | Stan's divergence check |
 | `e_bfmi` | a chain's E-BFMI is below 0.3 | Betancourt (2016); 0.3 is where Stan and ArviZ warn |
 | `tree_depth_saturation` | any draw transition's NUTS tree reached `max_tree_depth` (more than 0) | Stan's tree-depth check |
-| `known_limitation` | always, for a sampler listed under [slow state-variance mixing](#slow-state-variance-mixing) | R-hat 1.01, which those samplers exceed in every setting measured |
+| `known_limitation` | a sampler with a documented problem that its diagnostics may not show; no current sampler reports it (see [state-variance mixing](#state-variance-mixing)) | none |
 
 A parameter whose draws are finite but do not vary has no R-hat or ESS. A model
 declares the quantities it can hold constant: a `StructuralModel` variance set with
@@ -1182,6 +1231,12 @@ each of the three once with status `"unavailable"`, and static HMC fits report
 tree-depth saturation that way. A fit restored from an artifact older than version 3
 has no energies or tree-depth limit and reports those two checks as unavailable.
 Unavailable is never a pass.
+
+A fit with one chain, which is the default of `sample_batch` and `batch_sample`, reports
+`single_chain` with status `"unavailable"`. Its R-hat compares the two halves of that
+chain, so a chain that stays in one of two modes can pass every other check. The record
+does not flag the fit. Run more chains, which start from different points unless `init`
+says otherwise, to have the comparison made.
 
 E-BFMI is computed per chain over the draw transitions as the ratio ArviZ's `bfmi`
 computes: the sum of squared differences of successive energies over the sum of
@@ -1208,8 +1263,8 @@ name. HMC fits, and fits restored from an artifact older than version 4, report
 `BatchFit.flagged(ignore=None)` and `ForecastBatchFit.flagged(ignore=None)` return the
 IDs of the successful cells with at least one `"fail"` record, in batch order. Failed
 cells are not listed: they have no fit, and their errors are in `errors`. `ignore`
-takes codes to leave out, for example `ignore=["known_limitation"]` once
-local-linear-trend cells have been checked; an unknown code raises `ValueError`.
+takes codes to leave out, for example `ignore=["ess_tail"]`; an unknown code raises
+`ValueError`.
 `ForecastBatchFit.warnings()` maps each ID to its list of records, or to `None` for a
 failed cell, as `diagnostics()` does.
 
@@ -1231,45 +1286,83 @@ folding, and localization: an improved R-hat for assessing convergence of MCMC",
 disintegrations in Hamiltonian Monte Carlo", arXiv:1604.00695.
 
 
-### Slow state-variance mixing
+### State-variance mixing
 
-Most Gibbs/FFBS forecasting samplers draw their state variances given sampled states,
-and several mix those variances slowly. `benchmarks/state_variance_mixing.py` fits each
+A Gibbs sampler that draws a variance given sampled states mixes slowly, because each
+nearly determines the other. Through 0.16.0 most of the forecasting samplers for
+Gaussian state-space models did that. They now update each variance with the states
+integrated out by a Kalman filter. `benchmarks/state_variance_mixing.py` fits each
 sampler to series simulated from its own model in five regimes at 200 and 1000 points,
-three data seeds each, with 4 chains, 300 warmup and 500 draws, and takes the worst
-R-hat over the seeds in each of the ten settings. A fit's own R-hat can pass by chance,
-so a sampler whose worst R-hat was above 1.01 in all ten settings carries a
-`known_limitation` record with status `"fail"` in every fit, and `flagged()` lists its
-cells. Check those variances with longer chains, then leave the record out with
-`flagged(ignore=["known_limitation"])`.
+three data seeds each, with 4 chains, 300 warmup and 500 draws. Each row gives, over
+those ten settings, the range of the worst R-hat over seeds and the smallest bulk ESS
+of any fit, out of 2000 draws. "Before" is the same run with the samplers this change
+replaced, which are those of 0.16.0; "same" marks the two models that already integrated
+their states out. The full output is in
+`benchmarks/results/2026-12-28-state-variance-mixing-before.txt` and `-after.txt`:
 
-| Fit | Worst R-hat over the ten settings | Record |
-|-----|-----------------------------------|--------|
-| `BayesianLocalLinearTrend` | level 1.001 to 1.008, slope 1.001 to 1.007, with the states integrated out (the earlier sampler, which sampled the states: level 1.062 to 2.056, slope 1.051 to 1.421) | no |
-| `BayesianLocalLinearTrend` with `exog` (a `BayesianRegressionFit`) | level 1.109 to 2.621, slope 1.057 to 1.757 | yes |
-| `StructuralModel` trend component | damping 1: level 1.063 to 2.587, slope 1.063 to 1.415; damping 0.9: level 1.080 to 2.387, slope 1.082 to 1.882 | yes, in the configuration measured: both state variances and the observation variance inferred, Gaussian observations, and damping from 0.9 to 1 |
-| `BayesianSeasonalLocalLevel` | level 1.011 to 1.282, seasonal 1.031 to 1.595 | yes |
-| `BayesianSeasonalLocalLevel` with `exog` | level 1.012 to 1.221, seasonal 1.034 to 1.423 | yes |
-| `BayesianSeasonalLocalLevel` with `observation_noise="ma1"`, simulated with `theta` 0.4 | level 1.000 to 1.006, seasonal 1.002 to 1.004, observation 1.001 to 1.005, `ma_coefficient` 1.002 to 1.009, with the states integrated out | no |
-| `BayesianLocalLevel` | process 1.004 to 1.171, above 1.01 in seven of its eight distinct settings | no |
+| Fit | Variance | Worst R-hat over the ten settings | Smallest bulk ESS | Before |
+|---|---|---|---|---|
+| BayesianLocalLevel | `process_variance` | 1.002 to 1.006 | 1308 | 1.004 to 1.171, ESS 18 |
+| BayesianLocalLevel with exog | `process_variance` | 1.001 to 1.004 | 1312 | 1.007 to 1.250, ESS 13 |
+| BayesianLocalLinearTrend | `level_variance` | 1.001 to 1.008 | 388 | same |
+| BayesianLocalLinearTrend | `slope_variance` | 1.001 to 1.007 | 474 | same |
+| BayesianLocalLinearTrend with exog | `level_variance` | 1.001 to 1.013 | 340 | 1.109 to 2.621, ESS 5 |
+| BayesianLocalLinearTrend with exog | `slope_variance` | 1.001 to 1.010 | 414 | 1.057 to 1.757, ESS 6 |
+| BayesianSeasonalLocalLevel | `level_variance` | 1.001 to 1.006 | 1188 | 1.011 to 1.282, ESS 11 |
+| BayesianSeasonalLocalLevel | `seasonal_variance` | 1.000 to 1.005 | 1421 | 1.031 to 1.595, ESS 7 |
+| BayesianSeasonalLocalLevel with exog | `level_variance` | 1.002 to 1.008 | 1105 | 1.012 to 1.221, ESS 17 |
+| BayesianSeasonalLocalLevel with exog | `seasonal_variance` | 1.000 to 1.008 | 1461 | 1.034 to 1.423, ESS 8 |
+| BayesianSeasonalLocalLevel, ma1 noise | `level_variance` | 1.000 to 1.006 | 960 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `seasonal_variance` | 1.002 to 1.004 | 1299 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `observation_variance` | 1.001 to 1.005 | 985 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `ma_coefficient` | 1.002 to 1.009 | 1145 | same |
+| BayesianHurdleLogNormal | `process_variance` | 1.002 to 1.005 | 1221 | 1.019 to 1.294, ESS 11 |
+| StructuralModel dynamic regression | `level.innovation[0]` | 1.001 to 1.005 | 707 | 1.027 to 1.270, ESS 11 |
+| StructuralModel dynamic regression | `x.innovation[0]` | 1.001 to 1.007 | 1105 | 1.154 to 1.544, ESS 7 |
+| StructuralModel level | `level.innovation[0]` | 1.003 to 1.006 | 1322 | 1.016 to 1.201, ESS 15 |
+| StructuralModel level and harmonics | `level.innovation[0]` | 1.002 to 1.005 | 746 | 1.024 to 1.239, ESS 15 |
+| StructuralModel level and harmonics | `season.innovation[0]` | 1.001 to 1.014 | 593 | 1.240 to 2.308, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[1]` | 1.000 to 1.012 | 564 | 1.211 to 2.505, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[2]` | 1.001 to 1.011 | 628 | 1.116 to 2.296, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[3]` | 1.000 to 1.009 | 582 | 1.144 to 2.575, ESS 5 |
+| StructuralModel trend | `trend.innovation[0]` | 1.002 to 1.012 | 340 | 1.063 to 2.587, ESS 5 |
+| StructuralModel trend | `trend.innovation[1]` | 1.001 to 1.009 | 385 | 1.063 to 1.415, ESS 9 |
+| StructuralModel trend, Student-t | `trend.innovation[0]` | 1.002 to 1.017 | 301 | 1.052 to 1.872, ESS 6 |
+| StructuralModel trend, Student-t | `trend.innovation[1]` | 1.001 to 1.010 | 384 | 1.086 to 1.764, ESS 6 |
+| StructuralModel trend, damping 0.9 | `trend.innovation[0]` | 1.002 to 1.017 | 350 | 1.080 to 2.387, ESS 5 |
+| StructuralModel trend, damping 0.9 | `trend.innovation[1]` | 1.002 to 1.016 | 425 | 1.082 to 1.882, ESS 6 |
 
-The local level has one state variance, so its balanced and near-zero second variance
-regimes simulate the same series and it has eight distinct settings, not ten. Its one
-setting at or below 1.01 is the near-zero observation variance regime at 200 points,
-where the data pin down the states. Its R-hat was 1.022 to 1.171 in the other seven, so
-read its ordinary R-hat and ESS warnings with that in mind. Samplers
-not in the table were not measured and carry no record; that includes `StructuralModel`
-level, seasonal and regression components, a trend component with a state or the
-observation variance fixed or with damping below 0.9, the Student-t structural sampler
-and the local level fitted with `exog`.
+At these 500 draws per chain the worst fits still miss this library's thresholds, an R-hat
+of 1.01 and an ESS of 400, and are flagged. The harmonics miss on R-hat, the plain
+`BayesianLocalLinearTrend` on ESS, and the other four trends on both. Give those more
+draws. The `warnings()` of a fit are still the check to read.
+
+The models with one state variance have no second one, so two of their ten settings
+repeat two others.
+
+R-hat compares chains, so it cannot show a region that no chain visits. Two cases are
+known:
+
+- An initial state far from the data. We fitted 20 points alternating between 200 and
+  201 with `InverseGamma(3, 1)` priors and the default `initial_mean=0` and
+  `initial_variance=100`. Almost all of the exact posterior has a process variance large
+  enough to jump from 0 to 200, with a mean of 1,446. Every chain instead stayed at small
+  variances, with a mean of 0.27 and an R-hat of 1.00. Set the initial mean to about the
+  first observation, or raise the initial variance to cover it.
+- Two components that explain the same variation, such as an autoregression with a
+  coefficient near 0 beside the observation noise, with priors far below the data's scale.
+  A chain stays at one way of dividing the variation. R-hat shows it unless all chains
+  choose the same way. Leave one of the two out.
+
+The code `known_limitation` marks a fit whose sampler has a documented problem. No current
+sampler has one, but a `StructuralFit` saved by an earlier version with an inferred
+variance carries it when loaded, because its draws came from the old sampler: refit it.
 
 ```bash
 ./scripts/dev_pytest.sh -q tests/test_smoke.py  # builds the extension into .pybuild
 PYTHONPATH=.pybuild python -m benchmarks.state_variance_mixing
 ```
 
-The local-linear-trend rows reproduce the figures of the earlier
-`llt_variance_mixing` benchmark (commit `e9039d8`) exactly.
 ## `ParamRef` and `Expr` operators
 
 ```python
@@ -1350,7 +1443,9 @@ Forecasting models accept any real numeric array-like for observations, `exog` a
 priors: float or integer NumPy arrays in any memory layout, or lists. They follow the
 same exact-conversion rule as `ModelBuilder` data above, so boolean, complex, string
 and object arrays, masked entries, values float64 would round, ragged lists and the
-wrong number of dimensions raise a `ValueError` naming the argument.
+wrong number of dimensions raise a `ValueError` naming the argument. The Python layer
+around them (`ForecastSession`, `NamedDesign`, `ForecastDraws`, `backtest()`,
+`naive_forecast()` and the scores) refuses masked entries too.
 
 ## Result types
 

@@ -2,14 +2,31 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import blake2b
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 
 
+def _has_masked(values: Any) -> bool:
+    if isinstance(values, np.ma.MaskedArray):
+        return bool(np.ma.is_masked(values))
+    return isinstance(values, (list, tuple)) and any(
+        _has_masked(value) for value in values if isinstance(value, (list, tuple, np.ma.MaskedArray)))
+
+
+def _floats(values: Any, subject: str) -> np.ndarray:
+    """``values`` as a float64 array. Masked entries are refused, in the words of the native
+    conversion, because NumPy's conversion drops the mask and leaves the hidden values as data."""
+    if _has_masked(values):
+        raise ValueError(f"{subject} is a masked array with masked entries, and the mask would be ignored; "
+            "fill them explicitly, for example with .filled(np.nan) where missing values are allowed")
+    return np.asarray(values, dtype=float)
+
+
 def _draws(samples: Any, actual: Any) -> tuple[np.ndarray, np.ndarray]:
-    actual = np.asarray(actual, dtype=float)
-    samples = np.asarray(samples, dtype=float)
+    actual = _floats(actual, "actual")
+    samples = _floats(samples, "samples")
     # Accept (sample, *target_shape) or (chain, draw, *target_shape).
     n_axes = samples.ndim - actual.ndim
     if n_axes not in (1, 2) or samples.shape[n_axes:] != actual.shape:
@@ -56,7 +73,7 @@ def _quantiles(draws: np.ndarray, probabilities: Any) -> np.ndarray:
 def interval_score(actual: Any, lower: Any, upper: Any, alpha: float = 0.05) -> np.ndarray:
     """Proper score for a central (1-alpha) prediction interval; lower is better."""
     actual, lower, upper = np.broadcast_arrays(
-        np.asarray(actual, dtype=float), np.asarray(lower, dtype=float), np.asarray(upper, dtype=float)
+        _floats(actual, "actual"), _floats(lower, "lower"), _floats(upper, "upper")
     )
     if not np.isfinite(alpha) or not 0 < alpha < 1:
         raise ValueError("alpha must lie strictly between zero and one")
@@ -83,7 +100,7 @@ def crps(samples: Any, actual: Any) -> np.ndarray:
 def weighted_interval_score(samples: Any, actual: Any, levels: Sequence[float] = (0.5, 0.8, 0.95)) -> np.ndarray:
     """Standard WIS: median error plus alpha/2-weighted interval scores, divided by K+0.5."""
     draws, actual = _draws(samples, actual)
-    levels = np.asarray(levels, dtype=float)
+    levels = _floats(levels, "levels")
     if levels.ndim != 1 or not levels.size or not np.isfinite(levels).all() or np.any((levels <= 0) | (levels >= 1)):
         raise ValueError("levels must be a nonempty sequence strictly between zero and one")
     if len(np.unique(levels)) != len(levels):
@@ -124,7 +141,7 @@ def score_forecast(samples: Any, actual: Any, levels: Sequence[float] = (0.5, 0.
 
 def seasonal_naive(observations: Any, steps: int, period: int = 1) -> np.ndarray:
     """Repeat the latest complete seasonal cycle along the final time axis."""
-    y = np.asarray(observations, dtype=float)
+    y = _floats(observations, "observations")
     if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
         raise ValueError("steps must be a positive integer")
     if isinstance(period, bool) or not isinstance(period, (int, np.integer)) or period < 1:
@@ -141,7 +158,7 @@ def naive_forecast(observations: Any, steps: int, *, period: int = 1, draws: int
     by complete time columns to preserve empirical dependence across panel series.
     This baseline does not integrate uncertainty in the innovation distribution.
     """
-    y = np.asarray(observations, dtype=float)
+    y = _floats(observations, "observations")
     point = seasonal_naive(y, steps, period)
     if isinstance(draws, bool) or not isinstance(draws, (int, np.integer)) or draws < 1:
         raise ValueError("draws must be a positive integer")
@@ -153,7 +170,11 @@ def naive_forecast(observations: Any, steps: int, *, period: int = 1, draws: int
     if residuals.shape[-1] == 0:
         raise ValueError("no observed seasonal differences")
     residuals = residuals - residuals.mean(axis=-1, keepdims=True)
-    rng = np.random.default_rng(seed)
+    # Keyed to the series as well, so that baselines of separate series at one
+    # seed do not resample the same positions. One form for every zero and NaN.
+    canonical = np.where(np.isnan(y), np.nan, y + 0.0).astype("<f8")
+    key = blake2b(repr(y.shape).encode() + canonical.tobytes(), digest_size=16)
+    rng = np.random.default_rng([seed, int.from_bytes(key.digest(), "little")])
     paths = np.empty((draws,) + point.shape)
     for h in range(steps):
         innovation = np.moveaxis(np.take(residuals, rng.integers(residuals.shape[-1], size=draws), axis=-1), -1, 0)
@@ -528,7 +549,7 @@ def backtest(
     are evaluated. Seeds depend on origin and survive fold reordering.
     """
     from ._rustmc import forecast_cell_seed
-    y = np.asarray(observations, dtype=float)
+    y = _floats(observations, "observations")
     if y.ndim not in (1, 2) or np.isinf(y).any():
         raise ValueError("observations must be a series or panel, finite or NaN")
     for name, value in (("horizon", horizon), ("step", step)):
@@ -545,8 +566,8 @@ def backtest(
         isinstance(o, bool) or not isinstance(o, (int, np.integer)) or o < 1 or o + horizon > y.shape[-1] for o in origins
     ):
         raise ValueError("origins must be unique positive training lengths with complete test horizons")
-    x = None if exog is None else np.asarray(exog, dtype=float)
-    e = None if exposure is None else np.asarray(exposure, dtype=float)
+    x = None if exog is None else _floats(exog, "exog")
+    e = None if exposure is None else _floats(exposure, "exposure")
     if x is not None and (x.ndim != y.ndim + 1 or x.shape[:-2] != y.shape[:-1] or x.shape[-2] != y.shape[-1] or not np.isfinite(x).all()):
         raise ValueError("exog must align with observations and add a final feature axis")
     if e is not None and (e.shape != y.shape or not np.isfinite(e).all()):
@@ -571,7 +592,9 @@ def backtest(
                 forecast_options["exposure"] = e[..., origin:origin+horizon].copy()
             fit = candidate.fit(train, **fit_options)
             forecast = fit.forecast(horizon, **forecast_options)
-            samples = np.asarray(forecast.observation_samples)
+            samples = forecast.observation_samples
+            if not _has_masked(samples):  # score_forecast refuses a mask, which asarray would drop
+                samples = np.asarray(samples)
             scores = score_forecast(samples, truth, levels)
             baseline = None
             baseline_samples = None

@@ -1,4 +1,6 @@
 """Forecast workflow contracts: proper scores, temporal splits, paths and artifacts."""
+import datetime
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -124,6 +126,152 @@ def test_session_feature_validation_and_transactional_refit():
         r.ForecastSession(Model(), [1., 2.], fit_kwargs={"exog": np.ones((2, 1))})
 
 
+def test_unnamed_session_refuses_names_it_cannot_check():
+    class Model:
+        def fit(self, y, exog, **kwargs):
+            return SimpleNamespace(forecast=lambda steps, exog, **kw: SimpleNamespace(
+                observation_samples=np.broadcast_to(exog[:, 0], (1, 5, steps))))
+    session = r.ForecastSession(Model(), [1., 2., 3.], exog=np.ones((3, 2)))
+    future = np.array([[1., 2.], [3., 4.]])
+    named = r.NamedDesign(future, ("price", "holiday"))
+    for call in (lambda: session.forecast(2, exog=named), lambda: session.update([4., 5.], exog=named),
+                 lambda: r.forecast_scenarios(session, {"base": named})):
+        with pytest.raises(ValueError, match="trained without feature names.*NamedDesign.*training order"):
+            call()
+    assert len(session.observations) == 3
+    np.testing.assert_array_equal(session.forecast(2, exog=named.values).observation_mean, [1., 3.])
+    session.update([4., 5.], exog=future)
+    assert len(session.observations) == 5
+
+
+class Frame:
+    """The parts of a pandas or polars DataFrame that a session reads."""
+    def __init__(self, data):
+        self.columns = list(data)
+        self.data = data
+
+    def to_numpy(self):
+        return np.column_stack([self.data[name] for name in self.columns])
+
+    def __array__(self, dtype=None, copy=None):
+        return self.to_numpy().astype(dtype or float)
+
+
+@pytest.fixture(params=["stand-in", "pandas"])
+def frame(request):
+    return Frame if request.param == "stand-in" else pytest.importorskip("pandas").DataFrame
+
+
+class FirstColumnModel:
+    """Forecasts the first design column, so a reordered design shows in the output."""
+    def fit(self, y, exog=None, **kwargs):
+        return SimpleNamespace(forecast=lambda steps, exog=None, **kw: SimpleNamespace(
+            observation_samples=np.broadcast_to(np.asarray(exog)[:, 0], (1, 5, steps))))
+
+
+def test_data_frame_columns_are_checked_like_named_features(frame):
+    price, holiday = [20., 21., 22.], [0., 1., 0.]
+    session = r.ForecastSession(FirstColumnModel(), [1., 2., 3.], exog=frame({"price": price, "holiday": holiday}))
+    assert session.features == ("price", "holiday")
+    ordered, reordered = frame({"price": price, "holiday": holiday}), frame({"holiday": holiday, "price": price})
+    other = frame({"price": price, "promotion": holiday})
+    for design, message in ((reordered, "training order"), (other, "training order"),
+                            (r.NamedDesign(np.ones((3, 2)), ("holiday", "price")), "training order"),
+                            (np.ones((3, 2)), "NamedDesign or a DataFrame")):
+        for call in (lambda: session.forecast(3, exog=design), lambda: session.update([4., 5., 6.], exog=design),
+                     lambda: r.forecast_scenarios(session, {"base": design})):
+            with pytest.raises(ValueError, match=message):
+                call()
+    assert len(session.observations) == 3
+    for design in (ordered, r.NamedDesign(np.column_stack([price, holiday]), ("price", "holiday"))):
+        np.testing.assert_array_equal(session.forecast(3, exog=design).observation_mean, price)
+        scenario = r.forecast_scenarios(session, {"base": design}).forecasts["base"]
+        np.testing.assert_array_equal(scenario.observation_mean, price)
+    session.update([4., 5., 6.], exog=ordered)
+    assert session.exog.shape == (6, 2)
+
+
+def test_named_session_accepts_a_matching_data_frame(frame):
+    design = r.NamedDesign(np.ones((3, 2)), ("price", "holiday"))
+    session = r.ForecastSession(FirstColumnModel(), [1., 2., 3.], exog=design)
+    np.testing.assert_array_equal(
+        session.forecast(2, exog=frame({"price": [7., 8.], "holiday": [0., 1.]})).observation_mean, [7., 8.])
+    with pytest.raises(ValueError, match="training order"):
+        session.forecast(2, exog=frame({"holiday": [0., 1.], "price": [7., 8.]}))
+
+
+def test_data_frame_names_need_a_named_session(frame):
+    named = frame({"price": [7., 8.], "holiday": [0., 1.]})
+    session = r.ForecastSession(FirstColumnModel(), [1., 2., 3.], exog=np.ones((3, 2)))
+    with pytest.raises(ValueError, match="trained without feature names"):
+        session.forecast(2, exog=named)
+    with pytest.raises(ValueError, match="require a ForecastSession"):
+        r.forecast_scenarios(session.fit, {"base": named})
+    # Columns labeled 0, 1, ... are what a frame made from an array has: no names.
+    unnamed = frame({0: [7., 8.], 1: [0., 1.]})
+    np.testing.assert_array_equal(session.forecast(2, exog=unnamed).observation_mean, [7., 8.])
+    assert r.ForecastSession(FirstColumnModel(), [1., 2.], exog=unnamed).features is None
+    with pytest.raises(ValueError, match="trained without feature names"):
+        session.forecast(2, exog=frame({1: [0., 1.], 0: [7., 8.]}))
+
+
+def test_a_panel_of_data_frames_is_checked(frame):
+    class PanelModel:
+        def fit(self, y, exog, **kwargs):
+            return SimpleNamespace(forecast=lambda steps, exog, **kw: SimpleNamespace(
+                observation_samples=np.broadcast_to(exog[..., 0], (1, 5, len(y), steps))))
+    one, other = {"price": [7., 8.], "holiday": [0., 1.]}, {"holiday": [0., 1.], "price": [7., 8.]}
+    session = r.ForecastSession(PanelModel(), np.ones((2, 2)), exog=[frame(one), frame(one)])
+    assert session.features == ("price", "holiday")
+    np.testing.assert_array_equal(session.forecast(2, exog=[frame(one)] * 2).observation_mean, [[7., 8.]] * 2)
+    with pytest.raises(ValueError, match="training order"):
+        session.forecast(2, exog=[frame(other)] * 2)
+    for mixed in ([frame(one), frame(other)], (frame(one), np.ones((2, 2)))):
+        for call in (lambda: session.forecast(2, exog=mixed), lambda: session.update(np.ones((2, 2)), exog=mixed),
+                     lambda: r.forecast_scenarios(session, {"base": mixed}),
+                     lambda: r.forecast_scenarios(session.fit, {"base": mixed}),
+                     lambda: r.ForecastSession(PanelModel(), np.ones((2, 2)), exog=mixed)):
+            with pytest.raises(ValueError, match="every design of a panel"):
+                call()
+
+
+def test_repeated_data_frame_columns_are_refused():
+    pandas = pytest.importorskip("pandas")
+    repeated = pandas.DataFrame([[7., 0.], [8., 1.]], columns=["price", "price"])
+    with pytest.raises(ValueError, match="column names must be unique"):
+        r.ForecastSession(FirstColumnModel(), [1., 2.], exog=repeated)
+
+
+def test_data_frame_columns_need_not_be_strings():
+    pandas = pytest.importorskip("pandas")
+    # get_dummies labels its columns with the values it found: here numbers and NaN, then booleans.
+    def dummies(values):
+        return pandas.get_dummies(pandas.Series(values), dummy_na=None in values, dtype=float)
+    for values in ([1.5, 2.5, None], [False, True]):
+        session = r.ForecastSession(FirstColumnModel(), [1.] * len(values), exog=dummies(values))
+        design = dummies(values)
+        np.testing.assert_array_equal(
+            session.forecast(len(values), exog=design).observation_mean, [1.] + [0.] * (len(values) - 1))
+        with pytest.raises(ValueError, match="training order"):
+            session.forecast(len(values), exog=design.iloc[:, ::-1])
+        with pytest.raises(ValueError, match="NamedDesign or a DataFrame"):
+            session.forecast(len(values), exog=design.to_numpy())
+    missing = pandas.DataFrame([[7.], [8.]], columns=pandas.Index([pandas.NA], dtype=object))
+    session = r.ForecastSession(FirstColumnModel(), [1., 2.], exog=missing)
+    np.testing.assert_array_equal(session.forecast(2, exog=missing).observation_mean, [7., 8.])
+
+
+def test_session_without_a_design_still_takes_one_with_no_columns():
+    fixed = r.VarianceParameter.fixed
+    model = r.StructuralModel([r.StructuralComponent.level("level", fixed(.1), 0., 1.)], fixed(.2))
+    session = r.ForecastSession(model, [1., 2., 3.], fit_kwargs=dict(chains=1, draws=4, warmup=1))
+    empty = r.NamedDesign(np.empty((2, 0)), ())
+    assert session.forecast(2, exog=empty).observation_samples.shape == (1, 4, 2)
+    assert r.forecast_scenarios(session, {"base": empty}).forecasts["base"].observation_samples.shape == (1, 4, 2)
+    with pytest.raises(r.InferenceError, match="total regression features"):
+        session.forecast(2, exog=r.NamedDesign(np.ones((2, 1)), ("price",)))
+
+
 def test_missing_baseline_does_not_discard_model_fold():
     class Model:
         def fit(self, y, **kwargs):
@@ -140,3 +288,50 @@ def test_forecast_arithmetic_checks_range():
     np.testing.assert_allclose(f.observation_mean, 1e308)
     with pytest.raises(ValueError, match="floating-point"):
         _ = f.cumulative_observation_samples
+
+
+@pytest.mark.parametrize("series", [
+    [("east", 1), ("east", 2)],
+    [("east", (1, "a")), ("east", (1, "b"))],
+    list(np.array([1, 2])),
+    [("east", np.int64(1)), ("east", np.int64(2))],
+    [np.float32(0.1), np.float32(0.2)],
+    [True, np.bool_(False)],
+    [None, ("east", None)],
+])
+def test_series_labels_survive_save_and_load(tmp_path, series):
+    forecast = r.ForecastDraws(np.ones((1, 3, 2, 4)), series=series)
+    forecast.save(tmp_path / "forecast.npz")
+    loaded = r.ForecastDraws.load(tmp_path / "forecast.npz")
+    assert loaded.series == forecast.series
+    assert {label: i for i, label in enumerate(loaded.series)} == {label: i for i, label in enumerate(series)}
+    assert [type(label) for label in loaded.series] == [
+        type(label.item() if isinstance(label, np.generic) else label) for label in series]
+
+
+def test_multiindex_labels_survive_save_and_load(tmp_path):
+    pd = pytest.importorskip("pandas")
+    index = pd.MultiIndex.from_product([["east", "west"], [1, 2]])
+    forecast = r.ForecastDraws(np.ones((1, 3, 4, 2)), series=index)
+    forecast.save(tmp_path / "forecast.npz")
+    assert r.ForecastDraws.load(tmp_path / "forecast.npz").series == tuple(index)
+
+
+def test_a_tuple_labeled_forecast_saved_by_0_16_loads(tmp_path):
+    # What 0.16.0 wrote for these labels, and then could not read back.
+    path = tmp_path / "forecast.npz"
+    np.savez_compressed(path, observations=np.ones((1, 3, 2, 4)), metadata=np.array(
+        '{"format": "rustmc.forecast", "version": 1, "dates": null, '
+        '"series": [["east", 1], ["east", 2]], "metadata": {}, "has_mean": false}'))
+    assert r.ForecastDraws.load(path).series == (("east", 1), ("east", 2))
+
+
+@pytest.mark.parametrize("label", [
+    np.datetime64("2026-01-01T00", "ns"), np.timedelta64(1, "ns"), datetime.date(2026, 1, 1), 1 + 2j,
+    float("nan"), float("inf"), np.float32("nan"), ("east", float("nan")), ("east", ("a", datetime.date(2026, 1, 1))),
+])
+def test_save_refuses_and_names_any_other_label(tmp_path, label):
+    path = tmp_path / "forecast.npz"
+    with pytest.raises(TypeError, match=re.escape(f"cannot save {label!r} as a series label")):
+        r.ForecastDraws(np.ones((1, 3, 1, 4)), series=[label]).save(path)
+    assert not path.exists()
