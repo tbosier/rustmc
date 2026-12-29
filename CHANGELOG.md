@@ -188,6 +188,26 @@ versioning while the public API is stabilized.
 - The reference no longer says that `FitResult.posterior_predictive(n_samples=n)` always
   returns `n` rows. It uses each posterior draw at most once, so a request for more than
   `chains * draws` returns one row per draw, as before.
+- Binomial draws no longer hang, and match the probability they are given. They split the rest of a
+  known ultimate over its open lags in `DirichletMultinomialRunoff`, and are behind
+  `Binomial::sample`, `BinomialLogit::sample` and `BetaBinomial::sample` in Rust. They
+  came from rand_distr 0.4.3, which has three faults. With fewer than 10 events expected
+  among very many, rounding could leave a draw looping forever, with a chance of up to
+  9e-8 a draw at 1e9 events and 1e-10 at 1e6. With at least 10 expected on both sides, the
+  count 0 came out about twice as often as it should (above a probability of one half, the
+  full count did), which is at most one extra in 22,000 draws. From about 1e14 events,
+  other counts were off too: in the worst case measured, one count came out 2.7 times as
+  often as it should, and in another the mean was 0.3% too high. The new draws were
+  checked against exact probabilities up to 9e15 events. The probability given is itself
+  rounded to about 1e-16, so near the 9e15 limit a runoff fit can still be wrong about an
+  event expected about once: in one case it left the last period empty 59% of the time
+  instead of 50%. At 1e15 and below it was right. **Seeded draws change** for
+  runoff fits with a known ultimate that has two or more open lag categories, if a split
+  expects at least 10 events on both sides or divides more than 2^31 - 1. Later draws in
+  the same chain can change with them, including those for unknown ultimates. The three
+  Rust samplers change when the probability they draw with gives at least 10 expected
+  successes and 10 failures. Other draws stay the same, except for up to about 3 in a
+  million at 1e9 events, where the old rounding mattered.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
   summing each total with its children. Before, a reconciled total of 30 mixed into a

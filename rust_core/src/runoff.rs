@@ -6,9 +6,8 @@
 //! `count[lag] ~ Poisson(lambda * p[lag])`. Currency is not a count observation.
 //! The final category is an unscheduled tail, never a dated calendar payment.
 
-use rand::{distributions::Open01, Rng};
 use rand_chacha::ChaCha8Rng;
-use rand_distr::{Beta, Binomial, Distribution, Gamma};
+use rand_distr::{Beta, Distribution, Gamma};
 
 use crate::count_sampling::MAX_EXACT_COUNT;
 use crate::forecast_common::{
@@ -224,32 +223,7 @@ fn dirichlet(alpha: &[f64], rng: &mut ChaCha8Rng) -> Result<Vec<f64>, RunoffErro
 
 fn binomial(n: u64, probability: f64, rng: &mut ChaCha8Rng) -> Result<u64, RunoffError> {
     let probability = probability.clamp(0.0, 1.0);
-    let p = probability.min(1.0 - probability);
-    // rand_distr 0.4's BINV uses powi(i32), so it incorrectly dispatches sparse
-    // n > i32::MAX cases to BTPE, whose rejection envelope can be invalid.
-    // Exact geometric waiting times handle these rare-event binomials in O(np).
-    if n > i32::MAX as u64 && n as f64 * p < 10.0 && p > 0.0 {
-        let mut remaining = n;
-        let mut events = 0_u64;
-        let log_failure = (-p).ln_1p();
-        while remaining > 0 {
-            let uniform: f64 = rng.sample(Open01);
-            let failures = (uniform.ln() / log_failure).floor();
-            if failures >= remaining as f64 {
-                break;
-            }
-            remaining -= failures as u64 + 1;
-            events += 1;
-        }
-        return Ok(if probability <= 0.5 {
-            events
-        } else {
-            n - events
-        });
-    }
-    Ok(Binomial::new(n, probability)
-        .map_err(|e| numerical(e.to_string()))?
-        .sample(rng))
+    crate::modeling::dist::Binomial::sample(n, probability, rng).map_err(numerical)
 }
 
 fn poisson(mean: f64, rng: &mut ChaCha8Rng) -> Result<u64, RunoffError> {
@@ -779,6 +753,7 @@ mod tests {
     use super::*;
     use crate::seeding::chain_seed;
     use rand::SeedableRng;
+    use rand_distr::Binomial;
 
     fn config(alpha: Vec<f64>) -> RunoffConfig {
         RunoffConfig {
@@ -1075,6 +1050,10 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert!((mean_var(&complements).0 - 2.0).abs() < 0.03);
+        // This seed's first uniform is 1 - 1.5e-8, where rand_distr's sampler
+        // never returned.
+        let mut rng = ChaCha8Rng::seed_from_u64(6_166_858);
+        assert!(binomial(1_000_000_000, 2e-9, &mut rng).unwrap() < 20);
         let triangle = PaymentTriangle {
             counts: vec![vec![Some(0), None], vec![None, None]],
             origins: vec![0, 1],

@@ -325,28 +325,65 @@ impl Binomial {
         }
     }
 
-    /// A draw: rand_distr's sampler (inversion below a mean of 10, BTPE
-    /// above), except for more than `2^31 - 1` trials with a mean below 10.
-    /// rand_distr takes BTPE there, outside the range it is valid in (it
-    /// panics at `n = 2^31`, `p = 2^-31`), and this uses inversion.
+    /// A draw, by inversion if fewer than 10 successes or fewer than 10
+    /// failures are expected, and by transformed rejection otherwise. It uses
+    /// no random numbers if `p` is 0 or 1.
+    ///
+    /// rand_distr 0.4.3 is not used because its sampler can loop forever below
+    /// a mean of 10 (one draw in 2e7 at `n = 1e9`, `p = 2e-9`), gives 0 twice
+    /// its probability above it, and is inaccurate from about 1e14 trials.
     pub fn sample<G: Rng + ?Sized>(n: u64, p: f64, rng: &mut G) -> Result<u64, String> {
         require(is_probability(p), "Binomial::sample", "p must be in [0, 1]")?;
         let small = p.min(1.0 - p);
-        if n > i32::MAX as u64 && small > 0.0 && (n as f64) * small < 10.0 {
-            let k = binomial_inversion(n, small, rng);
-            return Ok(if p <= 0.5 { k } else { n - k });
+        let k = if small == 0.0 {
+            0
+        } else if (n as f64) * small < 10.0 {
+            binomial_inversion(n, small, rng)
+        } else {
+            binomial_rejection(n, small, rng)
+        };
+        Ok(if p <= 0.5 { k } else { n - k })
+    }
+}
+
+/// A binomial draw with `p <= 1/2` and a mean `n p` of at least 10, by
+/// Hörmann's transformed rejection BTRS (1993, "The generation of binomial
+/// random variates", J. Stat. Comput. Simul. 46), with the acceptance test in
+/// the saddle-point form of the mass, which stays accurate at large `n`.
+fn binomial_rejection<G: Rng + ?Sized>(n: u64, p: f64, rng: &mut G) -> u64 {
+    let (n_real, q) = (n as f64, 1.0 - p);
+    let sd = (n_real * p * q).sqrt();
+    let b = 1.15 + 2.53 * sd;
+    let a = -0.0873 + 0.0248 * b + 0.01 * p;
+    let alpha = (2.83 + 5.1 / b) * sd;
+    let squeeze = 0.92 - 4.2 / b;
+    // Counts are proposed as whole steps from the center. Near 2^53 the sum of
+    // the two has no bits for a fraction, and above it none for every count.
+    let center = (n_real * p).floor();
+    let rest = n_real * p - center + 0.5;
+    let log_mass = |k: f64| ln_binomial_raw(k, n_real, p, q);
+    let mode = ((n_real + 1.0) * p).floor();
+    loop {
+        let u = rng.sample::<f64, _>(Open01) - 0.5;
+        let v: f64 = rng.sample(Open01);
+        let distance = 0.5 - u.abs();
+        let step = ((2.0 * a / distance + b) * u + rest).floor() as i64;
+        let Some(k) = (center as u64).checked_add_signed(step).filter(|&k| k <= n) else {
+            continue;
+        };
+        if (distance >= 0.07 && v <= squeeze)
+            || (v * alpha / (a / (distance * distance) + b)).ln()
+                <= log_mass(k as f64) - log_mass(mode)
+        {
+            return k;
         }
-        Ok(rand_distr::Binomial::new(n, p)
-            .map_err(|e| format!("Binomial::sample: {e}"))?
-            .sample(rng))
     }
 }
 
 /// A binomial draw with `p <= 1/2` and a mean `n p` below 10, by sequential
-/// inversion from `P(K = 0) = (1 - p)^n`, as rand_distr's BINV does but with
-/// that term as `exp(n ln(1 - p))`, so `n` is not limited to `i32`. A
-/// uniform still left after the terms reach 0 (or after `n`), which only
-/// the rounding of the masses leaves, is discarded and drawn again.
+/// inversion from `P(K = 0) = exp(n ln(1 - p))`. A uniform still left after
+/// the terms reach 0 (or after `n`), which the rounding of the masses leaves
+/// to at most about one draw in 1e14, is discarded and drawn again.
 fn binomial_inversion<G: Rng + ?Sized>(n: u64, p: f64, rng: &mut G) -> u64 {
     let q = 1.0 - p;
     let s = p / q;
