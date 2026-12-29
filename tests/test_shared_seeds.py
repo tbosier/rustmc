@@ -137,11 +137,55 @@ def test_a_fit_forecasts_with_the_same_noise_whatever_the_future_inputs():
 
 
 def test_naive_forecasts_of_separate_series_are_independent_at_one_seed():
-    a, b = (mc.naive_forecast(walk(k), 3, draws=4000)[..., -1].ravel() for k in (1, 2))
-    # The two series have different residuals, so shared resampling indices show
-    # as identical ranks within one series rather than as correlation across two.
-    twin = mc.naive_forecast(walk(1) + 1e-3 * np.arange(60) ** 1.5, 3, draws=4000)[..., -1].ravel()
-    assert abs(np.corrcoef(a, twin)[0, 1]) < LIMIT and abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+    # Multiples of 1/1024 and 32 residuals, so that centering is exact.
+    first, second = (np.round(walk(k)[:33] * 1024) / 1024 for k in (1, 2))
+    a, b = (mc.naive_forecast(y, 3, draws=4000)[..., -1].ravel() for y in (first, second))
+    # Shared resampling positions show as correlation only between series with like
+    # residuals. The second twin has the same centered residuals as the first series.
+    for twin in (first + 1e-3 * np.arange(33) ** 1.5, first + 0.5 * np.arange(33)):
+        c = mc.naive_forecast(twin, 3, draws=4000)[..., -1].ravel()
+        assert abs(np.corrcoef(a, c)[0, 1]) < LIMIT
+    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+
+
+def test_a_naive_forecast_ignores_how_zero_and_missing_are_written():
+    y = np.array([0.0, 1.0, np.nan, 0.0, 2.0, 0.0, 3.0])
+    other = np.where(y == 0, -0.0, np.where(np.isnan(y), -np.nan, y)).astype(">f8")
+    np.testing.assert_array_equal(mc.naive_forecast(y, 3), mc.naive_forecast(other, 3))
+
+
+def test_predictions_do_not_share_noise_when_first_draws_saturate():
+    # Both fits' first draws of `p` round to 1, so one draw cannot tell them apart.
+    def fit(observed):
+        builder = mc.ModelBuilder(data={"y": np.array([observed])})
+        builder.normal_likelihood("obs", builder.beta_prior("p", 1.0, 0.05), 1.0, "y")
+        return mc.sample(builder.build(), seed=42, show_progress=False)
+
+    fits = [fit(0.26), fit(0.39)]
+    first = [f.get_samples_2d()["p"].reshape(-1)[0] for f in fits]
+    assert min(first) > 1 - 1e-12
+    a, b = (np.asarray(f.predict()["obs"]).ravel() for f in fits)
+    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+
+
+def test_one_set_of_values_split_into_other_programs_is_other_data():
+    model = mc.BayesianHierarchicalMean(group_variance_prior=IG(3.0, 2.0), program_variance_prior=IG(3.0, 2.0),
+                                        observation_variance_prior=IG(3.0, 2.0))
+    a, b = (model.fit(series, [0, 0], **SCHEDULE).get_samples_2d()["population_mean"].ravel()
+            for series in ([[1.0], [2.0, 3.0]], [[1.0, 2.0], [3.0]]))
+    assert abs(np.corrcoef(a, b)[0, 1]) < LIMIT
+
+
+def test_prior_simulations_at_one_seed_share_their_noise():
+    # A prior has no data. Two of them compared at one seed should differ by
+    # their priors, not by simulation noise.
+    V = mc.VarianceParameter.inverse_gamma
+
+    def simulated(level):
+        model = mc.StructuralModel([mc.StructuralComponent.level("level", V(3.0, 0.2), level, 4.0)], V(3.0, 0.7))
+        return np.asarray(model.prior_predict(3, draws=200, seed=5).observation_samples)
+
+    np.testing.assert_allclose(simulated(2.0) - simulated(0.0), 2.0, atol=1e-9)
 
 
 def test_runoff_draws_of_separate_triangles_are_independent_at_one_seed():
@@ -153,12 +197,16 @@ def test_runoff_draws_of_separate_triangles_are_independent_at_one_seed():
 @pytest.mark.parametrize("name", MODELS)
 def test_posterior_draws_of_separate_series_are_independent_at_one_seed(name):
     fit, _ = MODELS[name]
-    a, b = (fit(k).get_samples_2d() for k in (1, 2))
+    a, b = (fit(k) for k in (1, 2))
+    ess = [d["ess_bulk"] for f in (a, b) for d in f.diagnostics()]
+    lowest = min(v for v in ess if np.isfinite(v))
+    a, b = (f.get_samples_2d() for f in (a, b))
     compared = 0
     for parameter in a:
         x, y = (np.asarray(s[parameter]) for s in (a, b))
         x, y = (s.reshape(s.shape[0] * s.shape[1], -1)[:, 0] for s in (x, y))
         if x.std() > 0 and y.std() > 0:
             compared += 1
-            assert abs(np.corrcoef(x, y)[0, 1]) < 0.2, parameter
+            # Correlated draws are worth fewer, so chance correlations are larger.
+            assert abs(np.corrcoef(x, y)[0, 1]) < 5 / np.sqrt(lowest), parameter
     assert compared

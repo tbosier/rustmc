@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import blake2b
 from typing import Any, Mapping, Sequence
-from zlib import crc32
 
 import numpy as np
 
@@ -155,8 +155,10 @@ def naive_forecast(observations: Any, steps: int, *, period: int = 1, draws: int
         raise ValueError("no observed seasonal differences")
     residuals = residuals - residuals.mean(axis=-1, keepdims=True)
     # Keyed to the series as well, so that baselines of separate series at one
-    # seed do not resample the same positions.
-    rng = np.random.default_rng([seed, crc32(residuals.tobytes())])
+    # seed do not resample the same positions. One form for every zero and NaN.
+    canonical = np.where(np.isnan(y), np.nan, y + 0.0).astype("<f8")
+    key = blake2b(repr(y.shape).encode() + canonical.tobytes(), digest_size=16)
+    rng = np.random.default_rng([seed, int.from_bytes(key.digest(), "little")])
     paths = np.empty((draws,) + point.shape)
     for h in range(steps):
         innovation = np.moveaxis(np.take(residuals, rng.integers(residuals.shape[-1], size=draws), axis=-1), -1, 0)

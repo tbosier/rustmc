@@ -8,7 +8,7 @@ use crate::autodiff::Evaluator;
 use crate::data::{DataBinding, DataInputs};
 use crate::graph::{Graph, ObservationHead, ParamTransform};
 use crate::sampler::{check_request_size, SampleResult, MAX_RETAINED_VALUES};
-use crate::seeding::{posterior_seed, stream_seed, POSTERIOR_PREDICT_SEED_DOMAIN};
+use crate::seeding::{key_draws, posterior_seed, stream_seed, POSTERIOR_PREDICT_SEED_DOMAIN};
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -120,8 +120,13 @@ impl ModelFit {
     /// The stream predictions at `seed` draw from, keyed to this posterior so
     /// that separate fits predicted at one seed do not share their noise.
     fn predictive_rng(&self, seed: u64) -> ChaCha8Rng {
-        let first = self.raw.samples.first().and_then(|chain| chain.first());
-        let seed = posterior_seed(seed, first.into_iter().flatten().copied());
+        let draws = self
+            .raw
+            .samples
+            .iter()
+            .take(1)
+            .flat_map(|chain| key_draws(chain));
+        let seed = posterior_seed(seed, draws.flatten().copied());
         ChaCha8Rng::seed_from_u64(stream_seed(seed, POSTERIOR_PREDICT_SEED_DOMAIN))
     }
 

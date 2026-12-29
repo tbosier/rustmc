@@ -12,7 +12,7 @@
 //! share. [`crate::bayesian_forecast`] re-exports those types under their
 //! original paths.
 
-use crate::seeding::{chain_seed, posterior_seed};
+use crate::seeding::{chain_seed, key_draws, posterior_seed};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, Exp1, Gamma, StandardNormal};
@@ -792,10 +792,11 @@ pub(crate) trait DrawValues {
 
 /// `seed` keyed to the posterior `chains` hold.
 pub(crate) fn forecast_seed<D: DrawValues>(seed: u64, chains: &[Vec<D>]) -> u64 {
-    match chains.first().and_then(|chain| chain.first()) {
-        Some(draw) => posterior_seed(seed, draw.values()),
-        None => seed,
-    }
+    let draws = chains
+        .first()
+        .into_iter()
+        .flat_map(|chain| key_draws(chain));
+    posterior_seed(seed, draws.flat_map(DrawValues::values))
 }
 
 /// Pair every posterior draw with one simulated result, one ChaCha stream per
@@ -814,7 +815,24 @@ where
     E: Send,
     F: Fn(usize, usize, &D, &mut ChaCha8Rng) -> Result<P, E> + Sync,
 {
-    let seed = forecast_seed(seed, chains);
+    simulate_draws_from(chains, forecast_seed(seed, chains), domain, simulate)
+}
+
+/// [`simulate_draws`] with a seed that is not keyed to the draws. Prior simulations
+/// use it: they have no data to be keyed to, and two priors compared at one seed
+/// should share their noise.
+pub(crate) fn simulate_draws_from<D, P, E, F>(
+    chains: &[Vec<D>],
+    seed: u64,
+    domain: u64,
+    simulate: F,
+) -> Result<Vec<Vec<P>>, E>
+where
+    D: Sync,
+    P: Send,
+    E: Send,
+    F: Fn(usize, usize, &D, &mut ChaCha8Rng) -> Result<P, E> + Sync,
+{
     chains
         .par_iter()
         .enumerate()
