@@ -1016,9 +1016,9 @@ mod tests {
         let mut total = 0.0;
         for (component, latent) in latents.iter().enumerate() {
             let initial = [cfg.initial_mean, cfg.occurrence_initial_mean][component];
-            for j in 0..k {
+            for (j, coefficient) in latent.population.iter().enumerate() {
                 let mean = if j == 0 { initial } else { 0.0 };
-                total -= 0.5 * square(latent.population[j] - mean, cfg.coefficient_sd);
+                total -= 0.5 * square(coefficient - mean, cfg.coefficient_sd);
             }
             let innovation = |walk: &dyn Fn(usize) -> f64, t: usize| {
                 walk(t) - if t == 0 { 0.0 } else { walk(t - 1) }
