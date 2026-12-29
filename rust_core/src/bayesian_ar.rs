@@ -790,9 +790,9 @@ mod tests {
     }
 
     /// Largest error of a conjugate posterior against exact values: of a mean in
-    /// units of its standard deviation at unit innovation variance, of a covariance relative to those of its
-    /// two coefficients, and of the scale relative to itself. `covariance` lists
-    /// the lower triangle by rows.
+    /// units of its standard deviation at unit innovation variance, of a covariance
+    /// relative to the standard deviations of its two coefficients, and of the scale
+    /// relative to itself. `covariance` lists the lower triangle by rows.
     fn posterior_error(
         posterior: &ConjugatePosterior,
         mean: &[f64],
