@@ -55,6 +55,34 @@ pub struct MatrixBinding {
     pub data: Arc<[f64]>,
     pub n_rows: usize,
     pub n_cols: usize,
+    /// One distinct name per column, or `None` when the source had none.
+    /// Predictions compare them with the training matrix's; nothing else reads
+    /// them, and a product always multiplies columns by position.
+    pub columns: Option<Arc<[String]>>,
+}
+
+impl MatrixBinding {
+    /// Refuse names that could not be compared with another matrix's: too few
+    /// or too many, or repeated, which would hide a swap of the two columns.
+    fn check_columns(&self, key: &str) -> Result<(), BindError> {
+        let Some(names) = &self.columns else {
+            return Ok(());
+        };
+        if names.len() != self.n_cols {
+            return Err(BindError::ColumnNameCount {
+                key: key.to_string(),
+                names: names.len(),
+                n_cols: self.n_cols,
+            });
+        }
+        if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
+            return Err(BindError::RepeatedColumnName {
+                key: key.to_string(),
+                names: names.to_vec(),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -107,6 +135,15 @@ pub enum BindError {
         n_rows: usize,
         n_cols: usize,
         values: usize,
+    },
+    ColumnNameCount {
+        key: String,
+        names: usize,
+        n_cols: usize,
+    },
+    RepeatedColumnName {
+        key: String,
+        names: Vec<String>,
     },
     NonFinite {
         key: String,
@@ -182,6 +219,16 @@ impl Display for BindError {
                 "matrix '{}' declares shape {}x{} but contains {} values",
                 key, n_rows, n_cols, values
             ),
+            Self::ColumnNameCount { key, names, n_cols } => write!(
+                f,
+                "matrix '{}' has {} columns but {} column names",
+                key, n_cols, names
+            ),
+            Self::RepeatedColumnName { key, names } => write!(
+                f,
+                "matrix '{}': DataFrame column names must be unique to be checked; got {:?}",
+                key, names
+            ),
             Self::NonFinite { key, index, value } => write!(
                 f,
                 "data key '{}' contains non-finite value {} at flat index {}",
@@ -241,6 +288,7 @@ pub(crate) fn is_group_index(x: f64, n_groups: usize) -> bool {
 
 impl DataBinding {
     /// Compatibility bridge for legacy graphs that still carry one dataset.
+    /// A graph has no column names; see [`Self::set_matrix_columns`].
     pub fn from_graph(graph: &crate::graph::Graph) -> Result<Self, BindError> {
         let vectors = graph
             .data_vectors
@@ -261,6 +309,7 @@ impl DataBinding {
                 data: Arc::from(m.data.clone()),
                 n_rows: m.n_rows,
                 n_cols: m.n_cols,
+                columns: None,
             })
             .collect::<Vec<_>>();
         let n_obs = observations.first().map_or_else(
@@ -413,6 +462,7 @@ impl DataBinding {
                     });
                 }
             }
+            m.check_columns(&slot.key)?;
             validate_len(slot, m.n_rows)?;
             matrices.push(m);
         }
@@ -518,6 +568,32 @@ impl DataBinding {
 
     pub fn set_id(&mut self, id: impl Into<String>) {
         self.id = id.into();
+    }
+
+    /// The column names of each matrix that has them, by data key.
+    pub fn matrix_columns(&self) -> HashMap<String, Arc<[String]>> {
+        self.schema
+            .matrices
+            .iter()
+            .zip(&self.matrices)
+            .filter_map(|(slot, matrix)| Some((slot.key.clone(), matrix.columns.clone()?)))
+            .collect()
+    }
+
+    /// Name the columns of the matrices in `columns`, by data key. Every other
+    /// matrix is left without names, and a key that is no matrix of this
+    /// binding is ignored. An error leaves the binding as it was.
+    pub fn set_matrix_columns(
+        &mut self,
+        columns: &HashMap<String, Arc<[String]>>,
+    ) -> Result<(), BindError> {
+        let mut matrices = self.matrices.clone();
+        for (slot, matrix) in self.schema.matrices.iter().zip(&mut matrices) {
+            matrix.columns = columns.get(&slot.key).cloned();
+            matrix.check_columns(&slot.key)?;
+        }
+        self.matrices = matrices;
+        Ok(())
     }
 
     /// Recheck the binding's structural identity and internal payload shapes
@@ -745,6 +821,7 @@ mod tests {
                     data: Arc::from(vec![1.0; n * 2]),
                     n_rows: n,
                     n_cols: 2,
+                    columns: None,
                 },
             )]),
         }
@@ -772,6 +849,7 @@ mod tests {
                 data: Arc::from(vec![1.0; 9]),
                 n_rows: 3,
                 n_cols: 3,
+                columns: None,
             },
         );
         assert!(DataBinding::bind(&schema(), wrong_cols, "x", true, true)

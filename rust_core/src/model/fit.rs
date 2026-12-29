@@ -142,8 +142,38 @@ impl ModelFit {
         }
     }
 
+    /// Refuse a matrix whose columns are named otherwise, or in another order,
+    /// than the training matrix's: a product multiplies columns by position, so
+    /// each would meet another column's coefficient. There is nothing to compare
+    /// when either matrix has no names.
+    ///
+    /// The names are taken from `inputs`: a graph has none, and those the fit
+    /// cannot compare are no reason to refuse the matrix.
+    fn match_columns(&self, inputs: &mut DataInputs) -> ModelResult<()> {
+        let slots = &self.model.structure.schema.matrices;
+        for (slot, matrix) in slots.iter().zip(&self.binding.matrices) {
+            let given = inputs
+                .matrices
+                .get_mut(&slot.key)
+                .and_then(|matrix| matrix.columns.take());
+            if let (Some(trained), Some(given)) = (&matrix.columns, given) {
+                if *trained != given {
+                    return Err(ModelError::invalid(format!(
+                        "matrix '{}': future features {given:?} must match training order \
+                         {trained:?}",
+                        slot.key
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The graph predictions are evaluated on: the training data when neither
     /// inputs nor sizes are given, otherwise the training structure bound to them.
+    /// A matrix in `inputs` with column names must have the names of the training
+    /// matrix, in the same order, if that one has names. The graph itself has
+    /// none, so nothing checks the columns of one built in any other way.
     pub fn prediction_graph(
         &self,
         inputs: Option<DataInputs>,
@@ -158,9 +188,12 @@ impl ModelFit {
     pub fn prediction_graph_for_samples(
         &self,
         n_samples: Option<usize>,
-        inputs: Option<DataInputs>,
+        mut inputs: Option<DataInputs>,
         sizes: Option<HashMap<String, usize>>,
     ) -> ModelResult<Graph> {
+        if let Some(inputs) = &mut inputs {
+            self.match_columns(inputs)?;
+        }
         let graph = self.graph();
         if let Some(sizes) = &sizes {
             // Every prediction holds one value per posterior draw used and

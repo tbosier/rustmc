@@ -333,6 +333,24 @@ versioning while the public API is stabilized.
   each draw. When two of them listed equally likely `high` and `low` scenarios in opposite
   orders, they always drew opposite ones, and a total of 0 or 200 came out as 100 in every
   draw. Seeded mixtures whose scenarios were not in label order draw differently.
+- A graph model fitted to a pandas or polars DataFrame now checks the columns of the
+  DataFrame it predicts from. `beta @ "X"` multiplies columns by position, so a fit on
+  the columns `price` and `temp` given `temp` and `price` used to multiply each by the
+  other's coefficient, with no error. `predict()`, `posterior_predictive()` and
+  `deterministics()` now raise `ValueError` when the names or their order differ from the
+  training matrix's, and show both lists; nothing is reordered. The names are kept however
+  the training data was given: in the builder, a call, `shared`, a `BoundModel` or a
+  stream, and in a saved fit. Limits and consequences:
+  - Names are compared only when both matrices have them. An array on either side is
+    accepted as before, and columns labeled 0, 1, ... count as unnamed.
+  - Fitting to a DataFrame with two matrix columns of the same name raises. Names are
+    compared as text, so the labels `1`, `1.0` and `"1"` are the same name.
+  - `bind()`, `sample()` and `sample_batch()` still take a new dataset with its columns in
+    another order. Its coefficients are then in that order, and its fit is checked
+    against it.
+  - A fit with column names is saved as version 5 of the `rustmc.graph-fit` artifact,
+    which 0.16.0 and earlier cannot load. A fit without them is saved as before.
+    A fit saved by an earlier version has no names, so its predictions are not checked.
 
 ### Breaking changes
 
@@ -348,6 +366,10 @@ versioning while the public API is stabilized.
 - Rust only: `elliptical_slice::update` checks that the block it updates is finite, not
   the whole state, and the message of its `InvalidInput` error says so. With 200 groups
   the check took over half of a dynamic GLM fit.
+- Rust only: struct literals of `data::MatrixBinding` need the new `columns` field, with
+  `None` for a matrix without column names. `data::BindError` has two new variants,
+  `ColumnNameCount` and `RepeatedColumnName`, so an exhaustive `match` on it needs two
+  more arms. `DataBinding::matrix_columns()` and `set_matrix_columns()` are new.
 
 ### Added
 

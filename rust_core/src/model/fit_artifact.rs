@@ -6,12 +6,14 @@
 //! `sigmoid(40)` rounds to one). Version 3 also stores each transition's
 //! energy and, for NUTS, the maximum tree depth the chains ran with, from
 //! which E-BFMI and tree-depth saturation are computed. Version 4 also stores
-//! why each NUTS transition's tree stopped. All four load. Saving writes
-//! version 4, except for a fit with less to store, which is written as the
+//! why each NUTS transition's tree stopped. Version 5 also stores the column
+//! names of the training matrices that have them. All five load. Saving writes
+//! version 5, except for a fit with less to store, which is written as the
 //! newest version that holds all of it so that older readers can still load
-//! it: version 3 for a NUTS fit without termination reasons (one loaded from
-//! a version 3 artifact), and version 2 for a fit with no energies (one
-//! loaded from a version 1 or 2 artifact).
+//! it: version 4 for a fit without column names, version 3 for a NUTS fit
+//! without termination reasons (one loaded from a version 3 artifact), and
+//! version 2 for a fit with no energies (one loaded from a version 1 or 2
+//! artifact).
 use crate::autodiff::Evaluator;
 use crate::data::{DataBinding, DataInputs, MatrixBinding};
 use crate::graph::{Graph, ParamTransform};
@@ -24,7 +26,9 @@ use std::sync::Arc;
 use super::*;
 
 const FORMAT: &str = "rustmc.graph-fit";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
+/// What a fit without matrix column names is saved as.
+const VERSION_WITHOUT_COLUMNS: u32 = 4;
 /// What a NUTS fit without termination reasons is saved as.
 const VERSION_WITHOUT_TERMINATION: u32 = 3;
 /// What a fit without energy telemetry is saved as.
@@ -47,6 +51,9 @@ struct Artifact {
 struct TrainingData {
     vectors: BTreeMap<String, Vec<f64>>,
     matrices: BTreeMap<String, (Vec<f64>, usize, usize)>,
+    /// Version 5: the column names of every matrix that has them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    columns: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -281,13 +288,22 @@ impl ModelFit {
                 )
             })
             .collect();
-        Ok(TrainingData { vectors, matrices })
+        Ok(TrainingData {
+            vectors,
+            matrices,
+            columns: binding
+                .matrix_columns()
+                .into_iter()
+                .map(|(key, names)| (key, names.to_vec()))
+                .collect(),
+        })
     }
 
-    /// Serialize the fit as a version-4 `rustmc.graph-fit` artifact: the
-    /// model, the training data, the raw posterior draws and exact positions,
-    /// and the sampler telemetry, energies and NUTS termination reasons
-    /// included. A NUTS fit without termination reasons, which is only a fit
+    /// Serialize the fit as a version-5 `rustmc.graph-fit` artifact: the
+    /// model, the training data with its matrix column names, the raw posterior
+    /// draws and exact positions, and the sampler telemetry, energies and NUTS
+    /// termination reasons included. A fit without column names is written as
+    /// version 4. A NUTS fit without termination reasons, which is only a fit
     /// loaded from a version 3 artifact, is written as version 3, and a fit
     /// whose energies are not all finite, which is only a fit loaded from a
     /// version 1 or 2 artifact, has none to store and is written as version 2.
@@ -332,8 +348,18 @@ impl ModelFit {
             raw.transitions.iter().flatten().all(|transition| {
                 transition.tree_depth.is_none() || transition.termination.is_some()
             });
+        let training = self.training()?;
         let version = match (has_energy, has_termination) {
-            (true, true) => VERSION,
+            (true, true) if !training.columns.is_empty() => VERSION,
+            // Only a fit put together by hand from the draws of an old artifact.
+            // Dropping its names would drop the check they are kept for.
+            _ if !training.columns.is_empty() => {
+                return Err(invalid(
+                    "a fit with matrix column names needs an energy for every transition \
+                     and a termination reason for every NUTS transition to be saved",
+                ))
+            }
+            (true, true) => VERSION_WITHOUT_COLUMNS,
             (true, false) => VERSION_WITHOUT_TERMINATION,
             (false, _) => VERSION_WITHOUT_ENERGY,
         };
@@ -341,7 +367,7 @@ impl ModelFit {
             if !has_energy {
                 transition.energy = None;
             }
-            if version < VERSION {
+            if version < VERSION_WITHOUT_COLUMNS {
                 transition.termination = None;
             }
         }
@@ -360,14 +386,14 @@ impl ModelFit {
             format: FORMAT.into(),
             version,
             model: self.model().artifact(),
-            training: self.training()?,
+            training,
             posterior,
         };
         json::write(&artifact, &self.model().definition)
             .map_err(|error| invalid(&error.to_string()))
     }
 
-    /// Load and fully validate a version 1, 2, 3 or 4 `rustmc.graph-fit` artifact.
+    /// Load and fully validate a version 1 to 5 `rustmc.graph-fit` artifact.
     ///
     /// Every stored draw is checked to be a finite point of the model's
     /// target with a finite gradient, the stored positions to agree with the
@@ -378,12 +404,21 @@ impl ModelFit {
             artifact.model.definition.validate_depth()
         })
         .map_err(|error| invalid(&error.to_string()))?;
-        if artifact.format != FORMAT || !matches!(artifact.version, 1..=4) {
+        if artifact.format != FORMAT || !matches!(artifact.version, 1..=5) {
             return Err(invalid("unsupported format/version"));
         }
         if artifact.version == 1 && artifact.posterior.unconstrained_samples.is_some() {
             return Err(invalid(
                 "version 1 does not support unconstrained posterior positions",
+            ));
+        }
+        let mut columns = artifact.training.columns;
+        if artifact.version < 5 && !columns.is_empty() {
+            return Err(invalid("column names need artifact version 5"));
+        }
+        if artifact.version >= 5 && columns.is_empty() {
+            return Err(invalid(
+                "version 5 stores the column names of at least one matrix",
             ));
         }
         artifact
@@ -407,11 +442,17 @@ impl ModelFit {
                         data: Arc::from(values),
                         n_rows,
                         n_cols,
+                        columns: columns.remove(&key).map(Arc::from),
                     };
                     (key, matrix)
                 })
                 .collect(),
         };
+        if let Some(key) = columns.keys().next() {
+            return Err(invalid(&format!(
+                "column names of '{key}', which is not a training matrix"
+            )));
+        }
         let binding = DataBinding::bind(&model.structure.schema, inputs, "restored", true, true)
             .map_err(|error| ModelError::invalid(error.to_string()))?;
         binding
@@ -463,7 +504,7 @@ fn validate_posterior(
         .any(|transform| !matches!(transform, ParamTransform::Identity));
     if version >= 2 && transformed && posterior.unconstrained_samples.is_none() {
         return Err(invalid(
-            "versions 2 and 3 require unconstrained posterior positions for transformed parameters",
+            "version 2 and later require unconstrained posterior positions for transformed parameters",
         ));
     }
     if let Some(positions) = &posterior.unconstrained_samples {
@@ -585,7 +626,7 @@ fn validate_energy_telemetry(posterior: &Posterior, version: u32) -> ModelResult
     }
     if !all().all(|transition| transition.energy.is_some_and(f64::is_finite)) {
         return Err(invalid(
-            "version 3 requires a finite energy for every transition",
+            "version 3 and later require a finite energy for every transition",
         ));
     }
     let nuts = all().all(|transition| transition.tree_depth.is_some());
@@ -648,7 +689,7 @@ fn validate_terminations(
     }
     if all().any(|transition| transition.termination.is_some() != transition.tree_depth.is_some()) {
         return Err(invalid(
-            "version 4 stores a termination reason for every NUTS transition and none for HMC",
+            "version 4 and later store a termination reason for every NUTS transition and none for HMC",
         ));
     }
     let impossible = all().any(|transition| match transition.termination {

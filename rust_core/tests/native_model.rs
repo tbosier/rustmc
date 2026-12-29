@@ -16,6 +16,7 @@ fn inputs(rows: usize, observed: bool) -> DataInputs {
             ),
             n_rows: rows,
             n_cols: 2,
+            columns: None,
         },
     );
     if observed {
