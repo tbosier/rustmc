@@ -175,6 +175,14 @@ versioning while the public API is stabilized.
   prints an R-hat warning. In Rust,
   `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
   `to_table()` still prints only the checks its report can make.
+- `warnings()` of a fit with one chain now holds a record with the new code
+  `single_chain` and status `"unavailable"`, for every engine. One chain that stayed in
+  one mode of a two-mode posterior used to return an empty list, which the reference says
+  means that every check ran and passed. The record does not count for `flagged()`, but
+  code that tests `warnings() == []` on one-chain fits, including those of `sample_batch`
+  and `batch_sample` at their defaults, will no longer see an empty list. In Rust,
+  `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
+  another arm.
 
 ### Breaking changes
 
