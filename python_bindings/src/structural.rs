@@ -223,7 +223,11 @@ impl PyStructuralModel {
         store_states: bool,
     ) -> PyResult<PyStructuralFit> {
         let observations = real_vector(observations, "observations")?;
-        let exog = optional_matrix(exog, "exog")?;
+        let design = optional_matrix(exog, "exog")?;
+        let columns = match (exog, &design) {
+            (Some(exog), Some(design)) => training_columns(exog, design, "exog")?,
+            _ => None,
+        };
         let config = SamplingConfig {
             chains,
             draws,
@@ -232,9 +236,10 @@ impl PyStructuralModel {
             seed,
             store_states,
         };
-        let inner = py
-            .allow_threads(|| core::fit(&observations, exog.as_deref(), &self.inner, &config))
+        let mut inner = py
+            .allow_threads(|| core::fit(&observations, design.as_deref(), &self.inner, &config))
             .map_err(inference_error)?;
+        inner.exog_columns = columns.map(|names| names.to_vec());
         Ok(PyStructuralFit { inner })
     }
     #[pyo3(signature=(steps,*,exog=None,draws=1000,seed=43))]
@@ -410,9 +415,12 @@ impl PyStructuralFit {
         seed: Option<u64>,
     ) -> PyResult<PyStructuralForecast> {
         let seed = forecast_seed(seed, self.inner.seed);
-        let exog = optional_matrix(exog, "exog")?;
+        let design = optional_matrix(exog, "exog")?;
+        if let Some(exog) = exog {
+            match_columns(self.inner.exog_columns.as_deref(), exog, "exog")?;
+        }
         let inner = py
-            .allow_threads(|| self.inner.forecast(steps, exog.as_deref(), seed))
+            .allow_threads(|| self.inner.forecast(steps, design.as_deref(), seed))
             .map_err(inference_error)?;
         Ok(PyStructuralForecast {
             inner,

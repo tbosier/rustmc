@@ -62,27 +62,43 @@ pub struct MatrixBinding {
 }
 
 impl MatrixBinding {
-    /// Refuse names that could not be compared with another matrix's: too few
-    /// or too many, or repeated, which would hide a swap of the two columns.
     fn check_columns(&self, key: &str) -> Result<(), BindError> {
-        let Some(names) = &self.columns else {
-            return Ok(());
-        };
-        if names.len() != self.n_cols {
-            return Err(BindError::ColumnNameCount {
-                key: key.to_string(),
-                names: names.len(),
-                n_cols: self.n_cols,
-            });
+        match &self.columns {
+            Some(names) => check_column_names(key, names, self.n_cols),
+            None => Ok(()),
         }
-        if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
-            return Err(BindError::RepeatedColumnName {
-                key: key.to_string(),
-                names: names.to_vec(),
-            });
-        }
-        Ok(())
     }
+}
+
+/// Refuse training names that could not be compared with another matrix's: too
+/// few or too many, or repeated, which would hide a swap of the two columns.
+pub fn check_column_names(key: &str, names: &[String], n_cols: usize) -> Result<(), BindError> {
+    if names.len() != n_cols {
+        return Err(BindError::ColumnNameCount {
+            key: key.to_string(),
+            names: names.len(),
+            n_cols,
+        });
+    }
+    if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
+        return Err(BindError::RepeatedColumnName {
+            key: key.to_string(),
+            names: names.to_vec(),
+        });
+    }
+    Ok(())
+}
+
+/// Refuse a matrix to predict from whose column names are not the training
+/// ones, in the same order: a coefficient belongs to a position, so each column
+/// would meet another one's.
+pub fn match_column_names(key: &str, trained: &[String], given: &[String]) -> Result<(), String> {
+    if trained == given {
+        return Ok(());
+    }
+    Err(format!(
+        "matrix '{key}': future features {given:?} must match training order {trained:?}"
+    ))
 }
 
 #[derive(Debug, Clone, Default)]

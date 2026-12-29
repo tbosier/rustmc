@@ -351,6 +351,23 @@ versioning while the public API is stabilized.
   - A fit with column names is saved as version 5 of the `rustmc.graph-fit` artifact,
     which 0.16.0 and earlier cannot load. A fit without them is saved as before.
     A fit saved by an earlier version has no names, so its predictions are not checked.
+- A forecasting model fitted to a pandas or polars DataFrame `exog` now checks the columns
+  of the DataFrame it forecasts from. Before, a fit on the columns `price` and `holiday`
+  given `holiday` and `price` multiplied each by the other's coefficient, with no error.
+  `forecast()` now raises `ValueError` when the names or their order differ, and shows
+  both lists; nothing is reordered. This covers `BayesianLocalLevel`,
+  `BayesianSeasonalLocalLevel`, `BayesianLocalLinearTrend`, `StructuralModel`, the dynamic
+  GLMs, and `fit_batch()`, where each cell is checked against its own training DataFrame:
+  - Names follow the rules above. An array on either side is accepted as before, and
+    training on two columns of the same name raises.
+  - A dynamic GLM takes one DataFrame per series. `fit()`, `forecast()` and
+    `prior_predictive()` raise unless all of them have the same columns in the same order,
+    or none has names. So does `backtest()` with a panel.
+  - `LinearGaussianStateSpace` checks `future_observation_rows` in the same way, against
+    the rows given to `with_observation_rows()`.
+  - `to_json()` of a structural or dynamic GLM fit saves the names, in versions 3 and 2 of
+    their artifacts, which 0.16.0 and earlier cannot load. A fit saved by 0.16.0 or
+    earlier has no names, so its forecasts are not checked against its training design.
 
 ### Breaking changes
 
@@ -359,10 +376,11 @@ versioning while the public API is stabilized.
   `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
   literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
   `carried_noise: None` to keep their old meaning. Python is unaffected.
-- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
-  `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
-  artifact, whose count forecasts need exposure) and `steps` field (`Option<Vec<Steps>>`,
-  one entry per component, `None` for one that does not record them).
+- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need three new fields:
+  `fitted_with_exposure` (`Option<bool>`, `None` for one loaded from a version 1
+  artifact, whose count forecasts need exposure), `steps` (`Option<Vec<Steps>>`, one
+  entry per component, `None` for one that does not record them) and `exog_columns`
+  (`Option<Vec<String>>`, `None` for a design without column names).
 - Rust only: `elliptical_slice::update` checks that the block it updates is finite, not
   the whole state, and the message of its `InvalidInput` error says so. With 200 groups
   the check took over half of a dynamic GLM fit.
@@ -548,7 +566,8 @@ noise unless the caller passed a seed.
   loaded it forecasts without a seed under the new rule, not with 43.
 - Rust struct literals of `structural::StructuralPosterior` need the new `seed`
   field (`Option<u64>`, `None` for a prior-predictive posterior or one loaded from a
-  version 1 artifact).
+  version 1 artifact) and the new `exog_columns` field (`Option<Vec<String>>`, `None` for
+  a design without column names).
 
 The default seed of graph-model prediction is unchanged: `FitResult.predict()`,
 `FitResult.posterior_predictive()`, `BatchResult.predict()` and

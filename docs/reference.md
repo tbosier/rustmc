@@ -71,7 +71,8 @@ Some of the system may vary with time and some may not. The observation row may 
 `with_observation_rows(rows)` supplies one row per training time. A model built that
 way then *requires* `forecast(y, steps, future_observation_rows=R)`: calling
 `forecast(y, steps)` on it raises rather than silently reusing the constant row, and `R`
-must have exactly `steps` rows. See
+must have exactly `steps` rows. If both are DataFrames, their
+[column names](#exog-column-names) must agree. See
 [time-varying observation rows](regression-forecasting.md#fixed-parameter-time-varying-observation-rows).
 The transition matrix, the process covariance, and the initial mean and covariance are
 constant for the whole series and horizon; there is no API to vary them. In the Rust
@@ -1453,7 +1454,7 @@ catches any of them.
 - `rustmc.ParameterError`: an invalid parameter or expression in `ModelBuilder`,
   including mixing references from two builders.
 - Plain `ValueError`: argument checks every model shares, such as array conversion,
-  interval levels, quantile probabilities, batch options, `fourier_design`,
+  column names, interval levels, quantile probabilities, batch options, `fourier_design`,
   `DesignTerm` and `TimeDesign` ([interventions and changepoints](interventions.md)),
   and every refusal from forecast reconciliation (`Hierarchy`, `reconcile`).
 
@@ -1464,6 +1465,34 @@ and object arrays, masked entries, values float64 would round, ragged lists and 
 wrong number of dimensions raise a `ValueError` naming the argument. The Python layer
 around them (`ForecastSession`, `NamedDesign`, `ForecastDraws`, `backtest()`,
 `naive_forecast()` and the scores) refuses masked entries too.
+
+<a id="exog-column-names"></a>
+**Columns of `exog`.** A coefficient belongs to a position in the design. When the
+training `exog` is a pandas or polars DataFrame, the fit keeps its column names, and a
+forecast from a DataFrame whose columns have other names or another order raises
+`ValueError` and shows both lists. Columns are never reordered. The rules for names are
+those of a [matrix in a graph model](#matrix-column-names): an array on either side is
+used in the order given and nothing is checked, columns labeled 0, 1, ... count as
+unnamed, and training on two columns of the same name raises. These calls check:
+
+- `forecast()` of a fit from `BayesianLocalLevel`, `BayesianSeasonalLocalLevel`,
+  `BayesianLocalLinearTrend`, `StructuralModel` or a dynamic GLM. For a dynamic GLM,
+  pass a list with one DataFrame per series. `fit()`, `forecast()` and
+  `prior_predictive()` raise if their columns differ, or if only some of the designs have
+  names, also for a fit without names.
+- `forecast()` of a `fit_batch()` result, each cell against its own training DataFrame.
+- `LinearGaussianStateSpace.forecast(future_observation_rows=...)`, against the rows given
+  to `with_observation_rows()`, which have one column per state.
+
+`to_json()` of a structural or dynamic GLM fit saves the names. A fit saved by 0.16.0 or
+earlier has none, so its forecasts are not checked against its training design.
+
+Nothing checks the order of a coefficient prior: give its mean and covariance in the
+order of the training columns, also when the covariance is a DataFrame. `ForecastSession`
+has its own, stricter check ([named predictors](forecasting-workflows.md#named-predictors-scenarios-and-updates))
+and gives its model arrays, so `session.fit` has no names; forecast through the session.
+`backtest()` cuts both designs from one `exog`, and raises if the DataFrames of a panel do
+not all have the same columns in the same order.
 
 ## Result types
 

@@ -109,7 +109,9 @@ Regression batches accept `exog=[X_cell, ...]` and
 `ids`; `None` entries select an ordinary non-regression cell. Designs may differ in
 history length and coefficient count across cells. Supply the corresponding
 `exog=[X_future_cell, ...]` to `batch.forecast(steps, ...)`. Missing or malformed
-future designs are per-cell errors; a design is also rejected for a cell fitted
+future designs are per-cell errors, and so is a DataFrame whose
+[columns](reference.md#exog-column-names) are not those of the cell's own training
+DataFrame, in the same order; a design is also rejected for a cell fitted
 without regression. Static Fourier designs from `fourier_design` use this same
 contract, preserving their time origin in the future rows. Regression diagnostics
 include every coefficient, variance, and terminal structural state coordinate.

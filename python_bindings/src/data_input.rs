@@ -84,7 +84,7 @@ pub(crate) fn parse_data_dict(
 /// Text, because a missing label (NaN) does not equal itself. The text also
 /// tells 0 from `False` and from a NumPy time offset, which are integers equal
 /// to it. `_feature_names` in `forecasting.py` follows the same rule.
-fn column_names(value: &Bound<'_, PyAny>) -> PyResult<Option<Arc<[String]>>> {
+pub(crate) fn column_names(value: &Bound<'_, PyAny>) -> PyResult<Option<Arc<[String]>>> {
     for attribute in ["columns", "dtypes", "to_numpy"] {
         if !value.hasattr(attribute)? {
             return Ok(None);
@@ -222,7 +222,7 @@ const MAX_NESTING: usize = 64;
 /// Whether NumPy reads `value` element by element, as it does a list, a tuple
 /// or a deque. Text is one value to NumPy. It reads the other types left out
 /// here as arrays, and the type of that array shows what they hold.
-fn holds_elements(value: &Bound<'_, PyAny>) -> bool {
+pub(crate) fn holds_elements(value: &Bound<'_, PyAny>) -> bool {
     value.downcast::<PySequence>().is_ok()
         && !(value.is_instance_of::<PyString>()
             || value.is_instance_of::<PyBytes>()

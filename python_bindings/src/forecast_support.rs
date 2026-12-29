@@ -14,11 +14,11 @@
 //!   model specifications (`VarianceParameter`, `StructuralComponent`,
 //!   `StructuralModel` and its JSON).
 //! - plain `ValueError`: argument checks every model shares - array
-//!   conversion, interval levels, quantile probabilities, batch options such
-//!   as `errors=` and `threads=`, and `fourier_design`, `DesignTerm` and
-//!   `TimeDesign` arguments; and every refusal from forecast reconciliation,
-//!   which fits no model.
-use crate::data_input::real_numbers;
+//!   conversion, the column names of a design, interval levels, quantile
+//!   probabilities, batch options such as `errors=` and `threads=`, and
+//!   `fourier_design`, `DesignTerm` and `TimeDesign` arguments; and every
+//!   refusal from forecast reconciliation, which fits no model.
+use crate::data_input::{column_names, real_numbers};
 use crate::{arviz_from_groups, forecast_diagnostics, InferenceError, StateSpaceError};
 use ndarray::{Array2, Array3, ArrayD, IxDyn};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArray3};
@@ -29,6 +29,7 @@ use rustmc_core::bayesian_forecast::{
     BayesianForecastError as CoreBayesianForecastError, ForecastQuantile,
     InverseGammaPrior as CoreInverseGammaPrior,
 };
+use rustmc_core::data::{check_column_names, match_column_names};
 pub(crate) use rustmc_core::diagnostics::DiagnosticsReport;
 use rustmc_core::diagnostics::{fit_warnings, FitWarning, SamplerTelemetry};
 use rustmc_core::forecast_common::{
@@ -37,6 +38,7 @@ use rustmc_core::forecast_common::{
 };
 use rustmc_core::seeding::default_forecast_seed;
 use rustmc_core::state_space::StateSpaceError as CoreStateSpaceError;
+use std::sync::Arc;
 
 pub(crate) type PyIntervalArrays<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>);
 pub(crate) type PyIntervalMatrices<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>);
@@ -110,6 +112,41 @@ pub(crate) fn real_matrix(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<
         .outer_iter()
         .map(|row| row.iter().copied().collect())
         .collect())
+}
+
+/// The names of a design's columns, `None` for one that has none.
+pub(crate) type Columns = Option<Arc<[String]>>;
+
+/// The names a fit keeps of `design`, a training design with these `rows`.
+pub(crate) fn training_columns(
+    design: &Bound<'_, PyAny>,
+    rows: &[Vec<f64>],
+    name: &str,
+) -> PyResult<Columns> {
+    let columns = column_names(design)?;
+    if let Some(columns) = &columns {
+        // No rows, no width: a state-space model may have none yet.
+        let width = rows.first().map_or(columns.len(), Vec::len);
+        check_column_names(name, columns, width)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    }
+    Ok(columns)
+}
+
+/// Refuse a future design with other columns than the `trained` ones, or with
+/// them in another order. Names on one side only are held to no rule.
+pub(crate) fn match_columns(
+    trained: Option<&[String]>,
+    design: &Bound<'_, PyAny>,
+    name: &str,
+) -> PyResult<()> {
+    let Some(trained) = trained else {
+        return Ok(());
+    };
+    match column_names(design)? {
+        Some(given) => match_column_names(name, trained, &given).map_err(PyValueError::new_err),
+        None => Ok(()),
+    }
 }
 
 /// [`real_matrix`] of an optional argument.
