@@ -160,12 +160,15 @@ impl StateLabel {
         )
     }
 
-    /// Coefficient `index` of an exog regression.
+    /// Coefficient `index` of an exog regression. In Python an assignment to an
+    /// entry of the prior changes only a copy, so the advice is a new prior.
     pub(crate) fn coefficient(index: usize) -> Self {
         Self::new(
             &format!("coefficient[{index}]"),
             &format!("coefficient_prior.mean[{index}]"),
-            &format!("coefficient_prior.covariance[{index}][{index}]"),
+            &format!(
+                "coefficient_prior.covariance[{index}][{index}], in a new GaussianCoefficientPrior"
+            ),
         )
     }
 }
