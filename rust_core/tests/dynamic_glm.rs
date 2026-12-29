@@ -493,6 +493,9 @@ fn artifacts_keep_the_steps_the_chains_took() {
     let posterior = artifact["posterior"].as_object_mut().unwrap();
     posterior["steps"] = serde_json::json!(["Approximation", "Exact"]);
     assert!(DynamicGlmPosterior::from_json(&artifact.to_string()).is_err());
+    // A null is not an absent record.
+    artifact["posterior"]["steps"] = serde_json::Value::Null;
+    assert!(DynamicGlmPosterior::from_json(&artifact.to_string()).is_err());
     let posterior = artifact["posterior"].as_object_mut().unwrap();
     posterior.remove("steps");
     let old = DynamicGlmPosterior::from_json(&artifact.to_string())
@@ -500,6 +503,14 @@ fn artifacts_keep_the_steps_the_chains_took() {
         .0;
     assert_eq!(old.sampler_name(), "block_elliptical_slice");
     assert_eq!(old.fallback_reason(), Some("saved by an earlier version"));
+
+    // Version 1, which a posterior without a record of exposure is saved as,
+    // has no steps.
+    let unsaveable = DynamicGlmPosterior {
+        fitted_with_exposure: None,
+        ..fit
+    };
+    assert!(unsaveable.to_json(&y).is_err());
 }
 
 #[test]
@@ -533,6 +544,10 @@ fn artifact_versions_agree_with_whether_exposure_is_recorded() {
         artifact["posterior"]["steps"] = serde_json::json!(["Approximation"]);
     };
     assert!(load(&steps, V1_EXPOSURE).is_err());
+    let null = |artifact: &mut serde_json::Value| {
+        artifact["posterior"]["steps"] = serde_json::Value::Null;
+    };
+    assert!(load(&null, V1_EXPOSURE).is_err());
     // Only count families take exposure.
     let gaussian = |exposure: bool| {
         load(

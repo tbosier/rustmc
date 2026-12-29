@@ -198,10 +198,12 @@ versioning while the public API is stabilized.
   `summary()` and `sampler_stats["sampler"]` now say which steps ran, and the new
   `sampler_stats["fallback_reason"]` why the old ones did. `sampler` reads
   `approximation_elliptical_slice`, `independent_gaussian` where the posterior is
-  Gaussian, or for the old steps `block_elliptical_slice` as before. Scale predictors to
-  a standard deviation near 1: a sparse panel with raw ones in the tens or more can
-  still mix badly, which `warnings()` reports. "Inference, missingness, and numerical
-  behavior" in `docs/dynamic-glm.md` has the details.
+  Gaussian, or for the old steps `block_elliptical_slice` as before. A hurdle fit whose
+  two components differ names both, as in `severity independent_gaussian, occurrence
+  approximation_elliptical_slice`. Scale predictors to a standard deviation near 1: a
+  sparse panel with raw ones in the tens or more can still mix badly, which `warnings()`
+  reports. "Inference, missingness, and numerical behavior" in `docs/dynamic-glm.md` has
+  the details.
 - A dynamic count fit no longer stops with "initial likelihood is not finite" because a
   large predictor overflowed a rate at the start of a chain. The start now moves toward
   the prior mean until the likelihood is finite, and the error is left for a prior mean
@@ -319,6 +321,8 @@ versioning while the public API is stabilized.
   follow the rule for lists when given as a `deque`, a `UserList` or another type
   registered as a `collections.abc.Sequence`: `True`/`False`, masked entries and integers
   that float64 would round raise. Before, they were converted. So were the elements of a
+  `range`, a `memoryview`, a DataFrame or a Series inside a list that also holds floats:
+  a boolean DataFrame beside a float one in a dynamic GLM's `exog` now raises.
   `range` or a `memoryview` inside a list that also holds floats.
 - A `StructuralFit` artifact stores its numbers of chains and draws, and `from_json()`
   refuses one that holds different numbers. Before, an artifact with one of its chains
