@@ -259,10 +259,13 @@ impl DiagnosticsReport {
         let mut warnings = Vec::new();
         for parameter in &self.params {
             warnings::parameter_warnings(
+                self.num_chains,
                 self.num_draws,
                 parameter,
                 hamiltonian,
-                false,
+                // Every coordinate of a Hamiltonian sampler moves. Another
+                // model can fix a quantity, which this report does not record.
+                hamiltonian.then_some(false),
                 &mut warnings,
             );
         }
@@ -1846,6 +1849,18 @@ mod tests {
             "\nWARNING: R-hat of 'theta' is 1.0200, above the 1.01 threshold; \
              the chains do not agree"
         ));
+    }
+
+    /// The R-hat of one chain compares its halves, so that is what disagrees.
+    #[test]
+    fn a_failed_r_hat_of_one_chain_does_not_speak_of_chains() {
+        let one = vec![[0.0, 0.0, 1.0, 1.0].map(|x| vec![x]).to_vec()];
+        let table = compute_diagnostics(&one, &["theta".into()], &[1.0], 0).to_table();
+        assert!(!table.contains("chains do not agree"), "{table}");
+        assert!(
+            table.contains("R-hat of 'theta' is inf, above the 1.01 threshold; the two halves of the only chain do not agree"),
+            "{table}"
+        );
     }
 
     #[test]
