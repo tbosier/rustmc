@@ -569,15 +569,17 @@ def backtest(
     for name, value in (("horizon", horizon), ("step", step)):
         if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
             raise ValueError(f"{name} must be a positive integer")
+    # As Python integers: a sum in a small NumPy type would wrap around.
+    horizon, step = int(horizon), int(step)
     if errors not in ("raise", "collect"):
         raise ValueError("errors must be 'raise' or 'collect'")
     if origins is None:
         if isinstance(initial, bool) or not isinstance(initial, (int, np.integer)) or initial < 1:
             raise ValueError("supply a positive initial training length or explicit origins")
-        origins = list(range(initial, y.shape[-1] - horizon + 1, step))
-    origins = tuple(origins)
+        origins = range(int(initial), y.shape[-1] - horizon + 1, step)
+    origins = tuple(int(o) if isinstance(o, np.integer) else o for o in origins)
     if not origins or len(set(origins)) != len(origins) or any(
-        isinstance(o, bool) or not isinstance(o, (int, np.integer)) or o < 1 or o + horizon > y.shape[-1] for o in origins
+        isinstance(o, bool) or not isinstance(o, int) or o < 1 or o + horizon > y.shape[-1] for o in origins
     ):
         raise ValueError("origins must be unique positive training lengths with complete test horizons")
     if isinstance(exog, abc.Sequence):
@@ -610,8 +612,8 @@ def backtest(
             fit = candidate.fit(train, **fit_options)
             forecast = fit.forecast(horizon, **forecast_options)
             samples = forecast.observation_samples
-            if not _has_masked(samples):  # score_forecast refuses a mask, which asarray would drop
-                samples = np.asarray(samples)
+            if not _has_masked(samples):  # score_forecast refuses a mask, which a copy would drop
+                samples = np.array(samples)  # the model may reuse its array for the next fold
             scores = score_forecast(samples, truth, levels)
             baseline = None
             baseline_samples = None
