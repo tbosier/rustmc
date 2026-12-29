@@ -94,6 +94,11 @@ def test_masks_inside_any_sequence_are_refused(sequence):
         call(plain)
         with pytest.raises(ValueError, match="is a masked array with masked entries"):
             call(panel)
+    schedule = dict(chains=1, draws=2, warmup=2)
+    rows = deque([masked(Y), Y])
+    with pytest.raises(ValueError, match="is a masked array with masked entries"):
+        r.BayesianDynamicPoisson().fit(rows, **schedule)
+    r.BayesianDynamicPoisson().fit(deque([Y, Y]), **schedule)
     # Sequences that hold no arrays are not searched, however long they are.
     assert r.ForecastSession(Model(), range(3)).observations.tolist() == [0., 1., 2.]
     assert r.ForecastSession(Model(), memoryview(X)).observations.shape == X.shape

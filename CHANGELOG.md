@@ -292,6 +292,9 @@ versioning while the public API is stabilized.
   `forecast_scenarios()` is checked for any model. A masked array with no entry
   masked is still accepted. Fill missing observations with `.filled(np.nan)`, after
   `.astype(float)` for an integer array.
+- Model data and forecasting arguments given as a `deque`, a `UserList` or another
+  sequence follow the rule for lists: `True`/`False`, masked entries and integers that
+  float64 would round raise. Before, they were converted.
 
 ### Breaking changes
 
