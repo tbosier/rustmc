@@ -282,7 +282,8 @@ DataFrame instead of an array, it raises if the column names are not the feature
 model in `ForecastSession(model, y, exog=named_design, fit_kwargs=...)`; subsequent
 forecast/update designs must have exactly those names in the same order. A pandas or
 polars DataFrame works as a `NamedDesign` whose features are its columns, except that
-columns labeled 0, 1, ... count as unnamed. Its column names must be unique. For a panel,
+columns labeled 0, 1, ... count as unnamed. Names are compared as text, and a column
+labeled 1.0 has the name of one labeled 1. Its column names must be unique. For a panel,
 pass a list with one DataFrame per series, all with the same columns in the same order. A
 session trained on a plain array has no names to check against, so it refuses named
 designs; pass an array with its columns in training order. Unnamed native model inputs

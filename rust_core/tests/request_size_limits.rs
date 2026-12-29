@@ -164,6 +164,11 @@ fn too_many_threads_are_refused_before_any_start() {
     // A fit validates its settings before it starts anything, a progress bar's
     // thread and Pathfinder included.
     assert_refused(config(MAX_THREADS + 1).validate());
+    let too_many = PathfinderConfig {
+        num_threads: MAX_THREADS + 1,
+        ..Default::default()
+    };
+    assert_refused(too_many.validate());
     let target = CountsCalls(AtomicUsize::new(0));
     let paths = PathfinderConfig::default();
     assert_refused(
@@ -188,6 +193,62 @@ fn oversized_prior_predictive_requests_are_refused() {
     assert_refused(model.prior_predictive(&binding, HUGE, &mut rng));
     // A request of ordinary size still runs.
     assert!(model.prior_predictive(&binding, 10, &mut rng).is_ok());
+}
+
+/// Each likelihood gets a response of the requested size before anything is
+/// simulated. With few draws those can be large, so the check that comes first
+/// has to count them all.
+#[test]
+fn the_likelihoods_of_a_prediction_count_together() {
+    let likelihood = |name: &str, key: &str| {
+        serde_json::json!({
+            "family": "Normal", "name": name, "mu_expr": {"Param": "mu"},
+            "sigma": {"Const": 1.0}, "observed_key": key
+        })
+    };
+    let definition: ModelSpec = serde_json::from_value(serde_json::json!({
+        "dimensions": {"a": "obs", "b": "obs"}, "potentials": [], "deterministics": [],
+        "priors": [{"Normal": {"name": "mu", "mu": {"Const": 0.0}, "sigma": {"Const": 1.0}}}],
+        "likelihoods": [likelihood("a", "y"), likelihood("b", "z")]
+    }))
+    .unwrap();
+    let column = |key: &str| (key.to_string(), vec![0.4, -0.2, 0.9]);
+    let data = HashMap::from([column("y"), column("z")]);
+    let compiled = compile(&definition, &data, &HashMap::new()).unwrap();
+    let model = GraphModel {
+        definition,
+        structure: Arc::new(compiled.graph.structure_only()),
+        likelihood_names: compiled.likelihood_names,
+        display_params: compiled.display_params,
+    };
+    let inputs = DataInputs {
+        vectors: data
+            .iter()
+            .map(|(k, v)| (k.clone(), Arc::from(v.clone())))
+            .collect(),
+        ..DataInputs::default()
+    };
+    let config = quiet(SamplerConfig {
+        num_chains: 2,
+        num_draws: 1000,
+        num_warmup: 10,
+        ..Default::default()
+    });
+    let fit = model
+        .sample(model.bind(inputs, "fit").unwrap(), config, None)
+        .unwrap();
+    // 1,500 draws of 400,000 values for one likelihood are under the limit of
+    // 10^9 values, and for two they are over it.
+    let graph = |n_samples, size| {
+        let sizes = HashMap::from([("obs".to_string(), size)]);
+        fit.prediction_graph_for_samples(n_samples, None, Some(sizes))
+            .map(|_| ())
+    };
+    assert_refused(graph(Some(1500), 400_000));
+    graph(Some(1500), 300_000).unwrap();
+    // Without a number of draws the graph can be for deterministics, which
+    // simulate no response.
+    graph(None, 400_000).unwrap();
 }
 
 #[test]
