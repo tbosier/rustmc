@@ -180,7 +180,13 @@ versioning while the public API is stabilized.
   `known_limitation`, now ends with that warning. A quantity the model holds constant,
   such as a fixed variance, no longer prints an R-hat warning. In Rust,
   `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
-  `to_table()` still prints only the checks its report can make.
+  `to_table()` still prints only the checks its report can make. For a quantity whose
+  draws do not vary it says that the model holds it constant or a chain is stuck, since
+  the report does not record which.
+- Rust only: the table of a compound fit and `CompoundResult::to_sample_result()` count a
+  draw in which two blocks diverged once. They counted it once per block, so the summary
+  could report more divergent draws than there were draws.
+  `CompoundResult::divergences()` still counts per block.
 
 ### Breaking changes
 

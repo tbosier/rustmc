@@ -182,7 +182,7 @@ pub fn fit_warnings(
         SamplerTelemetry::NonHamiltonian { constant, .. } => (false, constant),
     };
     for parameter in &report.params {
-        let held_constant = constant.contains(&parameter.name);
+        let held_constant = Some(constant.contains(&parameter.name));
         parameter_warnings(
             report.num_draws,
             parameter,
@@ -202,11 +202,13 @@ pub fn fit_warnings(
     warnings
 }
 
+/// `held_constant` is whether the model can hold the parameter constant, or
+/// `None` if the caller cannot tell.
 pub(crate) fn parameter_warnings(
     num_draws: usize,
     parameter: &super::ParamDiagnostics,
     hamiltonian: bool,
-    held_constant: bool,
+    held_constant: Option<bool>,
     warnings: &mut Vec<FitWarning>,
 ) {
     use WarningCode::*;
@@ -258,16 +260,18 @@ pub(crate) fn parameter_warnings(
                 1 => format!("{} is", missing[0]),
                 _ => format!("{} are", missing.join(" and ")),
             };
-            let (status, cause) = if held_constant {
-                (Unavailable, "as the model can hold it constant")
-            } else if hamiltonian {
-                (Fail, "so a chain is stuck")
-            } else {
-                (
+            let (status, cause) = match held_constant {
+                Some(true) => (Unavailable, "as the model can hold it constant"),
+                None => (
+                    Fail,
+                    "so either the model holds it constant or a chain is stuck",
+                ),
+                Some(false) if hamiltonian => (Fail, "so a chain is stuck"),
+                Some(false) => (
                     Fail,
                     "although the sampler draws it, so a chain is stuck or its draws \
                      collapsed below floating-point resolution",
-                )
+                ),
             };
             warnings.push(
                 FitWarning::new(DiagnosticsUnavailable, status, f64::NAN, minimum as f64)

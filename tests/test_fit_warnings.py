@@ -446,6 +446,8 @@ def test_a_structural_fit_saved_before_the_states_were_integrated_out_says_so():
         assert len(records) == limited, records
         if limited:
             assert records[0]["status"] == "fail" and "refit" in records[0]["message"]
+        assert ("WARNING: known limitation" in old.summary()) == limited
+        assert_summary_prints_the_failures(old)
         assert "known_limitation" not in [w["code"] for w in fit.warnings()]
         # Saving it again keeps what it is.
         again = rustmc.StructuralFit.from_json(old.to_json())

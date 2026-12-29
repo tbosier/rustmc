@@ -262,7 +262,9 @@ impl DiagnosticsReport {
                 self.num_draws,
                 parameter,
                 hamiltonian,
-                false,
+                // Every coordinate of a Hamiltonian sampler moves. Another
+                // model can fix a quantity, which this report does not record.
+                hamiltonian.then_some(false),
                 &mut warnings,
             );
         }
