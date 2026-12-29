@@ -298,9 +298,6 @@ versioning while the public API is stabilized.
   registered as a `collections.abc.Sequence`: `True`/`False`, masked entries and integers
   that float64 would round raise. Before, they were converted. So were the elements of a
   `range` or a `memoryview` inside a list that also holds floats.
-- Model data and forecasting arguments given as a `deque`, a `UserList` or another
-  sequence follow the rule for lists: `True`/`False`, masked entries and integers that
-  float64 would round raise. Before, they were converted.
 - A `StructuralFit` artifact stores its numbers of chains and draws, and `from_json()`
   refuses one that holds different numbers. Before, an artifact with one of its chains
   deleted loaded without an error and forecast from the chains that were left. The counts
