@@ -5,6 +5,11 @@ whose exact posteriors are known analytically, refitted and compared against the
 is for contributors and for anyone judging how much the samplers are checked. You do
 not need it to use the library.
 
+Many results below come from a dated file in `benchmarks/results/`. Before 2026-12-28 a
+graph fit's random stream did not depend on its observations. The same commands now give
+those fits other draws from the same samplers, except where the data are written into the
+graph as constants (see [forecast seeds](reference.md#forecast-seeds)).
+
 Run `python -m benchmarks.validate_posteriors --output /tmp/posteriors.json` after
 building rustmc. The command returns a nonzero status if a fit or gate fails.
 
@@ -74,11 +79,11 @@ these standardized errors are all below 4 MCSE:
 | Target | Path | Gate seed | Worst mean error | Worst variance error | Squared norm error | Min bulk ESS | Max R-hat |
 |---|---|---|---|---|---|---|---|
 | 100 independent normals, scales 0.5 to 2 | custom target | 2101 | 2.22 | 2.56 | 1.69 | 4180 | 1.0053 |
-| 100 independent normals | graph | 2111 | 3.93 | 2.34 | -0.15 | 4095 | 1.0050 |
+| 100 independent normals | graph | 2111 | 3.22 | 2.42 | 1.47 | 3477 | 1.0053 |
 | 50-d Gaussian, AR(1) correlation 0.8 | custom target | 2201 | 0.93 | 2.22 | 1.66 | 1742 | 1.0031 |
 | 50-d Gaussian, AR(1) correlation 0.95 | custom target | 2201 | 0.92 | 1.18 | -0.33 | 696 | 1.0056 |
-| 50-d Gaussian, AR(1) correlation 0.95 | graph | 2211 | 1.74 | 1.97 | 1.57 | 4148 | 1.0030 |
-| 10-coefficient regression, known noise | graph | 2301 | 1.00 | 1.21 | 0.60 | 4070 | 1.0024 |
+| 50-d Gaussian, AR(1) correlation 0.95 | graph | 2211 | 0.85 | 1.46 | 0.81 | 3493 | 1.0018 |
+| 10-coefficient regression, known noise | graph | 2301 | 1.54 | 1.18 | -0.10 | 3957 | 1.0035 |
 
 Errors are in MCSE; the mean and variance columns give the largest magnitude over
 coordinates. The 0.95 correlated target's correlation matrix has condition number 989
@@ -87,11 +92,11 @@ with). The custom-target path (`target::sample_target`) gives every parameter a
 diagonal metric; the graph path holds one vector parameter, for which `auto` may choose
 a dense block. The regression's posterior is computed in closed form and its graph is
 written the way a user writes one (`vector_normal_logp` prior, `mat_vec_mul`, Normal
-likelihood with a constant scale). All six pass. The independent-normals graph case
-passes with little room: its worst mean error is 3.93 against the bound of 4. The gate
+likelihood with a constant scale). All six pass. The largest error is the
+independent-normals graph case's 3.22, against the bound of 4. The gate
 does not check R-hat: R-hat is a warning about a fit, not a measure of its exactness.
 In 0.14.0 the correlated graph fit's 1.012 was above the 1.01 the release checks use;
-it is 1.003 since `auto` chooses a dense metric there.
+it is 1.002 since `auto` chooses a dense metric there.
 
 ```text
 cargo test --release -p rustmc_core --test exactness -- --nocapture

@@ -47,13 +47,14 @@ interval = np.quantile(forecast.observation_samples, [.05, .5, .95], axis=(0, 1)
 Use a level or a trend for the baseline, according to the intended model. Each
 component needs a unique name. Regression columns follow regression-component
 order and then coefficient order inside each component; future exog must contain
-exactly the same columns. Static regression is the default; pass one innovation
-variance per coefficient to select dynamic coefficients. No intercept or centering
-is added. All states have explicit proper Gaussian initial priors describing
-`x[-1]`, immediately before the first observation. Each observation first advances
-the state once. NaN observations are missing, and still require their exog row.
-Fitting needs one finite observation per inverse-gamma variance, and at least one
-even when every variance is fixed.
+exactly the same columns, which is [checked](reference.md#exog-column-names) if both are
+DataFrames. Static regression is the default; pass one innovation variance per
+coefficient to select dynamic coefficients. No intercept or centering is added. All
+states have explicit proper Gaussian initial priors describing `x[-1]`, immediately
+before the first observation. Each observation first advances the state once. NaN
+observations are missing, and still require their exog row. Fitting needs one finite
+observation per inverse-gamma variance, and at least one even when every variance is
+fixed.
 
 `VarianceParameter.inverse_gamma(shape, scale)` uses density proportional to
 `v**(-shape-1) * exp(-scale/v)` on positive variance. Fixed zero innovations are
@@ -142,13 +143,19 @@ with a fit, and 0.12.0's seeded forecasts overstated predictive spread.
 
 Models and fits support `to_json()` and class-level `from_json(text)` with
 versioned, validated formats. A fit includes model priors, posterior variances,
-paired terminal states, training observation rows, optional state history, and the
+paired terminal states, training observation rows, optional state history, the result of
+the [initial state check](reference.md#initial-state-far-from-the-data), and the
 seed it was fitted with, so a restored fit's `forecast()` without a seed draws what
-the original's did. A fit is written as version 2 of the `rustmc.structural` format,
-which releases up to 0.16.0 cannot load. Version 1 artifacts still load; they do not
-record a seed, so their forecasts default to `seed=43`, and they are saved again as version 1.
+the original's did. A fit is written as version 3 of the `rustmc.structural` format,
+which releases up to 0.16.0 cannot load. It records the column names of an exog given as a
+DataFrame. It also records the number of chains and draws, and `from_json` refuses an
+artifact that holds a different number. Version 1 artifacts still
+load; they do not record a seed, so their forecasts default to `seed=43`, and they are
+saved again as version 1. They do not record the counts either, so a missing chain in
+one goes unnoticed.
 Loading preserves floating-point values and seeded forecasts exactly within one
 version of rustmc; seeded draws are not promised to be stable across versions. The native
-fit intentionally does not store original observed values; retain those in your
-application if you want to refit after new data arrive. Existing specialized
+fit intentionally does not store original observed values, except that a fit which fails
+the initial state check keeps the first one for its message and does not save it. Retain
+them in your application if you want to refit after new data arrive. Existing specialized
 forecasting presets remain available.

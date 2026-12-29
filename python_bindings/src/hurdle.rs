@@ -164,11 +164,7 @@ impl ForecastFit for PyHurdleFit {
         self.config.seed
     }
     fn sampler(&self) -> &'static str {
-        if self.posterior.positive_count == 0 {
-            "independent_prior_and_beta"
-        } else {
-            "gibbs_collapsed_hurdle_lognormal"
-        }
+        self.posterior.sampler_name()
     }
     fn summary_line(&self) -> String {
         if self.posterior.positive_count == 0 {
@@ -183,6 +179,9 @@ impl ForecastFit for PyHurdleFit {
     }
     fn report(&self) -> DiagnosticsReport {
         self.posterior.diagnostics()
+    }
+    fn warnings(&self) -> Vec<rustmc_core::diagnostics::FitWarning> {
+        self.posterior.warnings()
     }
     fn shape(&self) -> (usize, usize) {
         chain_shape(&self.posterior.chains)

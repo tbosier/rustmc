@@ -128,6 +128,12 @@ three seeds in ten settings (five regimes, 200 and 1000 points) at 4 chains, 300
 and 500 draws, with data simulated from each model's own process. The table in the
 reference's state-variance mixing section comes from it.
 
+`benchmarks/dynamic_glm_mixing.py` prints the worst split R-hat, the smallest bulk and
+tail ESS and the cost of the dynamic GLM fits at default chain settings, in every family,
+for three simulated groups at counts from 1 to 10,000 and 10, 50 or 300 periods, and for
+200 groups whose counts are mostly zero. `initial_mean` is the log of the simulated
+level except in 12 panels, which use the default 0.
+
 Four scripts measure how `metric="auto"` chooses a dense block; the
 statistical-validation page quotes their records. `curved_metric_choice.py` fits a curved
 two-dimensional target, written as one vector parameter, under each `metric` (five seeds

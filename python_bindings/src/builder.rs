@@ -2,7 +2,7 @@
 use crate::compiled::PyCompiledModel;
 use crate::data_input::{
     merge_data_overrides, parse_data_dict, validate_data_keys, validate_expr_keys,
-    validate_matrix_storage, Data1d, Data2d,
+    validate_matrix_storage, Data1d, Data2d, MatrixColumns,
 };
 use crate::expressions::{extract_expr, first_param_name, Expr, ParamRef, VectorParamRef};
 use crate::{model_error, param_error, ParameterError};
@@ -36,7 +36,11 @@ fn foreign_param_error(name: &str, context: &str) -> PyErr {
 
 #[pyclass(frozen, module = "rustmc")]
 #[derive(Debug, Clone)]
-pub(crate) struct ModelSpec(pub(crate) rustmc_core::model::ModelSpec);
+pub(crate) struct ModelSpec(
+    pub(crate) rustmc_core::model::ModelSpec,
+    /// The column names of the matrices bound at build time.
+    MatrixColumns,
+);
 impl std::ops::Deref for ModelSpec {
     type Target = rustmc_core::model::ModelSpec;
     fn deref(&self) -> &Self::Target {
@@ -51,16 +55,24 @@ impl std::ops::DerefMut for ModelSpec {
 
 impl ModelSpec {
     /// The data bound at build time, overridden and extended by call-site
-    /// `data`.
-    pub(crate) fn data_with(&self, data: Option<&Bound<'_, PyDict>>) -> PyResult<(Data1d, Data2d)> {
+    /// `data`, whose keys must all be ones the model reads: an ignored key is
+    /// usually a misspelled override, and the answer would silently come from
+    /// the bound data. Bound data may hold columns the model does not read.
+    pub(crate) fn data_with(
+        &self,
+        data: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<(Data1d, Data2d, MatrixColumns)> {
         let mut data_1d = self.bound_data_1d.clone();
         let mut data_2d = self.bound_data_2d.clone();
+        let mut columns = self.1.clone();
         if let Some(data) = data {
-            let (extra_1d, extra_2d) = parse_data_dict(data)?;
-            merge_data_overrides(&mut data_1d, &mut data_2d, extra_1d, extra_2d);
+            let extra = parse_data_dict(data)?;
+            self.reject_unexpected_keys(extra.0.keys().chain(extra.1.keys()).map(String::as_str))
+                .map_err(model_error)?;
+            merge_data_overrides((&mut data_1d, &mut data_2d, &mut columns), extra);
         }
         validate_matrix_storage(&data_2d)?;
-        Ok((data_1d, data_2d))
+        Ok((data_1d, data_2d, columns))
     }
 }
 
@@ -79,6 +91,7 @@ pub(crate) struct ModelBuilder {
     likelihoods: Vec<LikelihoodSpec>,
     bound_data_1d: HashMap<String, Vec<f64>>,
     bound_data_2d: HashMap<String, (Vec<f64>, usize, usize)>,
+    bound_columns: MatrixColumns,
 }
 
 /// Validate every parameter reference in a model up front, before any graph is
@@ -247,9 +260,9 @@ impl ModelBuilder {
         data: Option<&Bound<'_, PyDict>>,
         dims: Option<HashMap<String, String>>,
     ) -> PyResult<Self> {
-        let (bound_data_1d, bound_data_2d) = match data {
+        let (bound_data_1d, bound_data_2d, bound_columns) = match data {
             Some(d) => parse_data_dict(d)?,
-            None => (HashMap::new(), HashMap::new()),
+            None => (HashMap::new(), HashMap::new(), HashMap::new()),
         };
         Ok(Self {
             dimensions: dims.unwrap_or_default(),
@@ -260,6 +273,7 @@ impl ModelBuilder {
             likelihoods: Vec::new(),
             bound_data_1d,
             bound_data_2d,
+            bound_columns,
         })
     }
 
@@ -646,15 +660,18 @@ impl ModelBuilder {
     /// unresolvable name fails here rather than mid-sample.
     fn build(&self) -> PyResult<ModelSpec> {
         validate_model_references(&self.priors, &self.likelihoods)?;
-        Ok(ModelSpec(rustmc_core::model::ModelSpec {
-            dimensions: self.dimensions.clone(),
-            potentials: self.potentials.clone(),
-            deterministics: self.deterministics.clone(),
-            priors: self.priors.clone(),
-            likelihoods: self.likelihoods.clone(),
-            bound_data_1d: self.bound_data_1d.clone(),
-            bound_data_2d: self.bound_data_2d.clone(),
-        }))
+        Ok(ModelSpec(
+            rustmc_core::model::ModelSpec {
+                dimensions: self.dimensions.clone(),
+                potentials: self.potentials.clone(),
+                deterministics: self.deterministics.clone(),
+                priors: self.priors.clone(),
+                likelihoods: self.likelihoods.clone(),
+                bound_data_1d: self.bound_data_1d.clone(),
+                bound_data_2d: self.bound_data_2d.clone(),
+            },
+            self.bound_columns.clone(),
+        ))
     }
 
     /// Compile immutable model structure once. Dataset payloads supplied here
@@ -669,6 +686,7 @@ impl ModelBuilder {
             model: compiled.into_model(&spec),
             default_data_1d: self.bound_data_1d.clone(),
             default_data_2d: self.bound_data_2d.clone(),
+            default_columns: self.bound_columns.clone(),
         })
     }
 }

@@ -23,8 +23,8 @@ cargo run -p rustmc_core --release --example load_model -- \
   model.json data.json position.json future.json
 ```
 
-The example prints a log density, gradient, posterior means, and conditional-mean
-predictions. It uses fixed demonstration sampling controls; applications should
+The example prints a log density, gradient, posterior means, conditional-mean
+predictions, and the model artifact as one JSON string. It uses fixed demonstration sampling controls; applications should
 supply their own `SamplerConfig` and inspect diagnostics.
 
 Compiled artifacts contain structure, not training data. Fitted artifacts
@@ -35,6 +35,12 @@ Python's `FitResult.from_json` reads. Both write keys in a fixed order, so the s
 fit saves to the same bytes. `ModelFit` also provides `log_likelihood`,
 `deterministics` and `posterior_predictive`. `GraphModel::sample_batch` fits many
 datasets against one model. Neither format checkpoints sampler state.
+
+`MatrixBinding::columns` optionally names a matrix's columns. A fit keeps the names, and
+`ModelFit::predict` refuses a matrix whose names differ from the training matrix's or are
+in another order. Either one may be `None`, and then nothing is compared. A `Graph` holds
+no names, so `ModelFit::posterior_predictive` and `deterministics` rely on the one they are
+given: `ModelFit::prediction_graph` compares the names when it builds it.
 The older data-owning `CompiledModelArtifact` format and its
 `rustmc_core::compiled_model` module have been removed, so `rustmc.graph-model` is
 the only compiled-model artifact.

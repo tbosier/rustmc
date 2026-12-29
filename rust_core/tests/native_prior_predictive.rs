@@ -34,6 +34,7 @@ fn inputs() -> DataInputs {
             ),
             n_rows: ROWS,
             n_cols: 2,
+            columns: None,
         },
     );
     data.vectors.insert(
@@ -200,6 +201,7 @@ fn matrix_inputs(n_cols: usize) -> DataInputs {
             ),
             n_rows: ROWS,
             n_cols,
+            columns: None,
         },
     );
     data.vectors.insert(

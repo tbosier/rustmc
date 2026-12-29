@@ -3,7 +3,10 @@
 use numpy::{PyArrayDyn, PyArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyTuple};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyMemoryView, PyRange, PySequence,
+    PyString, PyStringMethods,
+};
 use rustmc_core::data::{DataInputs, MatrixBinding};
 use rustmc_core::model::MuExpr;
 use std::collections::HashMap;
@@ -11,8 +14,14 @@ use std::sync::Arc;
 
 pub(crate) type Data1d = HashMap<String, Vec<f64>>;
 pub(crate) type Data2d = HashMap<String, (Vec<f64>, usize, usize)>;
+/// The column names of each matrix given as a DataFrame that has them.
+pub(crate) type MatrixColumns = HashMap<String, Arc<[String]>>;
 
-pub(crate) fn data_inputs_from_maps(data_1d: &Data1d, data_2d: &Data2d) -> DataInputs {
+pub(crate) fn data_inputs_from_maps(
+    data_1d: &Data1d,
+    data_2d: &Data2d,
+    columns: &MatrixColumns,
+) -> DataInputs {
     DataInputs {
         vectors: data_1d
             .iter()
@@ -27,6 +36,7 @@ pub(crate) fn data_inputs_from_maps(data_1d: &Data1d, data_2d: &Data2d) -> DataI
                         data: Arc::from(values.clone()),
                         n_rows: *n_rows,
                         n_cols: *n_cols,
+                        columns: columns.get(key).cloned(),
                     },
                 )
             })
@@ -38,21 +48,68 @@ pub(crate) fn data_inputs_from_maps(data_1d: &Data1d, data_2d: &Data2d) -> DataI
 ///
 /// Each value must be a 1-D or 2-D array (or nested list) of real numbers
 /// that float64 holds exactly; see [`real_numbers`]. A scalar is refused
-/// naming the key rather than silently becoming a length-1 vector.
-pub(crate) fn parse_data_dict(data: &Bound<'_, PyDict>) -> PyResult<(Data1d, Data2d)> {
+/// naming the key rather than silently becoming a length-1 vector. The third
+/// map holds the names of the matrices whose columns have them; see
+/// [`column_names`].
+pub(crate) fn parse_data_dict(
+    data: &Bound<'_, PyDict>,
+) -> PyResult<(Data1d, Data2d, MatrixColumns)> {
     let mut data_1d = HashMap::new();
     let mut data_2d = HashMap::new();
+    let mut columns = HashMap::new();
     for (key, value) in data.iter() {
         let key: String = key.extract()?;
         let (values, shape) = numeric_payload(&key, &value)?;
         ensure_finite_data(&key, &values)?;
         if let [n_rows, n_cols] = shape[..] {
+            if let Some(names) = column_names(&value)? {
+                columns.insert(key.clone(), names);
+            }
             data_2d.insert(key, (values, n_rows, n_cols));
         } else {
             data_1d.insert(key, values);
         }
     }
-    Ok((data_1d, data_2d))
+    Ok((data_1d, data_2d, columns))
+}
+
+/// The column labels of a pandas or polars DataFrame, as text, or `None` for
+/// any other value. Neither library is imported: a DataFrame is a value with
+/// `columns`, `dtypes` and `to_numpy`. An xarray `DataArray` has no `dtypes`,
+/// but has `columns` when a dimension is called that.
+///
+/// The labels 1 and 1.0 are the same name, because pandas turns one into the
+/// other. Labels 0, 1, ... are positions rather than names, whether pandas
+/// numbered the columns by default or someone else did, so they count as none.
+/// Text, because a missing label (NaN) does not equal itself. The text also
+/// tells 0 from `False` and from a NumPy time offset, which are integers equal
+/// to it. `_feature_names` in `forecasting.py` follows the same rule.
+pub(crate) fn column_names(value: &Bound<'_, PyAny>) -> PyResult<Option<Arc<[String]>>> {
+    for attribute in ["columns", "dtypes", "to_numpy"] {
+        if !value.hasattr(attribute)? {
+            return Ok(None);
+        }
+    }
+    let numpy = value.py().import("numpy")?;
+    let (integer, floating) = (numpy.getattr("integer")?, numpy.getattr("floating")?);
+    let mut names = Vec::new();
+    let mut positions = true;
+    for (position, label) in value.getattr("columns")?.try_iter()?.enumerate() {
+        let label = label?;
+        let float = label.is_instance_of::<PyFloat>() || label.is_instance(&floating)?;
+        let whole = float && label.extract::<f64>()?.fract() == 0.0;
+        let text = if whole {
+            label.call_method0("__int__")?.str()?
+        } else {
+            label.str()?
+        };
+        let name = text.to_string_lossy().into_owned();
+        positions = positions
+            && (float || label.is_instance_of::<PyInt>() || label.is_instance(&integer)?)
+            && name == position.to_string();
+        names.push(name);
+    }
+    Ok((!positions).then(|| names.into()))
 }
 
 /// The row-major float64 values and shape of one data value.
@@ -74,8 +131,8 @@ fn numeric_payload(key: &str, value: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, V
 ///
 /// This is the one conversion behind model data dictionaries and every
 /// forecasting array argument. It accepts float and integer NumPy arrays of
-/// any width, memory order or strides, and (nested) lists and tuples of
-/// numbers, but only when float64 holds every value exactly:
+/// any width, memory order or strides, and (nested) lists, tuples and other
+/// sequences of numbers, but only when float64 holds every value exactly:
 ///
 /// - integers of magnitude at most 2**53, and larger ones only when they are
 ///   representable (such as 2**60); Python integers beyond the 64-bit range,
@@ -106,7 +163,7 @@ pub(crate) fn real_numbers(
              missing values are allowed"
         )));
     }
-    if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
+    if holds_elements(value) {
         refuse_inexact_elements(&numpy, value, subject)?;
     }
     let array = numpy.call_method1("asarray", (value,)).map_err(|error| {
@@ -162,19 +219,29 @@ pub(crate) fn real_numbers(
 /// the walk on a list that contains itself.
 const MAX_NESTING: usize = 64;
 
+/// Whether NumPy reads `value` element by element, as it does a list, a tuple
+/// or a deque. Text is one value to NumPy. It reads the other types left out
+/// here as arrays, and the type of that array shows what they hold.
+pub(crate) fn holds_elements(value: &Bound<'_, PyAny>) -> bool {
+    value.downcast::<PySequence>().is_ok()
+        && !(value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyBytes>()
+            || value.is_instance_of::<PyByteArray>()
+            || value.is_instance_of::<PyMemoryView>()
+            || value.is_instance_of::<PyRange>())
+}
+
 /// Refuse list elements that `numpy.asarray` would silently turn into other
 /// numbers: booleans (read as 0 and 1), integers that float64 would round
-/// when the list also holds floats, and arrays or NumPy scalars inside the
-/// list that [`real_numbers`] would refuse on their own (masked entries,
-/// booleans, inexact integers or long doubles).
+/// when the list also holds floats, and arrays, NumPy scalars or DataFrames
+/// inside the list that [`real_numbers`] would refuse on their own (masked
+/// entries, booleans, inexact integers or long doubles).
 fn refuse_inexact_elements(
     numpy: &Bound<'_, PyModule>,
     value: &Bound<'_, PyAny>,
     subject: &str,
 ) -> PyResult<()> {
     let integer_type = numpy.getattr("integer")?;
-    let generic = numpy.getattr("generic")?;
-    let ndarray = numpy.getattr("ndarray")?;
     let mut pending = vec![(value.clone(), 1)];
     while let Some((sequence, depth)) = pending.pop() {
         if depth > MAX_NESTING {
@@ -188,9 +255,7 @@ fn refuse_inexact_elements(
             if item.is_instance_of::<PyFloat>() {
                 continue;
             }
-            if item.is_instance_of::<PyList>() || item.is_instance_of::<PyTuple>() {
-                pending.push((item, depth + 1));
-            } else if item.is_instance_of::<PyBool>() {
+            if item.is_instance_of::<PyBool>() {
                 return Err(PyValueError::new_err(format!(
                     "{subject} must hold real numbers (float or integer); got bool values \
                      ({item} in a list)"
@@ -209,8 +274,13 @@ fn refuse_inexact_elements(
                 if !exact {
                     return Err(inexact_integer(subject, &integer.to_string(), None));
                 }
-            } else if item.is_instance(&ndarray)? || item.is_instance(&generic)? {
+            } else if item.hasattr("__array__")?
+                || item.is_instance_of::<PyRange>()
+                || item.is_instance_of::<PyMemoryView>()
+            {
                 real_numbers(&item, subject)?;
+            } else if holds_elements(&item) {
+                pending.push((item, depth + 1));
             }
         }
     }
@@ -291,21 +361,23 @@ fn ensure_finite_data(key: &str, values: &[f64]) -> PyResult<()> {
 }
 
 /// Merge call-site data over bound data while ensuring a key has exactly one
-/// dimensional kind. A 1-D override removes a stale 2-D binding and vice versa.
+/// dimensional kind. A 1-D override removes a stale 2-D binding and vice versa,
+/// and a matrix without column names removes those of the one it replaces.
 pub(crate) fn merge_data_overrides(
-    data_1d: &mut HashMap<String, Vec<f64>>,
-    data_2d: &mut HashMap<String, (Vec<f64>, usize, usize)>,
-    extra_1d: HashMap<String, Vec<f64>>,
-    extra_2d: HashMap<String, (Vec<f64>, usize, usize)>,
+    (data_1d, data_2d, columns): (&mut Data1d, &mut Data2d, &mut MatrixColumns),
+    (extra_1d, extra_2d, extra_columns): (Data1d, Data2d, MatrixColumns),
 ) {
     for (key, value) in extra_1d {
         data_2d.remove(&key);
+        columns.remove(&key);
         data_1d.insert(key, value);
     }
     for (key, value) in extra_2d {
         data_1d.remove(&key);
+        columns.remove(&key);
         data_2d.insert(key, value);
     }
+    columns.extend(extra_columns);
 }
 
 /// Validate that each matrix's row-major storage matches its shape.
@@ -346,37 +418,37 @@ pub(crate) fn validate_expr_keys(
     data_1d: &HashMap<String, Vec<f64>>,
     data_2d: &HashMap<String, (Vec<f64>, usize, usize)>,
 ) -> PyResult<()> {
-    match expr {
-        MuExpr::Const(_) => Ok(()),
-        MuExpr::Unary(_, a) | MuExpr::Sum(a) => validate_expr_keys(a, data_1d, data_2d),
-        MuExpr::ParamTimesData { data_key, .. }
-        | MuExpr::Data(data_key)
-        | MuExpr::Gather { data_key, .. } => {
-            if !data_1d.contains_key(data_key) {
-                let available: Vec<&str> = data_1d.keys().map(String::as_str).collect();
-                return Err(PyValueError::new_err(format!(
-                    "data key '{}' not found in bound data. Available 1-D keys: [{}]",
-                    data_key,
-                    available.join(", ")
-                )));
+    for node in expr.nodes() {
+        match node {
+            MuExpr::ParamTimesData { data_key, .. }
+            | MuExpr::Data(data_key)
+            | MuExpr::Gather { data_key, .. } => {
+                if !data_1d.contains_key(data_key) {
+                    let available: Vec<&str> = data_1d.keys().map(String::as_str).collect();
+                    return Err(PyValueError::new_err(format!(
+                        "data key '{}' not found in bound data. Available 1-D keys: [{}]",
+                        data_key,
+                        available.join(", ")
+                    )));
+                }
             }
-            Ok(())
-        }
-        MuExpr::MatVec { data_key, .. } => {
-            if !data_2d.contains_key(data_key) {
-                let available: Vec<&str> = data_2d.keys().map(String::as_str).collect();
-                return Err(PyValueError::new_err(format!(
-                    "matrix key '{}' not found in bound data. Available 2-D keys: [{}]",
-                    data_key,
-                    available.join(", ")
-                )));
+            MuExpr::MatVec { data_key, .. } => {
+                if !data_2d.contains_key(data_key) {
+                    let available: Vec<&str> = data_2d.keys().map(String::as_str).collect();
+                    return Err(PyValueError::new_err(format!(
+                        "matrix key '{}' not found in bound data. Available 2-D keys: [{}]",
+                        data_key,
+                        available.join(", ")
+                    )));
+                }
             }
-            Ok(())
-        }
-        MuExpr::Param(_) => Ok(()),
-        MuExpr::Add(a, b) | MuExpr::Binary(_, a, b) => {
-            validate_expr_keys(a, data_1d, data_2d)?;
-            validate_expr_keys(b, data_1d, data_2d)
+            MuExpr::Const(_)
+            | MuExpr::Param(_)
+            | MuExpr::Unary(..)
+            | MuExpr::Sum(_)
+            | MuExpr::Add(..)
+            | MuExpr::Binary(..) => {}
         }
     }
+    Ok(())
 }

@@ -4,6 +4,7 @@
 //! inferred takes one more, on how their sum splits between them. Student-t observations use Gamma
 //! precision mixtures with fixed df, drawn given a state path from FFBS.
 //! Initial state priors are independent of innovation variances.
+use crate::data::check_column_names;
 use crate::forecast_common::{
     checked_value_count, dot, forecast_seed, overdispersed_positive, require_finite_observations,
     run_gibbs_chains, sample_inverse_gamma, simulate_draws_from, standard_normal, DrawValues,
@@ -13,6 +14,10 @@ use crate::forecast_common::{
 };
 use crate::marginal_filter::{
     slice_split, slice_sweep, state_stream, MarginalFilter, VariancePrior,
+};
+use crate::prior_conflict::{
+    check_initial_state, check_seed, conflict_warning, widened_covariance, Drawn,
+    InitialStateCheck, Precisions, StateLabel, Sweeps, PRIOR_CONFLICT_THRESHOLD,
 };
 use crate::seeding::{chain_seed, data_seed};
 use crate::state_space::{LinearGaussianStateSpace, StateSpaceError};
@@ -307,7 +312,7 @@ pub struct StructuralPosterior {
     /// artifact, which did not record it.
     #[serde(
         default,
-        deserialize_with = "recorded_seed",
+        deserialize_with = "recorded",
         skip_serializing_if = "Option::is_none"
     )]
     pub seed: Option<u64>,
@@ -317,14 +322,30 @@ pub struct StructuralPosterior {
     /// artifact does not have this field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub states_integrated_out: bool,
+    /// How far the data put the initial state from its prior, which
+    /// [`Self::warnings`] reads. The observations are not kept, so [`fit`]
+    /// computes it and an artifact carries it, without the first observation.
+    /// `None` if it could not be computed or an earlier version saved the
+    /// artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_state: Option<InitialStateCheck>,
+    /// The names of the training design's columns, if it had any, to compare
+    /// with those of a future design. [`fit`] is given none, so its caller
+    /// sets them, and [`forecast`](Self::forecast) cannot check them.
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub exog_columns: Option<Vec<String>>,
 }
-/// A stored seed is an integer when present. Without this, `"seed": null`
-/// would read as an absent seed and pass as a version 1 posterior, which
-/// has no `seed` field at all.
-fn recorded_seed<'de, D: serde::Deserializer<'de>>(
+/// A stored seed, count or list of names holds a value when present. Without
+/// this, `"seed": null` would read as an absent seed and pass as a version 1
+/// posterior, which has no `seed` field at all.
+fn recorded<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> std::result::Result<Option<u64>, D::Error> {
-    u64::deserialize(deserializer).map(Some)
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 /// Not reachable from either structural loader today - it is a forecast/smoother
 /// result, not part of an artifact - but it derives `Deserialize`, so it is held
@@ -343,6 +364,57 @@ pub struct StructuralPaths {
 impl StructuralConfig {
     pub fn dimension(&self) -> usize {
         self.components.iter().map(|c| c.initial_mean.len()).sum()
+    }
+    /// The component that holds one coordinate of the state, and the
+    /// coordinate's index in it. `None` past the last.
+    fn component_of(&self, mut state: usize) -> Option<(&Component, usize)> {
+        for component in &self.components {
+            let d = component.initial_mean.len();
+            if state < d {
+                return Some((component, state));
+            }
+            state -= d;
+        }
+        None
+    }
+    /// The name of one coordinate of the initial state and the arguments of
+    /// its component's constructor that set its prior.
+    fn state_label(&self, state: usize) -> StateLabel {
+        let (component, state) = self
+            .component_of(state)
+            .expect("the coordinate is one of the model's");
+        let owner = format!(" of component '{}'", component.name);
+        let (d, t) = (component.initial_mean.len(), &component.transition);
+        if component.regression {
+            return StateLabel {
+                state: format!("initial coefficient {state}{owner}"),
+                ..StateLabel::entry("", state)
+            };
+        }
+        if d == 1 && t[0] == 1.0 {
+            let level = format!("initial level{owner}");
+            return StateLabel::new(&level, "initial_mean", "initial_variance");
+        }
+        if component.is_trend() {
+            let name = ["level", "slope"][state];
+            return StateLabel {
+                state: format!("initial {name}{owner}"),
+                ..StateLabel::entry("", state)
+            };
+        }
+        // A harmonic pair, whose constructor fixes the mean at 0. The sine is
+        // positive, which tells it from an autoregression, whose `t[d]` is 1.
+        if d >= 2 && t[1] > 0.0 && t[d] == -t[1] {
+            return StateLabel {
+                mean: None,
+                ..StateLabel::new(
+                    &format!("initial harmonic coordinate {state}{owner}"),
+                    "",
+                    "initial_variance",
+                )
+            };
+        }
+        StateLabel::entry(&owner, state)
     }
     pub fn features(&self) -> usize {
         self.components
@@ -518,6 +590,8 @@ impl StructuralConfig {
             training_rows: vec![],
             seed: None,
             states_integrated_out: true,
+            initial_state: None,
+            exog_columns: None,
         }
         // `simulate` keys whatever it is given through FORECAST_SEED_DOMAIN,
         // so handing it the prior-predictive key rather than the caller's own
@@ -540,6 +614,75 @@ pub fn fit(
     config: &StructuralConfig,
     sampling: &SamplingConfig,
 ) -> Result<StructuralPosterior> {
+    let (mut posterior, _) = sample_posterior(y, design, config, sampling, false)?;
+    posterior.initial_state = check_prior(y, &posterior.training_rows, design, config, sampling);
+    Ok(posterior)
+}
+
+/// Compare the initial state the data imply with its prior.
+fn check_prior(
+    y: &[f64],
+    rows: &[Vec<f64>],
+    design: Option<&[Vec<f64>]>,
+    config: &StructuralConfig,
+    sampling: &SamplingConfig,
+) -> Option<InitialStateCheck> {
+    let template = config.template().ok()?;
+    let model = template.with_observation_rows(rows.to_vec()).ok()?;
+    let d = config.dimension();
+    let widened = widened_covariance(y, &model, d);
+    let mut wide_config = config.clone();
+    let mut offset = 0;
+    for component in &mut wide_config.components {
+        let n = component.initial_mean.len();
+        for (i, row) in component.initial_covariance.chunks_mut(n).enumerate() {
+            let start = (offset + i) * d + offset;
+            row.copy_from_slice(&widened[start..start + n]);
+        }
+        offset += n;
+    }
+    let refit = |sweeps: Sweeps| {
+        // Each retained Student-t draw keeps a precision per observation, so
+        // a very long series keeps fewer draws.
+        let draws = match config.student_df {
+            Some(_) => sweeps.draws.min(MAX_MATERIALIZED_VALUES / y.len()).max(1),
+            None => sweeps.draws,
+        };
+        let refitted = SamplingConfig {
+            chains: 1,
+            draws,
+            warmup: sweeps.warmup,
+            thinning: sweeps.draws.div_ceil(draws),
+            seed: check_seed(sampling.seed),
+            store_states: false,
+        };
+        let (mut posterior, precisions) =
+            sample_posterior(y, design, &wide_config, &refitted, true).ok()?;
+        let draws = posterior.chains.pop()?.into_iter().zip(precisions);
+        let drawn = draws.map(|(draw, precisions)| Drawn {
+            variances: draw.variances,
+            noise: draw.observation_variance,
+            precisions: match config.student_df {
+                Some(_) => Precisions::Each(precisions),
+                None => Precisions::One,
+            },
+        });
+        Some(drawn.collect())
+    };
+    let inferred: Vec<usize> = (0..d).collect();
+    check_initial_state(y, &model, &widened, &inferred, d, refit)
+}
+
+/// Fit without the check of the initial state. With `keep_precisions`, also
+/// each draw's Student-t precisions, chain after chain, empty for Gaussian
+/// observations.
+fn sample_posterior(
+    y: &[f64],
+    design: Option<&[Vec<f64>]>,
+    config: &StructuralConfig,
+    sampling: &SamplingConfig,
+    keep_precisions: bool,
+) -> Result<(StructuralPosterior, Vec<Vec<f64>>)> {
     config.validate()?;
     // No infinite observations, and one finite observation per inferred
     // (inverse-gamma) variance, and at least one even when every variance is
@@ -618,7 +761,7 @@ pub fn fit(
         })
         .collect();
     let filter = MarginalFilter::new(&template, &inferred)?;
-    let chains = run_gibbs_chains(
+    let sampled = run_gibbs_chains(
         &schedule,
         data_seed(sampling.seed, y.iter().copied()),
         FIT_SEED_DOMAIN,
@@ -666,12 +809,13 @@ pub fn fit(
             let Some(model) = model else {
                 // Leaves the filter at its terminal distribution.
                 log_likelihood(variances);
-                return Ok(Some(StructuralDraw {
+                let draw = StructuralDraw {
                     variances: q,
                     observation_variance: r,
                     terminal_state: filter.sample_terminal(&mut state_rng)?,
                     states: None,
-                }));
+                };
+                return Ok(Some((draw, Vec::new())));
             };
             with_variances(model, &q, r);
             if config.student_df.is_some() {
@@ -693,21 +837,37 @@ pub fn fit(
                     }
                 }
             }
-            Ok(retain.then(|| StructuralDraw {
-                variances: q,
-                observation_variance: r,
-                terminal_state: states[y.len()].clone(),
-                states: sampling.store_states.then_some(states),
+            Ok(retain.then(|| {
+                let draw = StructuralDraw {
+                    variances: q,
+                    observation_variance: r,
+                    terminal_state: states[y.len()].clone(),
+                    states: sampling.store_states.then_some(states),
+                };
+                let kept = keep_precisions.then(|| lambda.clone());
+                (draw, kept.unwrap_or_default())
             }))
         },
     )?;
-    Ok(StructuralPosterior {
+    let mut precisions = Vec::new();
+    let chains = sampled
+        .into_iter()
+        .map(|chain| {
+            let (draws, kept): (Vec<_>, Vec<_>) = chain.into_iter().unzip();
+            precisions.extend(kept);
+            draws
+        })
+        .collect();
+    let posterior = StructuralPosterior {
         config: config.clone(),
         chains,
         training_rows: rows,
         seed: Some(sampling.seed),
         states_integrated_out: true,
-    })
+        initial_state: None,
+        exog_columns: None,
+    };
+    Ok((posterior, precisions))
 }
 
 /// One draw's forecast, indexed `[step]` (and then `[state]` or
@@ -834,6 +994,11 @@ impl StructuralPosterior {
                     .into(),
             ));
         }
+        warnings.extend(conflict_warning(
+            self.initial_state.as_ref(),
+            "first observation",
+            |state| self.config.state_label(state),
+        ));
         warnings
     }
     pub fn forecast(
@@ -978,12 +1143,29 @@ impl StructuralPosterior {
 
 /// The first `rustmc.structural` posterior version to record the fit seed.
 const SEEDED_POSTERIOR_VERSION: u32 = 2;
+/// The first to record the chain and draw counts as well.
+const COUNTED_POSTERIOR_VERSION: u32 = 3;
+const NAMES_NEED_VERSION: &str = "column names need structural posterior version 3";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedPosterior {
     format: String,
     version: u32,
+    /// The counts `posterior` was saved with. Nothing else in the artifact
+    /// tells a posterior that lost a chain from one that never had it.
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
+    chains: Option<usize>,
+    #[serde(
+        default,
+        deserialize_with = "recorded",
+        skip_serializing_if = "Option::is_none"
+    )]
+    draws: Option<usize>,
     posterior: StructuralPosterior,
 }
 impl StructuralPosterior {
@@ -1003,6 +1185,14 @@ impl StructuralPosterior {
                 "invalid posterior chain or training row dimensions",
             ));
         }
+        if let Some(names) = &self.exog_columns {
+            // Without a seed it is saved as version 1, whose readers refuse them.
+            if self.seed.is_none() {
+                return Err(invalid(NAMES_NEED_VERSION));
+            }
+            check_column_names("exog", names, self.config.features())
+                .map_err(|error| invalid(&error.to_string()))?;
+        }
         allocation(
             "structural posterior",
             &[self.chains.len(), self.chains[0].len(), d, 3],
@@ -1012,6 +1202,25 @@ impl StructuralPosterior {
                 "structural state history",
                 &[self.chains.len(), self.chains[0].len(), d, n + 3],
             )?;
+        }
+        if let Some(check) = &self.initial_state {
+            let prior = self.config.component_of(check.state).map(|(c, i)| {
+                let n = c.initial_mean.len();
+                (c.initial_mean[i], c.initial_covariance[i * n + i].sqrt())
+            });
+            if prior != Some((check.prior_mean, check.prior_sd))
+                || !(check.distance.is_finite() && check.distance >= 0.0)
+                || check.estimate.is_some() != (check.distance > PRIOR_CONFLICT_THRESHOLD)
+                || check.estimate.is_some_and(|v| !v.is_finite())
+            {
+                return Err(invalid("invalid initial state check"));
+            }
+            if self.seed.is_none() {
+                return Err(invalid(
+                    "a structural posterior without a seed, as version 1 has, has no initial \
+                     state check",
+                ));
+            }
         }
         for draw in self.chains.iter().flatten() {
             if draw.terminal_state.len() != d
@@ -1055,38 +1264,66 @@ impl StructuralPosterior {
         }
         Ok(())
     }
-    /// Serialize as a `rustmc.structural` artifact: version 2, which records
-    /// the fit seed, or version 1 for a posterior without one (one loaded
-    /// from a version 1 artifact), so that older readers can still load it.
+    /// Serialize as a `rustmc.structural` artifact: version 3, which records
+    /// the fit seed, the chain and draw counts and the names of the training
+    /// design's columns, if it had any, or version 1, which records none of
+    /// these, for a posterior without a seed (one loaded from a version 1
+    /// artifact), so that older readers can still load it.
     pub fn to_json(&self) -> Result<String> {
         self.validate()?;
+        let counted = self.seed.is_some();
         serde_json::to_string(&SavedPosterior {
             format: "rustmc.structural".into(),
-            version: if self.seed.is_some() {
-                SEEDED_POSTERIOR_VERSION
+            version: if counted {
+                COUNTED_POSTERIOR_VERSION
             } else {
                 1
             },
+            chains: counted.then_some(self.chains.len()),
+            draws: counted.then_some(self.chains[0].len()),
             posterior: self.clone(),
         })
         .map_err(|e| invalid(&e.to_string()))
     }
-    /// Load a version 1 or 2 `rustmc.structural` artifact. Version 2 must
-    /// record the fit seed and version 1 must not.
+    /// Load a version 1, 2 or 3 `rustmc.structural` artifact. Versions 2 and 3
+    /// must record the fit seed and version 1 must not. Version 3 must hold
+    /// the chains and draws it records; the earlier versions do not say how
+    /// many they were saved with.
     pub fn from_json(value: &str) -> Result<Self> {
         let saved: SavedPosterior =
             serde_json::from_str(value).map_err(|e| invalid(&e.to_string()))?;
-        if !matches!(saved.version, 1 | SEEDED_POSTERIOR_VERSION)
+        if !matches!(saved.version, 1..=COUNTED_POSTERIOR_VERSION)
             || saved.format != "rustmc.structural"
         {
             return Err(invalid("unsupported structural posterior format/version"));
         }
-        if (saved.version == SEEDED_POSTERIOR_VERSION) != saved.posterior.seed.is_some() {
+        if (saved.version >= SEEDED_POSTERIOR_VERSION) != saved.posterior.seed.is_some() {
             return Err(invalid(
-                "a version 2 structural posterior records its fit seed and a version 1 one does not",
+                "a version 3 or version 2 structural posterior records its fit seed and a version 1 one does not",
             ));
         }
         saved.posterior.validate()?;
+        if saved.version < COUNTED_POSTERIOR_VERSION && saved.posterior.exog_columns.is_some() {
+            return Err(invalid(NAMES_NEED_VERSION));
+        }
+        let held = (
+            saved.posterior.chains.len(),
+            saved.posterior.chains[0].len(),
+        );
+        match (saved.version, saved.chains, saved.draws) {
+            (COUNTED_POSTERIOR_VERSION, Some(chains), Some(draws)) if (chains, draws) != held => {
+                return Err(invalid(&format!(
+                    "the structural posterior records {chains} x {draws} draws (chains x draws) but holds {} x {}",
+                    held.0, held.1
+                )));
+            }
+            (COUNTED_POSTERIOR_VERSION, Some(_), Some(_)) | (1 | 2, None, None) => {}
+            _ => {
+                return Err(invalid(
+                    "a version 3 structural posterior records its chain and draw counts and earlier versions do not",
+                ))
+            }
+        }
         Ok(saved.posterior)
     }
 }
@@ -1573,40 +1810,113 @@ mod tests {
         let posterior = fit(&[0.0, 0.3, 0.1], None, &c, &settings(3)).unwrap();
         assert_eq!(posterior.seed, Some(491));
         let saved = posterior.to_json().unwrap();
-        assert!(saved.contains("\"version\":2") && saved.contains("\"seed\":491"));
+        let header = "\"version\":3,\"chains\":1,\"draws\":3";
+        assert!(saved.contains(header) && saved.contains("\"seed\":491"));
         assert_eq!(
             StructuralPosterior::from_json(&saved).unwrap().seed,
             Some(491)
         );
+        // A version 2 artifact has the seed but no counts, and is written back
+        // as version 3.
+        let uncounted = saved.replace(header, "\"version\":2");
+        let loaded = StructuralPosterior::from_json(&uncounted).unwrap();
+        assert_eq!(loaded.to_json().unwrap(), saved);
         // A version 1 artifact has no seed, loads without one and is written
         // back as version 1, so a reader that predates the seed still loads it.
-        let old = saved
-            .replace("\"version\":2", "\"version\":1")
+        assert!(!saved.contains("first_observation"));
+        let unchecked = StructuralPosterior {
+            initial_state: None,
+            ..posterior
+        };
+        let old = unchecked
+            .to_json()
+            .unwrap()
+            .replace(header, "\"version\":1")
             .replace(",\"seed\":491", "")
             .replace(",\"states_integrated_out\":true", "");
         assert!(!old.contains("states_integrated_out"));
         let loaded = StructuralPosterior::from_json(&old).unwrap();
         assert_eq!(loaded.seed, None);
         assert_eq!(loaded.to_json().unwrap(), old);
-        // Each version must agree with whether a seed is recorded.
-        assert!(
-            StructuralPosterior::from_json(&saved.replace("\"version\":2", "\"version\":1"))
-                .is_err()
-        );
-        assert!(
-            StructuralPosterior::from_json(&old.replace("\"version\":1", "\"version\":2")).is_err()
-        );
-        assert!(
-            StructuralPosterior::from_json(&saved.replace("\"version\":2", "\"version\":3"))
-                .is_err()
-        );
-        // A null seed is not an absent one.
-        for version in ["\"version\":1", "\"version\":2"] {
+        // Each version must agree with whether a seed and the counts are recorded.
+        for version in ["\"version\":1", "\"version\":2", "\"version\":4"] {
+            let counted = saved.replace("\"version\":3", version);
+            assert!(
+                StructuralPosterior::from_json(&counted).is_err(),
+                "{version}"
+            );
+        }
+        for version in ["\"version\":2", header] {
+            let seedless = old.replace("\"version\":1", version);
+            assert!(
+                StructuralPosterior::from_json(&seedless).is_err(),
+                "{version}"
+            );
+        }
+        for header in [
+            "\"version\":1",
+            "\"version\":3",
+            "\"version\":3,\"chains\":1",
+            "\"version\":3,\"draws\":3",
+            "\"version\":3,\"chains\":null,\"draws\":null",
+        ] {
+            let uncounted = uncounted.replace("\"version\":2", header);
+            assert!(
+                StructuralPosterior::from_json(&uncounted).is_err(),
+                "{header}"
+            );
+        }
+        // A null count is not an absent one, and neither is a null seed.
+        for field in ["chains", "draws"] {
+            let null =
+                uncounted.replace("\"version\":2", &format!("\"version\":2,\"{field}\":null"));
+            assert!(StructuralPosterior::from_json(&null).is_err(), "{field}");
+        }
+        for version in ["\"version\":1", "\"version\":2", header] {
             let null = saved
-                .replace("\"version\":2", version)
+                .replace(header, version)
                 .replace("\"seed\":491", "\"seed\":null");
             assert!(StructuralPosterior::from_json(&null).is_err(), "{version}");
         }
+    }
+    #[test]
+    fn a_saved_posterior_with_missing_or_extra_draws_is_refused() {
+        let mut sampling = settings(4);
+        sampling.chains = 2;
+        let posterior = fit(&[0.0, 0.3, 0.1], None, &level(0.1, 1.0), &sampling).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&posterior.to_json().unwrap()).unwrap();
+        type Edit = fn(&mut Vec<serde_json::Value>);
+        let edits: [Edit; 4] = [
+            |chains| {
+                chains.pop();
+            },
+            |chains| chains.push(chains[0].clone()),
+            |chains| {
+                for chain in chains {
+                    chain.as_array_mut().unwrap().pop();
+                }
+            },
+            |chains| {
+                for chain in chains {
+                    let draws = chain.as_array_mut().unwrap();
+                    draws.push(draws[0].clone());
+                }
+            },
+        ];
+        for (edit, held) in edits.iter().zip(["1 x 4", "3 x 4", "2 x 3", "2 x 5"]) {
+            let mut edited = saved.clone();
+            edit(edited["posterior"]["chains"].as_array_mut().unwrap());
+            let error = StructuralPosterior::from_json(&edited.to_string())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("records 2 x 4 draws") && error.contains(held),
+                "{error}"
+            );
+        }
+        let mut recorded = saved.clone();
+        recorded["chains"] = 1.into();
+        assert!(StructuralPosterior::from_json(&recorded.to_string()).is_err());
     }
     #[test]
     fn student_static_location_matches_independent_likelihood_quadrature() {

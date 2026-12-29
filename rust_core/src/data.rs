@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
+use crate::seeding::data_seed;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +56,50 @@ pub struct MatrixBinding {
     pub data: Arc<[f64]>,
     pub n_rows: usize,
     pub n_cols: usize,
+    /// One distinct name per column, or `None` when the source had none.
+    /// Predictions compare them with the training matrix's; nothing else reads
+    /// them, and a product always multiplies columns by position.
+    pub columns: Option<Arc<[String]>>,
+}
+
+impl MatrixBinding {
+    fn check_columns(&self, key: &str) -> Result<(), BindError> {
+        match &self.columns {
+            Some(names) => check_column_names(key, names, self.n_cols),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Refuse training names that could not be compared with another matrix's: too
+/// few or too many, or repeated, which would hide a swap of the two columns.
+pub fn check_column_names(key: &str, names: &[String], n_cols: usize) -> Result<(), BindError> {
+    if names.len() != n_cols {
+        return Err(BindError::ColumnNameCount {
+            key: key.to_string(),
+            names: names.len(),
+            n_cols,
+        });
+    }
+    if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
+        return Err(BindError::RepeatedColumnName {
+            key: key.to_string(),
+            names: names.to_vec(),
+        });
+    }
+    Ok(())
+}
+
+/// Refuse a matrix to predict from whose column names are not the training
+/// ones, in the same order: a coefficient belongs to a position, so each column
+/// would meet another one's.
+pub fn match_column_names(key: &str, trained: &[String], given: &[String]) -> Result<(), String> {
+    if trained == given {
+        return Ok(());
+    }
+    Err(format!(
+        "matrix '{key}': future features {given:?} must match training order {trained:?}"
+    ))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -107,6 +152,15 @@ pub enum BindError {
         n_rows: usize,
         n_cols: usize,
         values: usize,
+    },
+    ColumnNameCount {
+        key: String,
+        names: usize,
+        n_cols: usize,
+    },
+    RepeatedColumnName {
+        key: String,
+        names: Vec<String>,
     },
     NonFinite {
         key: String,
@@ -182,6 +236,16 @@ impl Display for BindError {
                 "matrix '{}' declares shape {}x{} but contains {} values",
                 key, n_rows, n_cols, values
             ),
+            Self::ColumnNameCount { key, names, n_cols } => write!(
+                f,
+                "matrix '{}' has {} columns but {} column names",
+                key, n_cols, names
+            ),
+            Self::RepeatedColumnName { key, names } => write!(
+                f,
+                "matrix '{}': DataFrame column names must be unique to be checked; got {:?}",
+                key, names
+            ),
             Self::NonFinite { key, index, value } => write!(
                 f,
                 "data key '{}' contains non-finite value {} at flat index {}",
@@ -215,6 +279,23 @@ impl Display for BindError {
 
 impl std::error::Error for BindError {}
 
+impl BindError {
+    /// An unexpected `key`, suggesting the `required` key that differs only in
+    /// case, or else the nearest one: by edits alone, `Y` is as near `x` as `y`.
+    pub fn unexpected_key(key: &str, required: &BTreeSet<&str>) -> Self {
+        let lowercase = key.to_lowercase();
+        let suggestion = required
+            .iter()
+            .copied()
+            .find(|candidate| candidate.to_lowercase() == lowercase)
+            .or_else(|| crate::param_ref::closest(key, required.iter().copied(), 2));
+        Self::UnexpectedKey {
+            key: key.to_string(),
+            did_you_mean: suggestion.map(str::to_string),
+        }
+    }
+}
+
 /// Whether `x` can index one of `n_groups` groups: a finite, non-negative
 /// integer below `n_groups`. The binding and the evaluator's shape pass both
 /// check `Gather` indices with this, so they cannot disagree about one.
@@ -224,6 +305,7 @@ pub(crate) fn is_group_index(x: f64, n_groups: usize) -> bool {
 
 impl DataBinding {
     /// Compatibility bridge for legacy graphs that still carry one dataset.
+    /// A graph has no column names; see [`Self::set_matrix_columns`].
     pub fn from_graph(graph: &crate::graph::Graph) -> Result<Self, BindError> {
         let vectors = graph
             .data_vectors
@@ -244,6 +326,7 @@ impl DataBinding {
                 data: Arc::from(m.data.clone()),
                 n_rows: m.n_rows,
                 n_cols: m.n_cols,
+                columns: None,
             })
             .collect::<Vec<_>>();
         let n_obs = observations.first().map_or_else(
@@ -339,12 +422,7 @@ impl DataBinding {
                 .collect();
             extras.sort_unstable();
             if let Some(key) = extras.first() {
-                let suggestion =
-                    crate::param_ref::closest(key, required.iter().copied(), 2).map(str::to_string);
-                return Err(BindError::UnexpectedKey {
-                    key: (*key).to_string(),
-                    did_you_mean: suggestion,
-                });
+                return Err(BindError::unexpected_key(key, &required));
             }
         }
 
@@ -401,6 +479,7 @@ impl DataBinding {
                     });
                 }
             }
+            m.check_columns(&slot.key)?;
             validate_len(slot, m.n_rows)?;
             matrices.push(m);
         }
@@ -506,6 +585,53 @@ impl DataBinding {
 
     pub fn set_id(&mut self, id: impl Into<String>) {
         self.id = id.into();
+    }
+
+    /// Key a fit's `seed` to the data it is fitted to, for the reason [`data_seed`] gives.
+    ///
+    /// The key is the observations, one response after another with their lengths, and not
+    /// the predictors. A model without a likelihood can still use data in a potential,
+    /// which does not say what was observed, so then all of its data counts. Without data
+    /// the seed is returned as it is.
+    pub(crate) fn fit_seed(&self, seed: u64) -> u64 {
+        let mut data: Vec<&[f64]> = self.observations.iter().map(|v| &v[..]).collect();
+        if data.is_empty() {
+            data.extend(self.vectors.iter().map(|v| &v[..]));
+            data.extend(self.matrices.iter().map(|m| &m.data[..]));
+        }
+        if data.is_empty() {
+            return seed;
+        }
+        let keyed = data
+            .into_iter()
+            .flat_map(|values| std::iter::once(values.len() as f64).chain(values.iter().copied()));
+        data_seed(seed, keyed)
+    }
+
+    /// The column names of each matrix that has them, by data key.
+    pub fn matrix_columns(&self) -> HashMap<String, Arc<[String]>> {
+        self.schema
+            .matrices
+            .iter()
+            .zip(&self.matrices)
+            .filter_map(|(slot, matrix)| Some((slot.key.clone(), matrix.columns.clone()?)))
+            .collect()
+    }
+
+    /// Name the columns of the matrices in `columns`, by data key. Every other
+    /// matrix is left without names, and a key that is no matrix of this
+    /// binding is ignored. An error leaves the binding as it was.
+    pub fn set_matrix_columns(
+        &mut self,
+        columns: &HashMap<String, Arc<[String]>>,
+    ) -> Result<(), BindError> {
+        let mut matrices = self.matrices.clone();
+        for (slot, matrix) in self.schema.matrices.iter().zip(&mut matrices) {
+            matrix.columns = columns.get(&slot.key).cloned();
+            matrix.check_columns(&slot.key)?;
+        }
+        self.matrices = matrices;
+        Ok(())
     }
 
     /// Recheck the binding's structural identity and internal payload shapes
@@ -733,6 +859,7 @@ mod tests {
                     data: Arc::from(vec![1.0; n * 2]),
                     n_rows: n,
                     n_cols: 2,
+                    columns: None,
                 },
             )]),
         }
@@ -760,6 +887,7 @@ mod tests {
                 data: Arc::from(vec![1.0; 9]),
                 n_rows: 3,
                 n_cols: 3,
+                columns: None,
             },
         );
         assert!(DataBinding::bind(&schema(), wrong_cols, "x", true, true)
@@ -858,6 +986,17 @@ mod tests {
                 did_you_mean: Some("x".into()),
             }
         );
+    }
+
+    #[test]
+    fn unexpected_key_suggests_the_key_that_differs_only_in_case() {
+        let required = BTreeSet::from(["x", "y", "Price"]);
+        for (key, suggestion) in [("Y", "y"), ("PRICE", "Price"), ("prize", "Price")] {
+            assert_eq!(
+                BindError::unexpected_key(key, &required).to_string(),
+                format!("unexpected data key '{key}'; did you mean '{suggestion}'?")
+            );
+        }
     }
 
     /// The evaluator caches `ln(y)` for LogNormal observations. A rebind to

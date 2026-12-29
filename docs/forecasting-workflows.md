@@ -21,8 +21,8 @@ They return their own fit classes rather than the `FitResult` from
 [Get started](getting-started.md). `summary()`, `diagnostics()`, `warnings()` and
 `sampler_stats` are common to all of them. Beyond that they diverge: most expose
 `get_samples_2d()`, with `(chain, draw, ...)` arrays, `get_samples()`, with the chain
-and draw axes merged, and `forecast(steps)`, but `RunoffFit` has none of them. It exposes `allocation_samples()`,
-`ultimate_samples()`, `calendar_samples(steps)` and the other arrays described in
+and draw axes merged, and `forecast(steps)`, but `RunoffFit` has none of them. It exposes `allocation_samples`,
+`ultimate_samples`, `calendar_samples(steps)` and the other arrays described in
 [payment runoff](runoff.md). Check the page for the model you are using.
 
 One difference from a graph fit: none of these samplers has a divergence or an accept
@@ -63,9 +63,13 @@ establish moment existence. Dates are explicit labels; the library does not infe
 fill missing calendar rows, or generate holidays.
 
 Use `model.prior_predict(...)` for structural models and `model.prior_predictive(...)`
-for dynamic GLMs before fitting. Historical states/components are optional for structural
-fits. The [structural guide](structural-forecasting.md) explains state timing and priors;
-the [dynamic GLM guide](dynamic-glm.md) explains panel/exposure shapes and fixed scales.
+for dynamic GLMs before fitting. Both return the type `forecast()` returns, and
+`uncertainty_kind` tells them apart: it is `"parameter_integrated_prior_predictive"` for
+a structural prior predictive and `"parameter_integrated_posterior_predictive"` for a
+forecast. The dynamic GLMs add `_conditional_on_fixed_scales` to both. Historical
+states/components are optional for structural fits. The
+[structural guide](structural-forecasting.md) explains state timing and priors; the
+[dynamic GLM guide](dynamic-glm.md) explains panel/exposure shapes and fixed scales.
 
 ## Compare at historical forecast origins
 
@@ -156,11 +160,14 @@ the middle means intervals that are too wide. A count forecast has ties, so its
 plain PIT is not uniform even when the forecast is exactly right. `pit()` therefore
 breaks ties at random by default: with `n` draws, `below` of them smaller than the
 outcome and `ties` equal to it, the value is `(below + u * (ties + 1)) / (n + 1)` for
-a uniform `u` drawn from `seed` and the fold's origin. This is exactly uniform when
-the outcome and the draws are independent draws from one distribution, whether that
-is a count, a continuous amount, or a hurdle model's mix of zeros and amounts. MCMC
-draws are correlated with each other, so even for a correct model the uniformity is
-approximate.
+a uniform `u` drawn from `seed`, the fold's origin and the forecast's own draws, so
+separate series scored at one seed break their ties independently. The exception is
+forecasts with identical draws, such as two products whose every draw is zero: score
+those as columns of one array, or give each its own seed. The value is exactly
+uniform when the outcome and the draws are independent draws from one distribution,
+whether that is a count, a continuous amount, or a hurdle model's mix of zeros and
+amounts. MCMC draws are correlated with each other, so even for a correct model the
+uniformity is approximate.
 `randomized=False` gives the plain fraction of draws at or below the outcome.
 
 These outcomes are not independent. Folds that overlap share outcomes and most of
@@ -273,10 +280,18 @@ argument defaults to `"raise"`, so one failing fold aborts the run unless
 
 ## Named predictors, scenarios, and updates
 
-`NamedDesign(array, ("price", "holiday"))` records feature identity and order. Wrap a
+`NamedDesign(array, ("price", "holiday"))` records feature identity and order. Given a
+DataFrame instead of an array, it raises if the column names are not the features. Wrap a
 model in `ForecastSession(model, y, exog=named_design, fit_kwargs=...)`; subsequent
-forecast/update designs must have exactly those names in the same order. Unnamed
-native model inputs validate shape only.
+forecast/update designs must have exactly those names in the same order. A pandas or
+polars DataFrame works as a `NamedDesign` whose features are its columns, except that
+columns labeled 0, 1, ... count as unnamed. Names are compared as text, and a column
+labeled 1.0 has the name of one labeled 1. Its column names must be unique. For a panel,
+pass a list with one DataFrame per series, all with the same columns in the same order. A
+session trained on a plain array has no names to check against, so it refuses named
+designs; pass an array with its columns in training order. Without a session, a fit
+trained on a DataFrame [checks the columns](reference.md#exog-column-names) of the
+DataFrame it forecasts from. The order of the columns of an array is never checked.
 
 `forecast_scenarios(session, {"base": base_design, "promotion": promotion_design},
 probabilities={"base": .7, "promotion": .3})` retains each conditional forecast.
@@ -285,14 +300,19 @@ Scenario `label` is forecast with `forecast_cell_seed(seed, label, "forecast")`;
 reproducible and fits with different seeds start from different bases.
 Its `.mixture(draws=1000, seed=...)` samples whole paths, preserving time dependence.
 Scenario weights describe a user-specified distribution independent of posterior
-parameters; they are not inferred. Direct native fits accept unnamed scenario arrays.
+parameters; they are not inferred. With a fit in place of the session,
+`forecast_scenarios()` accepts unnamed arrays and refuses named designs, DataFrames
+included.
 
 `session.update(new_y, exog=new_design)` appends observations and performs a complete
 parameter-posterior refit. The session changes only after success. It is not an
 incremental fixed-parameter filtering operation. Retain data securely if saving fits:
 generic and dynamic fits include training observations, while the structural artifact
 retains state and system information needed for forecasting. `ForecastDraws` archives
-contain samples and metadata without executable pickle objects.
+contain samples and metadata without executable pickle objects. Series labels in an
+archive can be strings, integers, finite floats of up to 64 bits, `None`, or tuples of
+them such as the keys of a pandas `MultiIndex`; `save()` raises `TypeError` for any other
+label.
 
 ## Custom models and independent batches
 

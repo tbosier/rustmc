@@ -41,6 +41,9 @@ pub(crate) fn state_covariances_array<'py>(
 #[derive(Clone)]
 pub(crate) struct PyLinearGaussianStateSpace {
     pub(crate) inner: CoreLinearGaussianStateSpace,
+    /// The names of the training rows' columns, one per state, which future
+    /// rows with names must have too.
+    row_columns: Columns,
 }
 
 /// A square real matrix, row-major, with its dimension.
@@ -88,6 +91,7 @@ impl PyLinearGaussianStateSpace {
                 initial_covariance,
             )
             .map_err(state_space_error)?,
+            row_columns: None,
         })
     }
 
@@ -107,6 +111,7 @@ impl PyLinearGaussianStateSpace {
                 initial_variance,
             )
             .map_err(state_space_error)?,
+            row_columns: None,
         })
     }
 
@@ -133,6 +138,7 @@ impl PyLinearGaussianStateSpace {
                 initial_trend_variance,
             )
             .map_err(state_space_error)?,
+            row_columns: None,
         })
     }
 
@@ -154,7 +160,7 @@ impl PyLinearGaussianStateSpace {
     ) -> PyResult<Self> {
         let effects = match initial_seasonal_effects {
             Some(effects) => real_vector(effects, "initial_seasonal_effects")?,
-            None => vec![0.0; period],
+            None => zero_seasonal_effects(period).map_err(state_space_error)?,
         };
         Ok(Self {
             inner: CoreLinearGaussianStateSpace::seasonal_local_level(
@@ -168,6 +174,7 @@ impl PyLinearGaussianStateSpace {
                 initial_seasonal_variance,
             )
             .map_err(state_space_error)?,
+            row_columns: None,
         })
     }
 
@@ -186,6 +193,7 @@ impl PyLinearGaussianStateSpace {
                 observation_variance,
             )
             .map_err(state_space_error)?,
+            row_columns: None,
         })
     }
 
@@ -196,11 +204,13 @@ impl PyLinearGaussianStateSpace {
 
     /// Return a model with a finite observation row for each training time.
     fn with_observation_rows(&self, observation_rows: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let rows = real_matrix(observation_rows, "observation_rows")?;
         Ok(Self {
+            row_columns: training_columns(observation_rows, &rows, "observation_rows")?,
             inner: self
                 .inner
                 .clone()
-                .with_observation_rows(real_matrix(observation_rows, "observation_rows")?)
+                .with_observation_rows(rows)
                 .map_err(state_space_error)?,
         })
     }
@@ -239,7 +249,11 @@ impl PyLinearGaussianStateSpace {
     ) -> PyResult<PyForecastResult> {
         let observations = real_vector(observations, "observations")?;
         let future_rows = future_observation_rows
-            .map(|rows| real_matrix(rows, "future_observation_rows"))
+            .map(|frame| {
+                let name = "future_observation_rows";
+                let rows = real_matrix(frame, name)?;
+                match_columns(self.row_columns.as_deref(), frame, name).map(|()| rows)
+            })
             .transpose()?;
         if future_rows.as_ref().is_some_and(|rows| rows.len() != steps) {
             return Err(StateSpaceError::new_err(

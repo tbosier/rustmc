@@ -109,6 +109,7 @@ fn immutable_binding_sharing_compares_allocations_not_values() {
                 data: values,
                 n_rows: 2,
                 n_cols: 2,
+                columns: None,
             },
         )]),
     };

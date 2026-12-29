@@ -31,12 +31,6 @@ impl From<ObservationError> for String {
     }
 }
 
-impl From<crate::count_sampling::CountSamplingError> for ObservationError {
-    fn from(error: crate::count_sampling::CountSamplingError) -> Self {
-        Self::Unrepresentable(error.to_string())
-    }
-}
-
 fn invalid(message: impl Into<String>) -> ObservationError {
     ObservationError::InvalidInput(message.into())
 }
@@ -64,6 +58,19 @@ fn positive(value: f64, label: &str) -> Result<f64, ObservationError> {
 fn representable(value: f64, label: &str) -> Result<f64, ObservationError> {
     positive(value, label).map_err(|error| unrepresentable(error.to_string()))
 }
+
+/// A Poisson draw at the exponential of a linear predictor. A rate that
+/// underflowed to zero gives a count of zero.
+fn poisson_count<R: Rng + ?Sized>(rate: f64, rng: &mut R) -> Result<f64, ObservationError> {
+    crate::count_sampling::poisson(rate, rng).map_err(|_| {
+        unrepresentable(format!(
+            "a Poisson rate of {rate:.3e} is too large to draw an exact count from \
+             (the largest is 2^53 - 1, about 9.0e15); the prior or the predictor \
+             implies a rate that large"
+        ))
+    })
+}
+
 /// The crate's one logistic function, re-exported under the name the
 /// forecasting samplers import it by.
 pub(crate) use crate::numerics::stable_sigmoid as sigmoid;
@@ -175,23 +182,23 @@ pub fn sample<R: Rng + ?Sized>(
                 0.0
             }
         }
-        ObsFamily::PoissonLog => {
-            crate::count_sampling::poisson(representable(eta.exp(), "Poisson rate")?, rng)?
-        }
+        ObsFamily::PoissonLog => poisson_count(eta.exp(), rng)?,
         ObsFamily::ExponentialLog => Exp::new(representable(eta.exp(), "Exponential rate")?)
             .map_err(|e| invalid(e.to_string()))?
             .sample(rng),
         ObsFamily::NegativeBinomialLog => {
             let alpha = positive(required(aux, "alpha")?, "alpha")?;
-            let scale = representable(eta.exp() / alpha, "Gamma scale")?;
-            let lambda = Gamma::new(alpha, scale)
-                .map_err(|e| invalid(e.to_string()))?
-                .sample(rng);
-            if lambda == 0.0 {
-                0.0
+            let rate = eta.exp();
+            let lambda = if rate.is_infinite() || rate / alpha == 0.0 {
+                // Too large to draw from at any `alpha`, or so small that the
+                // count is zero with or without the gamma draw.
+                rate
             } else {
-                crate::count_sampling::poisson(representable(lambda, "Poisson rate")?, rng)?
-            }
+                Gamma::new(alpha, representable(rate / alpha, "Gamma scale")?)
+                    .map_err(|e| invalid(e.to_string()))?
+                    .sample(rng)
+            };
+            poisson_count(lambda, rng)?
         }
     };
     if !value.is_finite() || (family == ObsFamily::LogNormal && value == 0.0) {
@@ -237,20 +244,40 @@ mod tests {
             ))
         );
         let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(5);
-        let error = sample(ObsFamily::PoissonLog, 37.0, None, &mut rng).unwrap_err();
+        for (eta, rate) in [(37.0, "1.172e16"), (1000.0, "inf")] {
+            for family in [ObsFamily::PoissonLog, ObsFamily::NegativeBinomialLog] {
+                // An `alpha` this large leaves the rate as it is.
+                let error = sample(family, eta, Some(1e30), &mut rng).unwrap_err();
+                let ObservationError::Unrepresentable(message) = &error else {
+                    panic!("{error:?}");
+                };
+                let expected = format!("a Poisson rate of {rate} is too large to draw");
+                assert!(message.starts_with(&expected), "{message}");
+                assert_eq!(String::from(error.clone()), error.to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn a_rate_that_underflows_gives_a_count_of_zero() {
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(6);
+        for eta in [-740.0, -745.5, -1000.0, -f64::MAX] {
+            assert_eq!(sample(ObsFamily::PoissonLog, eta, None, &mut rng), Ok(0.0));
+            for alpha in [1e-3, 2.0, 1e300] {
+                assert_eq!(
+                    sample(ObsFamily::NegativeBinomialLog, eta, Some(alpha), &mut rng),
+                    Ok(0.0)
+                );
+            }
+        }
+        // The rate is ordinary here, and the scale of its gamma draw is not.
         assert_eq!(
-            error,
-            ObservationError::Unrepresentable(
-                "Poisson rate outside the supported exact-count range".into()
-            )
+            sample(ObsFamily::NegativeBinomialLog, -40.0, Some(1e308), &mut rng),
+            Ok(0.0)
         );
-        assert_eq!(String::from(error.clone()), error.to_string());
-        assert_eq!(
-            sample(ObsFamily::PoissonLog, 1000.0, None, &mut rng),
-            Err(ObservationError::Unrepresentable(
-                "Poisson rate must be finite and positive; got inf".into()
-            ))
-        );
+        // A missing or invalid `alpha` is still an error.
+        assert!(sample(ObsFamily::NegativeBinomialLog, -1000.0, None, &mut rng).is_err());
+        assert!(sample(ObsFamily::NegativeBinomialLog, -1000.0, Some(0.0), &mut rng).is_err());
     }
 
     #[test]

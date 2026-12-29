@@ -25,6 +25,7 @@ fn fit(sampler: SamplerType) -> ModelFit {
             ),
             n_rows: rows,
             n_cols: 2,
+            columns: None,
         },
     );
     data.vectors.insert(
@@ -301,7 +302,7 @@ fn inconsistent_energy_telemetry_is_rejected() {
             "an unknown version",
             &nuts,
             |a| {
-                a["version"] = 5.into();
+                a["version"] = 6.into();
             },
             "unsupported format/version",
         ),
