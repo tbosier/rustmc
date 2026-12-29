@@ -108,6 +108,41 @@ def test_prior_deterministic_and_scalar_prediction_sizes():
         fit.predict({},sizes={'typo':9})
 
 
+def test_a_response_passed_to_predict_sizes_its_dimension_when_nothing_else_does():
+    """Its length was dropped, and the training length answered instead."""
+    data={'x':np.arange(3.),'y':np.ones(3),'n':np.ones(5),'k':np.ones(5)}
+    m=rustmc.ModelBuilder(data,dims={'x':'obs','y':'obs','n':'count','k':'count'})
+    a=m.normal_prior('a',0.,1.)
+    m.normal_likelihood('amount',a*m.data('x'),1.,'y')
+    m.normal_likelihood('first',a,1.,'n')
+    m.normal_likelihood('second',a,1.,'k')
+    m.deterministic('mu',a*m.data('x'))
+    fit=rustmc.sample(m.build(),chains=1,draws=4,warmup=4,show_progress=False)
+    x={'x':np.zeros(2)}
+
+    def lengths(future,**options):
+        predicted=fit.predict(future,seed=1,**options)
+        flat=fit.posterior_predictive(data=future,seed=1,**options)
+        assert {k:v.shape[-1] for k,v in flat.items()}=={k:v.shape[-1] for k,v in predicted.items()}
+        return [predicted[name].shape[-1] for name in ('amount','first','second')]
+
+    assert lengths(x)==[2,5,5]
+    # One response gives the size of its dimension, for each likelihood on it.
+    assert lengths({**x,'n':np.zeros(12)})==[2,12,12]
+    assert lengths({**x,'n':np.zeros(12),'k':np.zeros(12)})==[2,12,12]
+    # Predictors and `sizes` come first, so old responses can stay in the dict.
+    assert lengths({**data,**x})==[2,5,5]
+    assert lengths({**data,**x},sizes={'count':7})==[2,7,7]
+    # The values are not read.
+    np.testing.assert_array_equal(
+        fit.predict({**x,'n':np.full(12,9.)},seed=1)['first'],
+        fit.predict(x,sizes={'count':12},seed=1)['first'])
+    for predict in (fit.predict,fit.deterministics,
+                    lambda future:fit.posterior_predictive(data=future)):
+        with pytest.raises(ValueError,match="'count' has inconsistent lengths"):
+            predict({**x,'n':np.zeros(12),'k':np.zeros(11)})
+
+
 def test_named_dimensions_cannot_align_by_length_alone():
     m=rustmc.ModelBuilder({'x':np.ones(3),'z':np.ones(3),'y':np.ones(3)},
                          dims={'x':'customers','z':'stores','y':'customers'})
