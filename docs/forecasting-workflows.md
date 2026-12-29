@@ -156,11 +156,14 @@ the middle means intervals that are too wide. A count forecast has ties, so its
 plain PIT is not uniform even when the forecast is exactly right. `pit()` therefore
 breaks ties at random by default: with `n` draws, `below` of them smaller than the
 outcome and `ties` equal to it, the value is `(below + u * (ties + 1)) / (n + 1)` for
-a uniform `u` drawn from `seed` and the fold's origin. This is exactly uniform when
-the outcome and the draws are independent draws from one distribution, whether that
-is a count, a continuous amount, or a hurdle model's mix of zeros and amounts. MCMC
-draws are correlated with each other, so even for a correct model the uniformity is
-approximate.
+a uniform `u` drawn from `seed`, the fold's origin and the forecast's own draws, so
+separate series scored at one seed break their ties independently. The exception is
+forecasts with identical draws, such as two products whose every draw is zero: score
+those as columns of one array, or give each its own seed. The value is exactly
+uniform when the outcome and the draws are independent draws from one distribution,
+whether that is a count, a continuous amount, or a hurdle model's mix of zeros and
+amounts. MCMC draws are correlated with each other, so even for a correct model the
+uniformity is approximate.
 `randomized=False` gives the plain fraction of draws at or below the outcome.
 
 These outcomes are not independent. Folds that overlap share outcomes and most of

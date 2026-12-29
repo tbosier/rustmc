@@ -19,7 +19,7 @@
 
 use crate::diagnostics::scaled_moments;
 use crate::forecast_common::{checked_value_count, sorted_quantile, MAX_MATERIALIZED_VALUES};
-use crate::seeding::chain_seed;
+use crate::seeding::{chain_seed, posterior_seed, stream_seed};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
@@ -117,6 +117,8 @@ pub enum Point {
 #[derive(Debug, Clone)]
 pub struct TargetDraws {
     ordered: Vec<Vec<f64>>,
+    /// Identifies the draws, in the order given, for [`Self::randomized_pit`].
+    key: u64,
 }
 
 impl TargetDraws {
@@ -132,10 +134,16 @@ impl TargetDraws {
         if columns.iter().flatten().any(|draw| !draw.is_finite()) {
             return Err(invalid("predictive draws must be finite"));
         }
+        // Before sorting: two forecasts of rare counts often hold the same draws in
+        // another order.
+        let key = posterior_seed(0, columns.iter().flatten().copied());
         columns
             .par_iter_mut()
             .for_each(|column| column.sort_by(f64::total_cmp));
-        Ok(Self { ordered: columns })
+        Ok(Self {
+            ordered: columns,
+            key,
+        })
     }
 
     /// The number of targets.
@@ -225,7 +233,9 @@ impl TargetDraws {
     ///
     /// One uniform is drawn per target in target order, missing or not, from
     /// the stream `stream` of `seed`, so a target's value does not depend on
-    /// which other outcomes are missing.
+    /// which other outcomes are missing. The seed is keyed to the draws, so
+    /// that separate forecasts scored at one seed and stream break their ties
+    /// independently.
     pub fn randomized_pit(
         &self,
         actual: &[f64],
@@ -233,6 +243,7 @@ impl TargetDraws {
         stream: usize,
     ) -> Result<Vec<f64>, EvaluationError> {
         let ranks = self.ranks(actual)?;
+        let seed = stream_seed(seed, self.key);
         let mut rng = ChaCha8Rng::seed_from_u64(chain_seed(seed, stream, PIT_SEED_DOMAIN));
         Ok(ranks
             .into_iter()
@@ -732,6 +743,10 @@ mod tests {
         assert!(partial[0].is_nan());
         assert_eq!(full[1], partial[1]);
         assert_ne!(full, d.randomized_pit(&[1.0, 1.0], 7, 4).unwrap());
+        assert_ne!(full, d.randomized_pit(&[1.0, 1.0], 8, 3).unwrap());
+        // The same draws in another order come from another forecast.
+        let other = draws(&[&[0.0, 1.0, 2.0], &[0.0, 2.0, 1.0]]);
+        assert_ne!(full, other.randomized_pit(&[1.0, 1.0], 7, 3).unwrap());
         assert!(d.pit(&[f64::INFINITY, 0.0]).is_err());
         assert!(d.pit(&[0.0]).is_err());
     }

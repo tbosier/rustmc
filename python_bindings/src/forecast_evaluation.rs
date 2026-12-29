@@ -152,7 +152,8 @@ fn shaped<'py>(py: Python<'py>, values: Vec<f64>, shape: &[usize]) -> PyResult<B
 }
 
 /// PIT values of `actual` under `samples`, shaped like `actual`, `NaN` for a
-/// missing outcome. Randomised values use stream `stream` of `seed`.
+/// missing outcome. Randomised values use stream `stream` of `seed` keyed to
+/// the draws.
 #[pyfunction(name = "_pit_values")]
 fn pit_values<'py>(
     py: Python<'py>,

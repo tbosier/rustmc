@@ -56,6 +56,13 @@ versioning while the public API is stabilized.
     different seeds. Rust functions that take a generator, such as `nuts::run_chain_bound`,
     use it as it is.
   - `rustmc_core::seeding` gains `data_seed` and `posterior_seed`.
+- `pit()` and the backtest methods built on it no longer break the ties of separate
+  forecasts with the same random numbers. The numbers came from the seed and the fold's
+  origin alone, so the values of series scored one by one could not be pooled. In
+  `tests/test_forecast_calibration.py` those of 400 correct forecasts of a rare count all
+  fell in one of ten histogram bins. They now depend on the forecast's draws too, so
+  **randomized PIT values change**. Without ties they move by less than `1 / (draws + 1)`.
+  Forecasts with identical draws, such as all zeros, still share them at one seed.
 - The forecasting samplers for Gaussian state-space models mix their variances. Every one
   but `BayesianLocalLinearTrend` without `exog` and the MA(1) seasonal model drew each
   variance given a sampled state path, which nearly determines it, so chains barely moved
