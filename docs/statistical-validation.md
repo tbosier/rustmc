@@ -418,13 +418,16 @@ The Gaussian partial-pooling case uses noncentered effects. Centered funnel and
 centered eight-schools cases remain negative controls: poor recovery must produce a
 diagnostic signal. None of these checks establishes calibration under misspecification.
 
-## Exact posteriors for three Gibbs samplers
+## Exact posteriors for the Gaussian forecasting samplers
 
-The local level, the seasonal local level and the Gaussian hierarchical mean are each
+The local level, the seasonal local level, the local linear trend with a covariate, two
+structural models, the hurdle's severity and the Gaussian hierarchical mean are each
 checked against moments of their exact joint posterior, by a unit test in each
-sampler's module using `rust_core/src/exact_reference.rs`. Given its variances, each
-model is a sum of independent normal terms, so the observations' covariance is written
-from the model's definition, without the filter, FFBS or Gibbs conditionals the
+sampler's module using `rust_core/src/exact_reference.rs`. The structural models are a
+damped trend beside a drifting coefficient, fitted with and without stored states, and a
+level beside a harmonic whose two variances have different priors. Given its variances,
+each model is a sum of independent normal terms, so the observations' covariance is
+written from the model's definition, without the filter or Gibbs conditionals the
 samplers use. A trapezoid rule over a grid of log variances, weighted by the
 inverse-gamma priors, gives the moments of the variances and, by Gaussian
 conditioning, of the latent means: the terminal level or state, and the hierarchy's
@@ -439,11 +442,12 @@ not a bound on its error. Separate unit tests check the integration against a
 conjugate variance's closed form and the conditioning against a normal update, both to
 1e-9 or better, and check that a grid too coarse or too narrow is refused.
 
-Each test fits 4 chains of 25,000 draws on a short series or ragged collection with
-missing values. It compares each quantity's mean and variance, the covariance of every
-pair, and each variance times each latent's squared deviation, where a hierarchy's
-dependence between a spread and the means it governs shows: 11, 47 and 152 comparisons
-in the three tests. Each estimate must lie within a tolerance, below, in Monte Carlo
+Each test fits 4 chains of 25,000 draws (12,000 where a fit stores its states) on a short
+series or ragged collection with missing values. It compares each quantity's mean and
+variance, the covariance of every pair, and each variance times each latent's squared
+deviation, where a hierarchy's dependence between a spread and the means it governs
+shows. That is 11 comparisons for the local level and the hurdle, 36 for the trend and
+the structural models, 47 for the seasonal model and 152 for the hierarchy. Each estimate must lie within a tolerance, below, in Monte Carlo
 standard errors of its exact value and rest on a bulk ESS of at least 400, as in the
 NUTS gate, so draws that never move or chains stuck apart fail. A mean's MCSE uses the exact standard
 deviation, so an outlier cannot widen its own tolerance. The second-moment checks have
@@ -461,33 +465,38 @@ groups, and the seasonal test uses nonzero initial effects placed as documented,
 cycle in forecast order. The initial states' independence and variances are taken from
 the constructor rather than checked.
 
-`scripts/plant_gibbs_bugs.py` plants 16 bugs of those kinds and in the conjugate
-updates' counts and sums, and counts one as caught only when its test ran and missed a
-moment, not when it failed only on the ESS floor or a control. Every one is caught; the
-narrowest, reading the initial seasonal effects in reverse, misses by 5.9 MCSE.
+`scripts/plant_gibbs_bugs.py` plants 27 bugs of those kinds, in the filter's likelihood,
+in the slice steps and in the conjugate updates' counts and sums. It counts one as caught
+only when its test ran and missed a moment, not when it failed only on the ESS floor or a
+control. Every one is caught; the narrowest, reading the initial seasonal effects in
+reverse, misses by 5.9 MCSE.
 
 Each comparison's tolerance is the normal quantile that would hold the chance of any
-of a test's comparisons missing to 0.1% if their standardized errors were normal, and
-never below 4 MCSE: 4.00, 4.25 and 4.51 in the three tests. Estimated MCMC errors are
+of one fit's comparisons missing to 0.1% if their standardized errors were normal, and
+never below 4 MCSE: 4.00, 4.19, 4.25 and 4.51 at those four counts. Estimated MCMC errors are
 only roughly normal, so 0.1% is a target. At a flat 4 MCSE the hierarchy failed 4 of
 100 seeds of the correct sampler, each by a single comparison at 4.1 to 4.3, which is
 how the rule was chosen. `scripts/plant_gibbs_bugs.py --seeds 100 101` reruns each test
-on seed offsets 101 to 200, which were not used to choose it: 1 of the 300 runs failed,
-the seasonal test at offset 161 (sampler seed 168), by one comparison at 4.42 MCSE.
-One failure in 300 neither confirms nor rules out the target. The committed tests use
-fixed seeds, so a chance failure can only appear when a change moves the samplers'
-draws.
+on seed offsets 101 to 200, which were not used to choose it: 1 of the 700 runs failed,
+the damped trend with a drifting coefficient at offset 159, by one comparison at 4.41
+MCSE. That test makes two fits, so the target predicts 0.8 failures in the 800 fits; one
+is consistent with it and too few to confirm it. The committed tests use fixed seeds, so a
+chance failure can only appear when a change moves the samplers' draws.
 
 These are small fixed datasets. They check that each sampler targets the right
 posterior, not how fast it mixes on long series. The hierarchy's test integrates about
-2.1 million grid points; the three tests together took 16 seconds in a release build on
-a 12-core Ryzen 9 5900X. CI runs them on Linux only.
+2.1 million grid points. The seven tests and the MA(1) seasonal model's, which works the
+same way, took about 80 seconds run one at a time in a release build on a busy 12-core
+Ryzen 9 5900X. CI runs them on Linux only.
 
-## Known limitation: forecasting samplers' mixing
+## Forecasting samplers' mixing
 
-None of these gates covers the forecasting samplers' mixing. Several Gibbs/FFBS
-samplers mix their state variances slowly, including the local linear trend fitted
-with `exog`; the plain local linear trend integrates its states out and does not.
-`benchmarks/state_variance_mixing.py` measures them, and the reference's
-[slow state-variance mixing](reference.md#slow-state-variance-mixing) section lists
-which fits carry a `known_limitation` record.
+`rust_core/tests/forecast_sampler_mixing.rs` fits every Gaussian state-space sampler that
+0.16.0 ran given sampled states to simulated series of 200 points in two signal-to-noise
+regimes, with 4 chains of 1,000 draws. It requires an R-hat below 1.02 and a bulk and
+tail ESS of at least 400 for every variance. It leaves out the plain local linear trend
+and the MA(1) seasonal model, whose samplers already integrated the states out. The samplers of 0.16.0, which drew each variance given sampled states, fail all
+eleven of its tests, with a smallest bulk ESS of 7 to 258 per fitted series.
+`benchmarks/state_variance_mixing.py` covers more regimes and longer series, and the
+reference's [state-variance mixing](reference.md#state-variance-mixing) section lists its
+results.

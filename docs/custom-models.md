@@ -96,6 +96,12 @@ model must be bound to data before fitting. This is now the only compiled-model
 artifact format: the older data-owning Rust `CompiledModelArtifact` and the
 `rustmc_core::compiled_model` module it lived in have been removed.
 
+An expression may nest at most 12,000 operations, and one more raises `ValueError`.
+A sum built in a loop, `mu = mu + b * "x"`, nests one operation per term. For more
+terms than that, put the coefficients in a vector parameter and use a matrix product,
+`beta @ "X"`, which nests nothing at any width, or add the terms in groups and then
+add the groups. `to_json()` refuses a model that `from_json()` would not load.
+
 ## Saving a fitted graph model
 
 `fit.to_json()` creates a `rustmc.graph-fit` version 4 artifact, and
