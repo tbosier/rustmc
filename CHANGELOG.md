@@ -188,7 +188,7 @@ versioning while the public API is stabilized.
 - The reference no longer says that `FitResult.posterior_predictive(n_samples=n)` always
   returns `n` rows. It uses each posterior draw at most once, so a request for more than
   `chains * draws` returns one row per draw, as before.
-- Binomial draws no longer hang, and match their probabilities. They split the rest of a
+- Binomial draws no longer hang, and match the probability they are given. They split the rest of a
   known ultimate over its open lags in `DirichletMultinomialRunoff`, and are behind
   `Binomial::sample`, `BinomialLogit::sample` and `BetaBinomial::sample` in Rust. They
   came from rand_distr 0.4.3, which has three faults. With fewer than 10 events expected
@@ -198,7 +198,10 @@ versioning while the public API is stabilized.
   full count did), which is at most one extra in 22,000 draws. From about 1e14 events,
   other counts were off too: in the worst case measured, one count came out 2.7 times as
   often as it should, and in another the mean was 0.3% too high. The new draws were
-  checked against exact probabilities up to 9e15 events. **Seeded draws change** for
+  checked against exact probabilities up to 9e15 events. The probability given is itself
+  rounded to about 1e-16, so near the 9e15 limit a runoff fit can still be wrong about an
+  event expected about once: in one case it left the last period empty 59% of the time
+  instead of 50%. At 1e15 and below it was right. **Seeded draws change** for
   runoff fits with a known ultimate that has two or more open lag categories, if a split
   expects at least 10 events on both sides or divides more than 2^31 - 1. Later draws in
   the same chain can change with them, including those for unknown ultimates. The three
