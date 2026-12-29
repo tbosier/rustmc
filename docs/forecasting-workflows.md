@@ -9,12 +9,12 @@ particular model: [structural composition](structural-forecasting.md),
 [sparse amounts](sparse-amounts.md), and [payment runoff](runoff.md).
 
 These models do not use `ModelBuilder` or the NUTS sampler. Each has its own
-constructor and its own kernel: Gibbs with FFBS for the Gaussian state-space models
-(the local linear trend without `exog` integrates its states out instead), exact
-conjugate draws for AR, block elliptical slice sampling for dynamic GLMs, and for
-runoff either exact conjugate draws or latent-count Gibbs, depending on whether every
-ultimate total is known. A fit's `sampler_stats` names the one that ran. Where the
-draws are exact and independent there is no warmup and no convergence period, so read
+constructor and its own kernel: Gibbs over the variances with the states integrated
+out for the Gaussian state-space models, exact conjugate draws for AR, block elliptical
+slice sampling for dynamic GLMs, and for runoff either exact conjugate draws or slice
+sampling with the missing counts integrated out, depending on whether every ultimate
+total is known. A fit's `sampler_stats` names the one that ran. Where the draws are
+exact and independent there is no warmup and no convergence period, so read
 `sampler_stats` before interpreting a diagnostic.
 
 They return their own fit classes rather than the `FitResult` from
@@ -296,7 +296,10 @@ parameter-posterior refit. The session changes only after success. It is not an
 incremental fixed-parameter filtering operation. Retain data securely if saving fits:
 generic and dynamic fits include training observations, while the structural artifact
 retains state and system information needed for forecasting. `ForecastDraws` archives
-contain samples and metadata without executable pickle objects.
+contain samples and metadata without executable pickle objects. Series labels in an
+archive can be strings, integers, finite floats of up to 64 bits, `None`, or tuples of
+them such as the keys of a pandas `MultiIndex`; `save()` raises `TypeError` for any other
+label.
 
 ## Custom models and independent batches
 

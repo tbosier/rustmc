@@ -75,7 +75,7 @@ impl BatchResult {
     }
 
     fn summary(&self) -> String {
-        self.display().diagnostics().to_table()
+        self.display().summary()
     }
 
     fn transition_diagnostics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

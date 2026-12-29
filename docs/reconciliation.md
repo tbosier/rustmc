@@ -214,7 +214,9 @@ coherent = rmc.reconcile(forecast, small, method="ols")
 print(coherent.observation_mean[:, 0])
 ```
 
-These draws are independent across nodes, so the previous section applies.
+These draws are independent across nodes, so the previous section applies. So are the
+draws of forecasting models fitted node by node with the same seed, unless two nodes have
+identical observations (see [forecast seeds](reference.md#forecast-seeds)).
 
 ## What the tests check
 

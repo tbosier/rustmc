@@ -28,11 +28,12 @@ use crate::diagnostics::DiagnosticsReport;
 use crate::forecast_common::{
     checked_value_count, invalid_config, numerical, overdispersed_location, overdispersed_positive,
     path_means, path_quantiles, run_gibbs_chains, sample_inverse_gamma, simulate_draws,
-    split_paths, standard_normal, validate_positive_variance, BayesianForecastError,
+    split_paths, standard_normal, validate_positive_variance, BayesianForecastError, DrawValues,
     ForecastQuantile, GibbsSchedule, InverseGammaPrior, Paths,
     HIERARCHICAL_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     HIERARCHICAL_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN, MAX_MATERIALIZED_VALUES,
 };
+use crate::seeding::data_seed;
 use rand_chacha::ChaCha8Rng;
 
 /// Retained posterior values may reach twice the forecast limit: a
@@ -87,6 +88,18 @@ pub struct HierarchicalMeanPosteriorDraw {
     pub observation_variance: f64,
     pub group_means: Vec<f64>,
     pub program_means: Vec<f64>,
+}
+
+impl DrawValues for HierarchicalMeanPosteriorDraw {
+    fn values(&self) -> Vec<f64> {
+        let scalars = [
+            self.population_mean,
+            self.group_variance,
+            self.program_variance,
+            self.observation_variance,
+        ];
+        [&scalars[..], &self.program_means].concat()
+    }
 }
 
 /// Joint posterior samples and immutable hierarchy metadata.
@@ -338,7 +351,17 @@ pub fn fit_hierarchical_mean(
 
     let chains = run_gibbs_chains(
         &schedule,
-        config.seed,
+        // The hierarchy too: the same values split differently are other data.
+        data_seed(
+            config.seed,
+            group_index
+                .iter()
+                .zip(series)
+                .flat_map(|(&group, program)| {
+                    let shape = [group as f64, program.len() as f64];
+                    shape.into_iter().chain(program.iter().copied())
+                }),
+        ),
         FIT_SEED_DOMAIN,
         |rng| {
             // Variances start around their prior modes, and every mean

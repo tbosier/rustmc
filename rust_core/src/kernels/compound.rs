@@ -510,6 +510,9 @@ impl CompoundResult {
                 &mut warnings,
             );
         }
+        warnings.extend(diagnostics::warnings::single_chain_warning(
+            report.num_chains,
+        ));
         for (b, kernel, transitions) in hamiltonian {
             let mut block = Vec::new();
             diagnostics::warnings::hamiltonian_warnings(&transitions, &mut block);

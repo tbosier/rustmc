@@ -16,10 +16,9 @@ use rustmc_core::forecast_common::ShiftedBetaPrior;
 use rustmc_core::state_space::LinearGaussianStateSpace as CoreLinearGaussianStateSpace;
 use std::sync::Arc;
 
-/// Bayesian structural seasonal local-level model. With the default independent
-/// noise it samples by conjugate Gibbs/FFBS. With ``observation_noise="ma1"`` it
-/// integrates the states out with a square-root Kalman filter and updates the
-/// three variances and the MA(1) coefficient by slice steps.
+/// Bayesian structural seasonal local-level model. It integrates the states out
+/// with a square-root Kalman filter and updates the three variances, and with
+/// ``observation_noise="ma1"`` the MA(1) coefficient, by slice steps.
 #[pyclass(name = "BayesianSeasonalLocalLevel", frozen, module = "rustmc")]
 #[derive(Clone)]
 pub(crate) struct PyBayesianSeasonalLocalLevel {
@@ -102,7 +101,7 @@ impl PyBayesianSeasonalLocalLevel {
         };
         let effects = match initial_seasonal_effects {
             Some(effects) => real_vector(effects, "initial_seasonal_effects")?,
-            None => vec![0.0; period],
+            None => zero_seasonal_effects(period).map_err(inference_error)?,
         };
         // Reuse the fixed structural constructor for immediate shape,
         // sum-to-zero, and covariance validation.
@@ -267,7 +266,6 @@ impl ForecastFit for PyBayesianSeasonalLocalLevelFit {
     fn report(&self) -> DiagnosticsReport {
         self.posterior.diagnostics()
     }
-    /// The core rule plus the sampler's known mixing limitation.
     fn warnings(&self) -> Vec<rustmc_core::diagnostics::FitWarning> {
         self.posterior.warnings()
     }

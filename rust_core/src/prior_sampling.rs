@@ -252,7 +252,7 @@ pub(crate) fn sample_prior_raw<R: Rng + ?Sized>(
                     0.0
                 } else {
                     observation::sample(crate::graph::ObsFamily::PoissonLog, lam.ln(), None, rng)
-                        .map_err(ModelError::invalid)?
+                        .map_err(|error| ModelError::invalid(format!("prior '{name}': {error}")))?
                 };
                 sampled_values.insert(name.clone(), x);
                 raw.push(x);
@@ -408,9 +408,9 @@ pub fn prior_predictive<R: Rng + ?Sized>(
             for i in 0..head.n_obs {
                 let eta = evaluator.vec_elem(head.linpred, i);
                 let aux = head.aux.map(|node| evaluator.scalar_at(node));
-                predictions[li].push(
-                    observation::sample(head.family, eta, aux, rng).map_err(ModelError::invalid)?,
-                );
+                predictions[li].push(observation::sample(head.family, eta, aux, rng).map_err(
+                    |error| ModelError::invalid(format!("likelihood '{}': {error}", head.name)),
+                )?);
             }
         }
     }

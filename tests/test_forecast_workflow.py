@@ -1,4 +1,6 @@
 """Forecast workflow contracts: proper scores, temporal splits, paths and artifacts."""
+import datetime
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -140,3 +142,50 @@ def test_forecast_arithmetic_checks_range():
     np.testing.assert_allclose(f.observation_mean, 1e308)
     with pytest.raises(ValueError, match="floating-point"):
         _ = f.cumulative_observation_samples
+
+
+@pytest.mark.parametrize("series", [
+    [("east", 1), ("east", 2)],
+    [("east", (1, "a")), ("east", (1, "b"))],
+    list(np.array([1, 2])),
+    [("east", np.int64(1)), ("east", np.int64(2))],
+    [np.float32(0.1), np.float32(0.2)],
+    [True, np.bool_(False)],
+    [None, ("east", None)],
+])
+def test_series_labels_survive_save_and_load(tmp_path, series):
+    forecast = r.ForecastDraws(np.ones((1, 3, 2, 4)), series=series)
+    forecast.save(tmp_path / "forecast.npz")
+    loaded = r.ForecastDraws.load(tmp_path / "forecast.npz")
+    assert loaded.series == forecast.series
+    assert {label: i for i, label in enumerate(loaded.series)} == {label: i for i, label in enumerate(series)}
+    assert [type(label) for label in loaded.series] == [
+        type(label.item() if isinstance(label, np.generic) else label) for label in series]
+
+
+def test_multiindex_labels_survive_save_and_load(tmp_path):
+    pd = pytest.importorskip("pandas")
+    index = pd.MultiIndex.from_product([["east", "west"], [1, 2]])
+    forecast = r.ForecastDraws(np.ones((1, 3, 4, 2)), series=index)
+    forecast.save(tmp_path / "forecast.npz")
+    assert r.ForecastDraws.load(tmp_path / "forecast.npz").series == tuple(index)
+
+
+def test_a_tuple_labeled_forecast_saved_by_0_16_loads(tmp_path):
+    # What 0.16.0 wrote for these labels, and then could not read back.
+    path = tmp_path / "forecast.npz"
+    np.savez_compressed(path, observations=np.ones((1, 3, 2, 4)), metadata=np.array(
+        '{"format": "rustmc.forecast", "version": 1, "dates": null, '
+        '"series": [["east", 1], ["east", 2]], "metadata": {}, "has_mean": false}'))
+    assert r.ForecastDraws.load(path).series == (("east", 1), ("east", 2))
+
+
+@pytest.mark.parametrize("label", [
+    np.datetime64("2026-01-01T00", "ns"), np.timedelta64(1, "ns"), datetime.date(2026, 1, 1), 1 + 2j,
+    float("nan"), float("inf"), np.float32("nan"), ("east", float("nan")), ("east", ("a", datetime.date(2026, 1, 1))),
+])
+def test_save_refuses_and_names_any_other_label(tmp_path, label):
+    path = tmp_path / "forecast.npz"
+    with pytest.raises(TypeError, match=re.escape(f"cannot save {label!r} as a series label")):
+        r.ForecastDraws(np.ones((1, 3, 1, 4)), series=[label]).save(path)
+    assert not path.exists()

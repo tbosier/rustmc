@@ -56,9 +56,7 @@ Duplicate IDs, wrong batch lengths, or invalid execution options always raise.
 `batch.diagnostics()` maps successful IDs to parameter reports and failed IDs to
 `None`; `batch.warnings()` maps them to fit warnings the same way, and
 `batch.flagged()` lists the successful IDs with a failed check (see
-[fit warnings](reference.md#fit-warnings-and-batch-triage)). A seasonal local-level
-cell with the default independent noise, with or without `exog`, and a
-local-linear-trend cell fitted with `exog` are always flagged, for their [known limitation](reference.md#slow-state-variance-mixing). Forecast errors follow the same contract, including previous fit failures.
+[fit warnings](reference.md#fit-warnings-and-batch-triage)). Forecast errors follow the same contract, including previous fit failures.
 
 One private Rayon pool serves the entire call, including nested chain work. `threads`
 and `chunk_size` must be positive; the default worker limit is one. Native execution
@@ -95,7 +93,7 @@ reports cover learned variances and retained terminal states. Seasonal reports i
 **every** terminal seasonal state coordinate; AR reports cover all coefficients and
 innovation variance. Historical latent states are not retained by these models.
 
-Gibbs/FFBS and exact conjugate sampling have no Hamiltonian divergences or Metropolis
+Slice-within-Gibbs and exact conjugate sampling have no Hamiltonian divergences or Metropolis
 acceptance rate: both statistics are `None`. `numerical_failures=0` describes a successful
 fit; numerical failures terminate the affected cell and appear separately in batch
 errors. Nonfinite traces, parameters whose draws never move, and chains of fewer than
@@ -118,9 +116,10 @@ include every coefficient, variance, and terminal structural state coordinate.
 
 Batch calls reject more than 25,000,000 retained scalar values (approximately 200 MB
 of raw float storage, excluding containers), using conservative component counts.
-Each cell also checks a conservative dense FFBS workspace estimate against this
-limit. Oversized individual cells produce collected errors; a combined retained
-budget overflow is a batch-level error. Checked products reject counts/horizons
+Each cell also checks its sampler's workspace against this limit: for every chain, two
+square matrices of the state dimension (one with MA(1) noise), and for regressions one
+design row per time step. Oversized individual cells produce collected errors; a combined
+retained budget overflow is a batch-level error. Checked products reject counts/horizons
 that would otherwise overflow allocation sizes. These are allocation guards, not
 an exact peak-RSS guarantee. Use smaller caller-managed batches to retain larger
 workloads, and reduce draws or model dimension for a single oversized cell.
