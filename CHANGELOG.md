@@ -187,7 +187,6 @@ versioning while the public API is stabilized.
   draw in which two blocks diverged once. They counted it once per block, so the summary
   could report more divergent draws than there were draws.
   `CompoundResult::divergences()` still counts per block.
-  `to_table()` still prints only the checks its report can make.
 - `warnings()` of a fit with one chain now holds a record with the new code
   `single_chain` and status `"unavailable"`, for every engine. One chain that stayed in
   one mode of a two-mode posterior used to return an empty list, which the reference says
@@ -195,7 +194,8 @@ versioning while the public API is stabilized.
   code that tests `warnings() == []` on one-chain fits, including those of `sample_batch`
   and `batch_sample` at their defaults, will no longer see an empty list. In Rust,
   `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
-  another arm.
+  another arm. A failed R-hat of such a fit now says that the two halves of the chain do
+  not agree, where it spoke of "the chains".
 
 ### Breaking changes
 

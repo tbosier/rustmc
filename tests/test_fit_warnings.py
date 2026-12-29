@@ -261,6 +261,8 @@ def test_one_chain_forecasting_fits_report_it_too():
     for warnings in [local_level().fit(series(1), chains=1, **schedule).warnings(),
                      batch.warnings()["cell"]]:
         assert [w["status"] for w in warnings if w["code"] == "single_chain"] == ["unavailable"]
+        r_hat = [w["message"] for w in warnings if w["code"] == "r_hat"]
+        assert r_hat and all(m.endswith("the two halves of the only chain do not agree") for m in r_hat)
         assert_messages_state_thresholds(warnings)
     assert batch.flagged(ignore=["r_hat", "ess_bulk", "ess_tail"]) == []
     two = local_level().fit(series(1), chains=2, **schedule).warnings()

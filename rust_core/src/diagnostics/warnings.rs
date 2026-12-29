@@ -195,6 +195,7 @@ pub fn fit_warnings(
     for parameter in &report.params {
         let held_constant = Some(constant.contains(&parameter.name));
         parameter_warnings(
+            report.num_chains,
             report.num_draws,
             parameter,
             hamiltonian,
@@ -234,6 +235,7 @@ pub(crate) fn single_chain_warning(num_chains: usize) -> Option<FitWarning> {
 /// `held_constant` is whether the model can hold the parameter constant, or
 /// `None` if the caller cannot tell.
 pub(crate) fn parameter_warnings(
+    num_chains: usize,
     num_draws: usize,
     parameter: &super::ParamDiagnostics,
     hamiltonian: bool,
@@ -318,12 +320,16 @@ pub(crate) fn parameter_warnings(
     // chains stuck at different values have no ESS but an infinite R-hat.
     let r_hat = parameter.r_hat;
     if r_hat > R_HAT_THRESHOLD {
+        let compared = match num_chains {
+            1 => "the two halves of the only chain",
+            _ => "the chains",
+        };
         warnings.push(
             FitWarning::new(RHat, Fail, r_hat, R_HAT_THRESHOLD)
                 .parameter(name)
                 .message(format!(
                     "R-hat of '{name}' is {r_hat:.4}, above the {R_HAT_THRESHOLD} threshold; \
-                     the chains do not agree"
+                     {compared} do not agree"
                 )),
         );
     }

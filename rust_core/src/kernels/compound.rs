@@ -524,6 +524,7 @@ impl CompoundResult {
         let mut warnings = Vec::new();
         for parameter in &report.params {
             diagnostics::warnings::parameter_warnings(
+                report.num_chains,
                 report.num_draws,
                 parameter,
                 false,
