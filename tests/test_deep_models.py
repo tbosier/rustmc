@@ -147,6 +147,21 @@ for text in ("[" * 2_000_000, '{{"model":' * 2_000_000, deep):
     assert f"nested 20000 operations deep; the limit is {LIMIT}" in messages[2]
 
 
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_joint_model_saves_whatever_the_order_of_its_likelihoods(order):
+    """The response of one likelihood is the predictor of the other."""
+    builder = rustmc.ModelBuilder()
+    a = builder.normal_prior("a", 0.0, 1.0)
+    for add in [lambda: builder.normal_likelihood("cost", "y", 1.0, "z"),
+                lambda: builder.log_normal_likelihood("amount", a, 1.0, "y")][::order]:
+        add()
+    compiled = builder.compile()
+    assert rustmc.CompiledModel.from_json(compiled.to_json()).to_json() == compiled.to_json()
+    data = {"y": [2.0, 3.0], "z": [1.0, 2.0]}
+    fit = compiled.sample(data, chains=1, draws=3, warmup=3, show_progress=False)
+    assert rustmc.FitResult.from_json(fit.to_json()).to_json() == fit.to_json()
+
+
 def test_a_fit_that_would_not_load_is_not_saved():
     """A model may have no parameters, but a saved posterior must have some."""
     builder = rustmc.ModelBuilder()

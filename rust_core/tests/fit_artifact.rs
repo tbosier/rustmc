@@ -29,6 +29,17 @@ fn python_and_rust_write_the_same_bytes() {
     assert_eq!(fit.to_json().unwrap(), REGRESSION);
 }
 
+/// A fit made from a compound sampler's result has no step size.
+#[test]
+fn a_fit_without_step_sizes_is_not_saved() {
+    let fit = ModelFit::from_json(REGRESSION).unwrap();
+    let mut raw = fit.raw_samples().as_ref().clone();
+    raw.step_sizes.fill(f64::NAN);
+    let fit = ModelFit::new(fit.model().clone(), fit.binding().clone(), raw).unwrap();
+    let error = fit.to_json().unwrap_err().to_string();
+    assert!(error.contains("step sizes"), "{error}");
+}
+
 #[test]
 fn restored_fit_scores_its_training_data() {
     let fit = ModelFit::from_json(REGRESSION).unwrap();
