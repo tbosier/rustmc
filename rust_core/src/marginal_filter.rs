@@ -32,10 +32,6 @@ const HALF_LOG_2_PI: f64 = 0.918_938_533_204_672_8;
 /// exponential overflows at 709.
 const MAX_LOG_RATIO: f64 = 700.0;
 
-/// A coordinate of the initial state whose mean the data move by less than this
-/// many prior standard deviations counts as not moved at all.
-const UNINFORMED: f64 = 1e-12;
-
 /// An inverse-gamma prior on a variance, truncated above at `upper`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VariancePrior {
@@ -356,12 +352,13 @@ impl MarginalFilter {
 }
 
 /// A filter that carries the initial state `x[-1]` along with the current one,
-/// for what the observations say about it.
+/// for what the observations say about its mean.
 pub(crate) struct InitialStateFilter {
-    /// Over `x[-1]` and then `x[t]`, each in reverse order.
+    /// Over `u` and then `x[t]`, each in reverse order, where `u` has unit
+    /// variances and `x[-1]` is its prior mean plus `root u`.
     joint: MarginalFilter,
-    /// The dimension of `x[-1]`.
-    states: usize,
+    /// The lower triangular root of the covariance of `x[-1]`, by column.
+    root: Vec<f64>,
 }
 
 impl InitialStateFilter {
@@ -378,15 +375,12 @@ impl InitialStateFilter {
             .iter()
             .map(|&(row, column, value)| (row + d, column + d, value));
         let starts = one.column_start.iter().map(|start| start + d);
-        // The two states start equal, so one factor's columns serve both.
+        // `u` and `x[-1]` have one source of noise, so they share columns.
         let mut initial_factor = vec![0.0; 4 * d * d];
-        for (root, twice) in one
-            .initial_factor
-            .chunks(d)
-            .zip(initial_factor.chunks_mut(2 * d))
-        {
-            twice[..d].copy_from_slice(root);
-            twice[d..].copy_from_slice(root);
+        let columns = one.initial_factor.chunks(d);
+        for (k, (root, both)) in columns.zip(initial_factor.chunks_mut(2 * d)).enumerate() {
+            both[k] = 1.0;
+            both[d..].copy_from_slice(root);
         }
         let noise = one.fixed_noise.iter();
         let joint = MarginalFilter {
@@ -401,35 +395,41 @@ impl InitialStateFilter {
                 .collect(),
             rows: one.rows.chunks(d).flat_map(after_zeros).collect(),
             varying_rows: one.varying_rows,
-            initial_mean: one.initial_mean.repeat(2),
+            initial_mean: after_zeros(&one.initial_mean),
             initial_factor,
             mean: vec![0.0; 2 * d],
             factor: vec![0.0; 4 * d * d],
             column: vec![0.0; 2 * d],
             loading: vec![0.0; 2 * d],
         };
-        Ok(Self { joint, states: d })
+        let root = one.initial_factor;
+        Ok(Self { joint, root })
     }
 
-    /// For each coordinate of `x[-1]`, in the model's own order, how far
-    /// `observations` move its mean from the prior mean, and the standard
-    /// deviation of that move over series the model generates. The arguments
-    /// are those of [`MarginalFilter::log_likelihood`], with `precision(t)`
-    /// for `precisions[t]`.
+    /// For the mean of each coordinate of `x[-1]`, in the model's own order,
+    /// the derivative of the log likelihood and the square root of minus the
+    /// second derivative. Their ratio is a standard normal over series the
+    /// model generates. The first over the square of the second is how far the
+    /// mean that fits best, with the others as they are, is from the model's.
+    /// The arguments are those of [`MarginalFilter::log_likelihood`], with
+    /// `precision(t)` for `precisions[t]`.
     ///
     /// The standardized prediction errors `z[t]` are independent standard
-    /// normals, so the move is the sum of `Cov(x[-1], z[t]) z[t]`.
-    pub(crate) fn shift(
+    /// normals, and a unit more of the mean takes `g[t]` off each, where
+    /// `root' g[t] = Cov(u, z[t])`. The derivatives are the sums of
+    /// `g[t] z[t]` and `-g[t]^2`.
+    pub(crate) fn mean_scores(
         &mut self,
         observations: &[f64],
         variances: &[f64],
         noise: f64,
         precision: impl Fn(usize) -> f64,
     ) -> Vec<(f64, f64)> {
-        let (d, filter) = (self.states, &mut self.joint);
+        let (root, filter) = (&self.root, &mut self.joint);
+        let d = filter.dimension / 2;
         filter.mean.copy_from_slice(&filter.initial_mean);
         filter.factor.copy_from_slice(&filter.initial_factor);
-        let mut shift = vec![(0.0, 0.0_f64); d];
+        let mut scores = vec![(0.0, 0.0_f64); d];
         for (time, &observation) in observations.iter().enumerate() {
             filter.predict(variances);
             if observation.is_nan() {
@@ -438,22 +438,29 @@ impl InitialStateFilter {
             let start = if filter.varying_rows { time * 2 * d } else { 0 };
             let sd = (noise / precision(time)).sqrt();
             let (standardized, _) = filter.condition(observation, start, sd);
-            for ((total, spread), covariance) in shift.iter_mut().zip(&filter.column) {
-                *total += covariance * standardized;
-                *spread = spread.hypot(*covariance);
+            let effect = &mut filter.column[..d];
+            for j in (0..d).rev() {
+                let column = &root[j * d..(j + 1) * d];
+                let (mut left, mut size) = (effect[j], effect[j].abs());
+                for (a, b) in column[j + 1..].iter().zip(&effect[j + 1..]) {
+                    left -= a * b;
+                    size += (a * b).abs();
+                }
+                // As in `condition`, a rounding error is not a small effect.
+                let rounding = 4.0 * d as f64 * f64::EPSILON * size;
+                effect[j] = if left.abs() > rounding {
+                    left / column[j]
+                } else {
+                    0.0
+                };
+            }
+            for ((score, information), effect) in scores.iter_mut().zip(effect) {
+                *score += *effect * standardized;
+                *information = information.hypot(*effect);
             }
         }
-        for (j, (total, spread)) in shift.iter_mut().enumerate() {
-            let row = (0..=j).map(|column| filter.initial_factor[column * 2 * d + j]);
-            let prior_sd = row.fold(0.0, f64::hypot);
-            // The covariance with a coordinate the data say nothing about is a
-            // rounding error, which this would divide by its own size.
-            if *spread <= UNINFORMED * prior_sd {
-                (*total, *spread) = (0.0, 0.0);
-            }
-        }
-        shift.reverse();
-        shift
+        scores.reverse();
+        scores
     }
 }
 

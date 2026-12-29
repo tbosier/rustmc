@@ -197,7 +197,7 @@ pub(crate) fn seasonal_label(period: usize, state: usize) -> StateLabel {
     } else {
         let effect = period - state;
         StateLabel {
-            caveat: ", with the effects still summing to 0,",
+            caveat: ", with effect 0 making the sum 0,",
             ..StateLabel::new(
                 &format!("initial seasonal effect {effect}"),
                 &format!("initial_seasonal_effects[{effect}]"),

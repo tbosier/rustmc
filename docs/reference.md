@@ -1329,32 +1329,39 @@ variance, and R-hat or ESS failed. `prior_conflict` failed at all 100, with this
 > standard deviations from initial_mean=0; set initial_mean near 200 or raise
 > initial_variance.
 
-Do what it says unless you do mean a prior that far from the data. The forecast then
-changes, because the variances do. On 100 simulated series of 20 points near 1,000, the
-default `initial_mean` of `BayesianLocalLevel` gave 90% intervals of the next four values
-that averaged 1,983 wide. With `initial_mean` at the first observation they averaged 4.8
-and covered 89%.
+Do what it says unless you do mean a prior that far from the data: build the model again
+with the new argument and refit. For `coefficient_prior`, pass a new
+`GaussianCoefficientPrior`; its `mean` and `covariance` return copies, so assigning to
+an entry changes nothing. The value is the mean that fits best with the rest of the
+model as it is, over the variances the check draws. Where several initial states share
+the blame, such as a level and the coefficient of a predictor whose mean is far from 0,
+another may be named next, so refit until the warning is gone. Centering the predictor
+helps. With a new mean the forecast changes too, because the variances do. On 100
+simulated series of 20 points near 1,000, the default `initial_mean` of
+`BayesianLocalLevel` gave 90% intervals of the next four values that averaged 1,983
+wide. With `initial_mean` at the first observation they averaged 4.8 and covered 89%.
 
 The check covers `BayesianLocalLevel`, `BayesianLocalLinearTrend` and
 `BayesianSeasonalLocalLevel`, with or without `exog`, `BayesianHurdleLogNormal`, on the
 log scale of its positive amounts, and `StructuralModel`. It looks at every initial state
-(level, slope, seasonal effects, each component's states) and at regression coefficients,
-and the record's `parameter` names the one furthest out. It works in three steps:
+that reaches an observation (level, slope, seasonal effects, each component's states) and
+at regression coefficients, and the record's `parameter` names the one furthest out. It
+works in three steps:
 
-1. It refits the model for one chain of 100 iterations with the initial variances raised
-   until the prior covers the data. The jump is then no reason for a large process
-   variance.
-2. At each draw of those variances it computes how far the data move each initial state
-   from its prior mean under the model as you set it, divided by the standard deviation
-   of that move over series the model generates. At the variances that generated the
-   data, that is a standard normal.
-3. It averages the two-sided tail probability over the draws. `value` is the standard
-   normal quantile of the average. If it is above 4, a second refit of 500 iterations
-   decides.
+1. It refits the model for one chain of at least 100 iterations with the initial
+   variances raised to cover the data, going by the observation that depends most on
+   each state. The jump is then no reason for a large process variance.
+2. At each draw of those variances it finds, for each initial state, the prior mean that
+   would fit the data best with the rest of the model as you set it (generalized least
+   squares). It divides the difference from your mean by its standard error. At the
+   variances that generated the data, that is a standard normal.
+3. It averages the two-sided tail probability over the draws. `value` is the distance
+   from 0 at which a standard normal has that two-sided tail probability. If it is above
+   4, a second refit of at least 500 iterations decides.
 
 The refits use their own random numbers, so the fit's draws are the same with or without
-them. They took 2 to 5% of a default fit's CPU time in our runs, up to 10% for fits of
-under 0.05 s, and 10 to 42% when the second one ran.
+them. They took 1 to 3% of a default fit's CPU time in our runs, and 9 to 20% when the
+second one ran.
 
 `benchmarks/prior_conflict.py` measured the error rates of the check on ten models, at 6
 and 40 observations.
@@ -1377,14 +1384,21 @@ and 40 observations.
   deviations. Its effect fades within a few observations, and the model's other states
   can explain them.
 
+The check moves one mean at a time. Two states with nearly the same effect on the data,
+such as a level and the coefficient of a predictor that hardly varies, can be far out
+together while neither is alone, and that passes. The refits are short, so near the
+threshold the result can depend on the seed. So can it with Student-t noise, where a
+refit may settle on one of two explanations of the same data.
+
 The other forecasting models do not have the check and never report the code. The scales
 of a dynamic GLM are fixed, so none can grow to explain a jump, and
 `BayesianAutoRegression` has no initial state to set.
 
-A `StructuralFit` saves the result but no observations, so a loaded fit reports the same
-record as the original except that its message leaves out the first observation. One saved
-by an earlier version has no result to load and reports `prior_conflict` as
-`"unavailable"`. Refit the model to have it checked.
+A `StructuralFit` saves the result but not the observations, though the recommended mean
+can equal one. A loaded fit reports the same record as the original except that its
+message leaves out the first observation. A fit saved by an earlier version has no
+result to load and reports `prior_conflict` as `"unavailable"`. Refit the model to have
+it checked.
 
 ### State-variance mixing
 
