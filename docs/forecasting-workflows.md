@@ -63,9 +63,13 @@ establish moment existence. Dates are explicit labels; the library does not infe
 fill missing calendar rows, or generate holidays.
 
 Use `model.prior_predict(...)` for structural models and `model.prior_predictive(...)`
-for dynamic GLMs before fitting. Historical states/components are optional for structural
-fits. The [structural guide](structural-forecasting.md) explains state timing and priors;
-the [dynamic GLM guide](dynamic-glm.md) explains panel/exposure shapes and fixed scales.
+for dynamic GLMs before fitting. Both return the type `forecast()` returns, and
+`uncertainty_kind` tells them apart: it is `"parameter_integrated_prior_predictive"` for
+a structural prior predictive and `"parameter_integrated_posterior_predictive"` for a
+forecast. The dynamic GLMs add `_conditional_on_fixed_scales` to both. Historical
+states/components are optional for structural fits. The
+[structural guide](structural-forecasting.md) explains state timing and priors; the
+[dynamic GLM guide](dynamic-glm.md) explains panel/exposure shapes and fixed scales.
 
 ## Compare at historical forecast origins
 

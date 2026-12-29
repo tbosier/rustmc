@@ -271,6 +271,20 @@ versioning while the public API is stabilized.
   value. Any other label the archive cannot hold, such as a date or a NaN from a missing
   `MultiIndex` key, raises `TypeError` in `save()`, which names the label. A NaN used to
   raise `ValueError` there. The type annotations of `series` no longer require strings.
+- `StructuralModel.prior_predict()` and the dynamic GLMs' `prior_predictive()` no longer
+  report their `uncertainty_kind` as posterior. It is now
+  `"parameter_integrated_prior_predictive"`, with `_conditional_on_fixed_scales` added
+  for the dynamic GLMs. `ForecastDraws.from_result` copies the label into `metadata`,
+  so archives saved from a prior predictive before this keep the posterior label.
+  The draws are unchanged, and so are the labels of forecasts from a fit.
+- `reconcile()` keeps the `uncertainty_kind` of the forecast it is given, as a new
+  property of `ReconciledForecast`, and `ForecastDraws.from_result` copies it. Before,
+  the label was lost and `from_result` wrote `"posterior_predictive"`, also for a prior
+  predictive. A reconciled forecast from a fit now has the fit's own label, such as
+  `"parameter_integrated_posterior_predictive"`. Arrays, and a `ForecastDraws` without a
+  label such as a scenario mixture, do not say what kind of draws they hold. For those
+  the property is `None`, and so is the label that `from_result` writes, which was
+  `"posterior_predictive"`.
 
 ### Breaking changes
 
