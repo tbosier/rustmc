@@ -137,15 +137,23 @@ versioning while the public API is stabilized.
   past 12,000 it now raises, as does loading its file, which never loaded.
 - `to_json()` raises for a model that `from_json()` would refuse, such as one with a
   matrix of more than 1,000,000 columns, instead of writing a file that cannot be loaded.
-  `FitResult.to_json()` also raises for a fit without parameters.
+  `FitResult.to_json()` also raises for a fit without parameters, and Rust's
+  `ModelFit::to_json()` for one whose step sizes are not finite and positive, such as one
+  made from a compound sampler's result.
+- A model that uses the response of a log-normal likelihood as a predictor in another
+  likelihood now loads and compiles without data whatever the order of the two. With the
+  log-normal likelihood second, `compile()` raised that its response was not positive, and
+  a fit was saved but could not be loaded. Fits saved that way now load.
 - The Rust example `load_model` works for a model with 61 or more added terms. Its
   `artifact` output is now the model's JSON as a string, where it was an object.
 - `FitResult.predict()`, `posterior_predictive()` and `deterministics()` no longer drop
   the length of a response passed in `data`. On a model with no predictors trained on
   100 rows, `fit.predict({"y": np.zeros(12)})` returned 100 predictions; it now returns
   12. The length counts only for a dimension that neither a predictor nor `sizes` gives,
-  and responses that disagree about such a dimension raise. Their values are still not
-  read.
+  and responses that disagree about such a dimension raise. Their values still do not
+  affect the predictions, except those of a response that another likelihood uses as a
+  predictor: it is still required, and `docs/custom-models.md` now warns against passing
+  its later observations in a backtest.
 - Predictions of a Poisson or negative binomial likelihood no longer raise when the rate
   underflows to 0, below a linear predictor of about -745: the count there is 0. This
   covers `predict()`, `posterior_predictive()` and `sample_prior_predictive()`. A rate
@@ -154,6 +162,9 @@ versioning while the public API is stabilized.
 - Asking for more than 4,096 `threads` raises, in graph-model fits, batches, Pathfinder
   and forecasting `fit_batch` alike. `threads=10**6` never returned, because starting
   the threads takes longer the more there are.
+- `posterior_predictive(n_samples=..., sizes=...)` checks its size limit against the draws
+  it uses. It counted every posterior draw, so one draw of 250,001 observations was refused
+  for a fit with 4,000 draws. In Rust, `ModelFit::prediction_graph_for_samples()` is new.
 - The reference no longer says that `FitResult.posterior_predictive(n_samples=n)` always
   returns `n` rows. It uses each posterior draw at most once, so a request for more than
   `chains * draws` returns one row per draw, as before.
@@ -191,7 +202,13 @@ versioning while the public API is stabilized.
   `known_limitation`, now ends with that warning. A quantity the model holds constant,
   such as a fixed variance, no longer prints an R-hat warning. In Rust,
   `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
-  `to_table()` still prints only the checks its report can make.
+  `to_table()` still prints only the checks its report can make. For a quantity whose
+  draws do not vary it says that the model holds it constant or a chain is stuck, since
+  the report does not record which.
+- Rust only: the table of a compound fit and `CompoundResult::to_sample_result()` count a
+  draw in which two blocks diverged once. They counted it once per block, so the summary
+  could report more divergent draws than there were draws.
+  `CompoundResult::divergences()` still counts per block.
 - `warnings()` of a fit with one chain now holds a record with the new code
   `single_chain` and status `"unavailable"`, for every engine. One chain that stayed in
   one mode of a two-mode posterior used to return an empty list, which the reference says
@@ -199,7 +216,8 @@ versioning while the public API is stabilized.
   code that tests `warnings() == []` on one-chain fits, including those of `sample_batch`
   and `batch_sample` at their defaults, will no longer see an empty list. In Rust,
   `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
-  another arm.
+  another arm. A failed R-hat of such a fit now says that the two halves of the chain do
+  not agree, where it spoke of "the chains".
 - Three calls that took the Python interpreter down now raise.
   `BayesianSeasonalLocalLevel` and `LinearGaussianStateSpace.seasonal_local_level`
   allocated a zero for each step of `period` before checking it, so a period of `10**13`
