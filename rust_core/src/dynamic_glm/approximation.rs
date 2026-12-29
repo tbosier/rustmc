@@ -1016,9 +1016,10 @@ mod tests {
         let mut total = 0.0;
         for (component, latent) in latents.iter().enumerate() {
             let initial = [cfg.initial_mean, cfg.occurrence_initial_mean][component];
-            for j in 0..k {
+            assert_eq!(latent.population.len(), k);
+            for (j, value) in latent.population.iter().enumerate() {
                 let mean = if j == 0 { initial } else { 0.0 };
-                total -= 0.5 * square(latent.population[j] - mean, cfg.coefficient_sd);
+                total -= 0.5 * square(value - mean, cfg.coefficient_sd);
             }
             let innovation = |walk: &dyn Fn(usize) -> f64, t: usize| {
                 walk(t) - if t == 0 { 0.0 } else { walk(t - 1) }
@@ -1354,17 +1355,19 @@ mod tests {
             ..panel
         };
         assert_eq!(refused(&long), Some(Steps::PriorTooLarge));
+        let exog = vec![vec![vec![0.1; 1500]]];
         let wide = PanelLikelihood {
             y: &vec![vec![20.0]],
-            exog: Some(&vec![vec![vec![0.1; 1500]]]),
+            exog: Some(&exog),
             config: &DynamicGlmConfig::default(),
             layout: &Layout::checked(1, 1, 1501, 1).unwrap(),
             ..panel
         };
         assert_eq!(refused(&wide), Some(Steps::PriorTooLarge));
+        let exog = vec![vec![vec![0.0; 1000]; 3000]];
         let long_and_wide = PanelLikelihood {
             y: &vec![vec![0.0; 3000]],
-            exog: Some(&vec![vec![vec![0.0; 1000]; 3000]]),
+            exog: Some(&exog),
             layout: &Layout::checked(1, 3000, 1001, 1).unwrap(),
             ..wide
         };
