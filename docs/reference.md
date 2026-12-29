@@ -1095,7 +1095,7 @@ than absolute batch throughput.
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `summary()` | `str` | Formatted diagnostics table |
+| `summary()` | `str` | Formatted diagnostics table, ending with the checks `warnings()` reports as failed |
 | `mean()` | `dict[str, float]` | Posterior mean per parameter |
 | `std()` | `dict[str, float]` | Posterior std per parameter |
 | `get_samples()` | `dict[str, np.ndarray]` | Flattened samples across chains |
@@ -1178,12 +1178,18 @@ E-BFMI only), `value` (`None` when there is none), `threshold`, and a one-line
 `message` that states the threshold. A check that passes adds nothing, so an empty
 list means every check ran and passed.
 
+`summary()` ends with a `WARNING:` line for each code that has a `"fail"` record. The
+line is that record's message; when a code has several, it is the one furthest past the
+threshold, followed by how many there are. `summary()` does not print `"unavailable"`
+records, so read `warnings()` to see which checks were not made.
+
 | Code | Status `"fail"` when | Where the threshold comes from |
 |------|----------------------|--------------------------------|
 | `r_hat` | a parameter's rank-normalized split R-hat is above 1.01 | Vehtari et al. (2021) |
 | `ess_bulk` | a parameter's bulk ESS is below 400 | Vehtari et al. (2021): 100 per chain at 4 chains |
 | `ess_tail` | a parameter's tail ESS is below 400 | Vehtari et al. (2021) |
 | `diagnostics_unavailable` | R-hat and ESS cannot be computed: fewer than 4 draws per chain, a non-finite draw, or draws that do not vary for a quantity the model does not hold constant | 4 is two draws per split half, the fewest the split statistics use |
+| `single_chain` | never: a fit with one chain reports it as `"unavailable"` | 2 is the fewest chains that can be compared |
 | `divergences` | any draw transition diverged (more than 0) | Stan's divergence check |
 | `e_bfmi` | a chain's E-BFMI is below 0.3 | Betancourt (2016); 0.3 is where Stan and ArviZ warn |
 | `tree_depth_saturation` | any draw transition's NUTS tree reached `max_tree_depth` (more than 0) | Stan's tree-depth check |
@@ -1210,6 +1216,12 @@ each of the three once with status `"unavailable"`, and static HMC fits report
 tree-depth saturation that way. A fit restored from an artifact older than version 3
 has no energies or tree-depth limit and reports those two checks as unavailable.
 Unavailable is never a pass.
+
+A fit with one chain, which is the default of `sample_batch` and `batch_sample`, reports
+`single_chain` with status `"unavailable"`. Its R-hat compares the two halves of that
+chain, so a chain that stays in one of two modes can pass every other check. The record
+does not flag the fit. Run more chains, which start from different points unless `init`
+says otherwise, to have the comparison made.
 
 E-BFMI is computed per chain over the draw transitions as the ratio ArviZ's `bfmi`
 computes: the sum of squared differences of successive energies over the sum of

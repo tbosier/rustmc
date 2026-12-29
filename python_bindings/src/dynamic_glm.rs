@@ -282,7 +282,7 @@ impl PyDynamicGLMFit {
             self.posterior.sampler_description()
         );
         let diagnostics = self.posterior.diagnostics();
-        diagnostics.to_table_with_sampler(Some(&sampler))
+        diagnostics.to_table_with_warnings(Some(&sampler), &self.posterior.warnings())
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

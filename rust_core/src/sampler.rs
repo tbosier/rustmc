@@ -558,6 +558,18 @@ impl SampleResult {
         )
     }
 
+    /// The diagnostics table, ending with one line for each check
+    /// [`Self::warnings`] reports as failed.
+    pub fn summary(&self) -> String {
+        let report = self.diagnostics();
+        let transitions = self.transition_diagnostics();
+        let warnings = diagnostics::fit_warnings(
+            &report,
+            diagnostics::SamplerTelemetry::Hamiltonian(&transitions),
+        );
+        report.to_table_with_warnings(None, &warnings)
+    }
+
     /// Structured per-transition telemetry aggregated across chains, with
     /// tree-depth saturation counted against [`Self::max_tree_depth`].
     pub fn transition_diagnostics(&self) -> diagnostics::TransitionDiagnosticsReport {

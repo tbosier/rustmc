@@ -11,7 +11,7 @@ use std::collections::HashSet;
 pub(crate) mod warnings;
 pub use warnings::{
     fit_warnings, has_failure, FitWarning, SamplerTelemetry, WarningCode, WarningStatus,
-    ESS_THRESHOLD, E_BFMI_THRESHOLD, R_HAT_THRESHOLD,
+    ESS_THRESHOLD, E_BFMI_THRESHOLD, MIN_CHAINS_TO_COMPARE, R_HAT_THRESHOLD,
 };
 
 /// The fewest retained draws per chain for which R-hat, bulk/tail ESS and the
@@ -244,13 +244,42 @@ fn count_cell(value: f64) -> String {
 }
 
 impl DiagnosticsReport {
-    /// Render the diagnostics as a formatted table string.
+    /// Render the diagnostics as a formatted table string, ending with the
+    /// failed checks this report can make: R-hat, ESS and divergences. It has
+    /// no energies, tree depths or known limitations; a fit's own `warnings()`
+    /// covers those, and [`Self::to_table_with_warnings`] prints them.
     pub fn to_table(&self) -> String {
         self.to_table_with_sampler(None)
     }
 
-    /// Supply sampler-specific metadata instead of Hamiltonian telemetry.
+    /// [`Self::to_table`] with sampler-specific metadata instead of
+    /// Hamiltonian telemetry.
     pub fn to_table_with_sampler(&self, sampler: Option<&str>) -> String {
+        let hamiltonian = sampler.is_none();
+        let mut warnings = Vec::new();
+        for parameter in &self.params {
+            warnings::parameter_warnings(
+                self.num_chains,
+                self.num_draws,
+                parameter,
+                hamiltonian,
+                // Every coordinate of a Hamiltonian sampler moves. Another
+                // model can fix a quantity, which this report does not record.
+                hamiltonian.then_some(false),
+                &mut warnings,
+            );
+        }
+        if hamiltonian {
+            let draws = self.num_chains * self.num_draws;
+            warnings.extend(warnings::divergence_warning(self.divergences, draws));
+        }
+        self.to_table_with_warnings(sampler, &warnings)
+    }
+
+    /// The table of a fit whose checks are `warnings`, as [`fit_warnings`]
+    /// returns them. It ends with one line for each code that failed. Checks
+    /// that could not be made are not printed.
+    pub fn to_table_with_warnings(&self, sampler: Option<&str>, warnings: &[FitWarning]) -> String {
         let mut lines = Vec::new();
         lines.push(format!(
             "{} chains × {} draws per chain",
@@ -312,32 +341,7 @@ impl DiagnosticsReport {
             ));
         }
 
-        let any_bad_rhat = self
-            .params
-            .iter()
-            .any(|p| p.r_hat > 1.01 || !p.r_hat.is_finite());
-        let any_low_ess = self
-            .params
-            .iter()
-            .any(|p| p.ess_bulk < 400.0 || p.ess_tail < 400.0);
-
-        if any_bad_rhat {
-            lines.push(
-                "WARNING: Some R-hat values > 1.01; chains may not have converged.".to_string(),
-            );
-        }
-        if any_low_ess {
-            lines.push(
-                "WARNING: Some ESS values < 400; consider increasing draws or tuning.".to_string(),
-            );
-        }
-        if sampler.is_none() && self.divergences > 0 {
-            lines.push(format!(
-                "WARNING: {} divergent transitions; results may be unreliable.",
-                self.divergences
-            ));
-        }
-
+        lines.extend(warnings::failure_lines(warnings));
         lines.join("\n")
     }
 }
@@ -1840,7 +1844,23 @@ mod tests {
             divergences: 0,
         };
 
-        assert!(report.to_table().contains("R-hat values > 1.01"));
+        let table = report.to_table();
+        assert!(table.ends_with(
+            "\nWARNING: R-hat of 'theta' is 1.0200, above the 1.01 threshold; \
+             the chains do not agree"
+        ));
+    }
+
+    /// The R-hat of one chain compares its halves, so that is what disagrees.
+    #[test]
+    fn a_failed_r_hat_of_one_chain_does_not_speak_of_chains() {
+        let one = vec![[0.0, 0.0, 1.0, 1.0].map(|x| vec![x]).to_vec()];
+        let table = compute_diagnostics(&one, &["theta".into()], &[1.0], 0).to_table();
+        assert!(!table.contains("chains do not agree"), "{table}");
+        assert!(
+            table.contains("R-hat of 'theta' is inf, above the 1.01 threshold; the two halves of the only chain do not agree"),
+            "{table}"
+        );
     }
 
     #[test]

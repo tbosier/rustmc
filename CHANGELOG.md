@@ -195,6 +195,32 @@ versioning while the public API is stabilized.
   the sign of the sum it is part of. A fit whose steps come from the prior stops if a
   component's log likelihood is beyond 1e14 at a kept draw, where rounding widens the
   posterior (by 4% at 7e14 in one example, and 4.7 times at 7e17).
+- `summary()` now prints every check that `warnings()` reports as failed. It had its own
+  shorter list, so a fit whose only failure was tree-depth saturation, a low E-BFMI or a
+  known limitation of its sampler printed no warning. There is one `WARNING:` line per
+  code, with the message `warnings()` gives and, when several records share the code, the
+  worst of them and their number. The old wording (`Some R-hat values > 1.01`) is gone.
+  A `StructuralFit` with an inferred variance saved by an earlier version, the one kind
+  that still carries `known_limitation`, now prints that warning. A quantity the model holds constant,
+  such as a fixed variance, no longer prints an R-hat warning. In Rust,
+  `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
+  `to_table()` still prints only the checks its report can make, and reads the report as
+  one of a Hamiltonian fit. For a quantity whose draws do not vary,
+  `to_table_with_sampler()` says that the model holds it constant or a chain is stuck,
+  since the report does not record which.
+- Rust only: the table of a compound fit and `CompoundResult::to_sample_result()` count a
+  draw in which two blocks diverged once. They counted it once per block, so the summary
+  could report more divergent draws than there were draws.
+  `CompoundResult::divergences()` still counts per block.
+- `warnings()` of a fit with one chain now holds a record with the new code
+  `single_chain` and status `"unavailable"`, for every engine. One chain that stayed in
+  one mode of a two-mode posterior used to return an empty list, which the reference says
+  means that every check ran and passed. The record does not count for `flagged()`, but
+  code that tests `warnings() == []` on one-chain fits, including those of `sample_batch`
+  and `batch_sample` at their defaults, will no longer see an empty list. In Rust,
+  `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
+  another arm. A failed R-hat of such a fit now says that the two halves of the chain do
+  not agree, where it spoke of "the chains".
 
 ### Breaking changes
 

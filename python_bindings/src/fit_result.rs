@@ -112,9 +112,10 @@ impl FitResult {
         PyList::new(py, &self.display().accept_rates)
     }
 
-    /// Print a formatted diagnostics table (R-hat, ESS, MCSE, HDI, divergences).
+    /// A formatted diagnostics table (R-hat, ESS, MCSE, HDI, divergences),
+    /// ending with one line for each check `warnings` reports as failed.
     fn summary(&self) -> String {
-        self.display().diagnostics().to_table()
+        self.display().summary()
     }
 
     /// Return per-parameter diagnostics as a list of dicts.

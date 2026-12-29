@@ -52,6 +52,7 @@ _WarningCode = Literal[
     "ess_bulk",
     "ess_tail",
     "diagnostics_unavailable",
+    "single_chain",
     "divergences",
     "e_bfmi",
     "tree_depth_saturation",

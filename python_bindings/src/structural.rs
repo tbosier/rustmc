@@ -313,9 +313,10 @@ impl PyStructuralFit {
             (true, false) => "Gibbs over variances with states integrated out (slice steps)",
             (false, _) => "an earlier version's Gibbs over variances given sampled states",
         };
+        let sampler = format!("Sampler: {name}: {steps}");
         self.inner
             .diagnostics()
-            .to_table_with_sampler(Some(&format!("Sampler: {name}: {steps}")))
+            .to_table_with_warnings(Some(&sampler), &self.inner.warnings())
     }
     #[getter]
     fn sampler_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
