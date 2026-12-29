@@ -120,13 +120,10 @@ impl ModelFit {
     /// The stream predictions at `seed` draw from, keyed to this posterior so
     /// that separate fits predicted at one seed do not share their noise.
     fn predictive_rng(&self, seed: u64) -> ChaCha8Rng {
-        let draws = self
-            .raw
-            .samples
-            .iter()
-            .take(1)
-            .flat_map(|chain| key_draws(chain));
-        let seed = posterior_seed(seed, draws.flatten().copied());
+        // Positions, not constrained values: probabilities can all round to 1.
+        let draws: Vec<usize> = (0..self.num_draws()).collect();
+        let positions = key_draws(&draws).flat_map(|&draw| self.position(0, draw).into_owned());
+        let seed = posterior_seed(seed, positions);
         ChaCha8Rng::seed_from_u64(stream_seed(seed, POSTERIOR_PREDICT_SEED_DOMAIN))
     }
 
