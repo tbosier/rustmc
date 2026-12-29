@@ -179,10 +179,10 @@ variance priors can materially influence singleton programs and weakly populated
 A forecasting fit is limited to 25 million iterations over all of its chains, where each
 chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
 sampling starts. `fit_batch` applies the limit to each cell; with `errors="collect"` the
-error is in the batch's `.errors` instead of being raised. A fit that is sampled exactly
-runs neither its warmup nor its thinned iterations, so they do not count: this is the
-case for a runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no
-positive amount.
+error is in the batch's `.errors` instead of being raised. Two kinds of fit are sampled
+exactly and run neither warmup nor thinned iterations, so the limit does not apply: a
+runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no positive
+amount.
 
 `sample()`, `CompiledModel.sample()` and the graph-model batch calls have the same limit
 on `chains * (warmup + draws)` and raise `ValueError`. An HMC transition can take at most
