@@ -278,7 +278,9 @@ versioning while the public API is stabilized.
   `forecast_scenarios()` with a fit in place of a session refuses DataFrames, as it
   already refused `NamedDesign`. A DataFrame whose columns are labeled 0, 1, ... counts
   as a plain array. A session trained on a `NamedDesign` now also takes a DataFrame
-  with the same columns in the same order.
+  with the same columns in the same order. `NamedDesign(frame, features)` raises if the
+  frame's column names are not `features`; before, it kept only `features`, which hid a
+  frame in another order. To rename columns, rename them in the frame or pass an array.
 
 ### Breaking changes
 

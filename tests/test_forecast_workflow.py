@@ -235,6 +235,32 @@ def test_a_panel_of_data_frames_is_checked(frame):
                 call()
 
 
+def test_a_named_design_refuses_a_data_frame_with_other_columns(frame):
+    """Its own names would hide that the columns of the frame are in another order."""
+    features = ("price", "holiday")
+    ordered, reordered = frame({"price": [7.], "holiday": [1.]}), frame({"holiday": [1.], "price": [7.]})
+    for design in (reordered, [reordered] * 2, frame({"price": [7.], "promotion": [1.]})):
+        with pytest.raises(ValueError, match="columns .* do not match the features .*price.*holiday"):
+            r.NamedDesign(design, features)
+    np.testing.assert_array_equal(r.NamedDesign(ordered, features).values, [[7., 1.]])
+    assert r.NamedDesign([ordered] * 2, features).values.shape == (2, 1, 2)
+    # A frame made from an array has no names to compare.
+    np.testing.assert_array_equal(r.NamedDesign(frame({0: [7.], 1: [1.]}), features).values, [[7., 1.]])
+
+
+def test_whole_number_columns_are_one_name_as_integers_or_floats(frame):
+    """Dummies of one variable are labeled 1.0 where its data had a missing value, and 1 where not."""
+    for integers, floats in (((1, 2), (1., 2.)), ((0, 1), (0., 1.))):
+        first, second = frame(dict.fromkeys(integers, [7., 8.])), frame(dict.fromkeys(floats, [7., 8.]))
+        for training, future in ((first, second), (second, first)):
+            session = r.ForecastSession(FirstColumnModel(), [1., 2.], exog=training)
+            np.testing.assert_array_equal(session.forecast(2, exog=future).observation_mean, [7., 8.])
+    halves = frame({1.5: [7., 8.], 2: [0., 1.]})
+    session = r.ForecastSession(FirstColumnModel(), [1., 2.], exog=halves)
+    with pytest.raises(ValueError, match="training order"):
+        session.forecast(2, exog=frame({1: [7., 8.], 2: [0., 1.]}))
+
+
 def test_repeated_data_frame_columns_are_refused():
     pandas = pytest.importorskip("pandas")
     repeated = pandas.DataFrame([[7., 0.], [8., 1.]], columns=["price", "price"])
