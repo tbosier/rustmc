@@ -364,7 +364,7 @@ versioning while the public API is stabilized.
     the rows given to `with_observation_rows()`.
   - `to_json()` of a structural or dynamic GLM fit saves the names, in versions 3 and 2 of
     their artifacts, which 0.16.0 and earlier cannot load. A fit saved by 0.16.0 or
-    earlier has no names, so its forecasts are not checked.
+    earlier has no names, so its forecasts are not checked against its training design.
 
 ### Breaking changes
 
@@ -373,15 +373,14 @@ versioning while the public API is stabilized.
   `SeasonalPosteriorPredictiveForecast` a new `carried_noise` field, so struct
   literals of them need `observation_noise: ObservationNoise::Iid`, `ma1: None` and
   `carried_noise: None` to keep their old meaning. Python is unaffected.
-- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
-  `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
-  artifact, whose count forecasts need exposure) and `steps` field (`Option<Vec<Steps>>`,
-  one entry per component, `None` for one that does not record them).
+- Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need three new fields:
+  `fitted_with_exposure` (`Option<bool>`, `None` for one loaded from a version 1
+  artifact, whose count forecasts need exposure), `steps` (`Option<Vec<Steps>>`, one
+  entry per component, `None` for one that does not record them) and `exog_columns`
+  (`Option<Vec<String>>`, `None` for a design without column names).
 - Rust only: `elliptical_slice::update` checks that the block it updates is finite, not
   the whole state, and the message of its `InvalidInput` error says so. With 200 groups
   the check took over half of a dynamic GLM fit.
-  artifact, whose count forecasts need exposure) and the new `exog_columns` field
-  (`Option<Vec<String>>`, `None` for a design without column names).
 - Rust only: struct literals of `data::MatrixBinding` need the new `columns` field, with
   `None` for a matrix without column names. `data::BindError` has two new variants,
   `ColumnNameCount` and `RepeatedColumnName`, so an exhaustive `match` on it needs two

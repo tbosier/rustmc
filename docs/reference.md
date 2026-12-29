@@ -1485,7 +1485,7 @@ unnamed, and training on two columns of the same name raises. These calls check:
   to `with_observation_rows()`, which have one column per state.
 
 `to_json()` of a structural or dynamic GLM fit saves the names. A fit saved by 0.16.0 or
-earlier has none, so its forecasts are not checked.
+earlier has none, so its forecasts are not checked against its training design.
 
 Nothing checks the order of a coefficient prior: give its mean and covariance in the
 order of the training columns, also when the covariance is a DataFrame. `ForecastSession`
