@@ -261,6 +261,8 @@ def test_one_chain_forecasting_fits_report_it_too():
     for warnings in [local_level().fit(series(1), chains=1, **schedule).warnings(),
                      batch.warnings()["cell"]]:
         assert [w["status"] for w in warnings if w["code"] == "single_chain"] == ["unavailable"]
+        r_hat = [w["message"] for w in warnings if w["code"] == "r_hat"]
+        assert r_hat and all(m.endswith("the two halves of the only chain do not agree") for m in r_hat)
         assert_messages_state_thresholds(warnings)
     assert batch.flagged(ignore=["r_hat", "ess_bulk", "ess_tail"]) == []
     two = local_level().fit(series(1), chains=2, **schedule).warnings()
@@ -489,6 +491,8 @@ def test_a_structural_fit_saved_before_the_states_were_integrated_out_says_so():
         assert len(records) == limited, records
         if limited:
             assert records[0]["status"] == "fail" and "refit" in records[0]["message"]
+        assert ("WARNING: known limitation" in old.summary()) == limited
+        assert_summary_prints_the_failures(old)
         assert "known_limitation" not in [w["code"] for w in fit.warnings()]
         # Saving it again keeps what it is.
         again = rustmc.StructuralFit.from_json(old.to_json())
