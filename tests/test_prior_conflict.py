@@ -179,8 +179,9 @@ def test_the_distance_and_the_advice_are_the_least_squares_ones(x, prior, y, noi
     assert check["distance"] == record["value"] == pytest.approx(distance.max(), rel=1e-5)
     assert check["estimate"] == pytest.approx(move[named], rel=1e-5)
     # Rounding for the message must not turn the advice into the mean it replaces.
-    said = float(re.search(r"near (\S+), ", record["message"])[1])
-    assert said == pytest.approx(move[named], rel=0.5)
+    said, sds = re.search(r"near (\S+), (\S+) prior standard", record["message"]).groups()
+    assert float(said) == pytest.approx(move[named], rel=0.5)
+    assert float(sds) == pytest.approx(abs(move[named]) / prior[named, named] ** 0.5, rel=0.5)
 
 
 @pytest.mark.parametrize("gap", [2, 20_000])
