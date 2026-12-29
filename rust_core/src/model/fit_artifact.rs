@@ -328,6 +328,11 @@ impl ModelFit {
         {
             return Err(invalid("posterior positions must be finite"));
         }
+        if !raw.step_sizes.iter().all(|x| x.is_finite() && *x > 0.0) {
+            return Err(invalid(
+                "this fit cannot be saved: its step sizes must be finite and positive",
+            ));
+        }
         let has_energy = raw
             .transitions
             .iter()

@@ -63,11 +63,19 @@ realized = fit.predict(future, seed=123, sizes={"occurrence": 4})
 `predict` returns named arrays with `(chain, draw, observation)` axes. Expected
 responses condition on each parameter draw; realized responses additionally draw
 observation noise. Future predictors determine their dimensions' sizes; `sizes`
-sets dimensions with no future predictors. No response arrays are required, and the
-values of one in `data` are not read. Its length sizes a dimension that has neither
-predictors nor an entry in `sizes`; with none of the three, the training size is kept.
+sets dimensions with no future predictors. Response arrays are not required. One that is
+in `data` must be finite, but its values do not affect the predictions. Its length sizes a
+dimension that has neither predictors nor an entry in `sizes`; with none of the three, the
+training size is kept.
 A matrix given as a DataFrame must have the training DataFrame's columns in the same
 order; see [matrix columns](reference.md#matrix-column-names).
+
+A response that the model also reads as data is an exception: as a predictor in any
+likelihood, or in a deterministic or a potential. `data` must hold it, like any other
+predictor, and its values decide what is computed from it. In a backtest, pass values that
+were known at the forecast origin. The response observed later would give the forecast part
+of the outcome it is scored on.
+
 `posterior_predictive(data=...)` retains the legacy flattened `(sample, observation)`
 shape and optional posterior subsampling. Generic prediction applies a fitted graph
 to new data; recursive state propagation belongs to the structural forecasting API.

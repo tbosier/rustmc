@@ -193,8 +193,9 @@ pub fn fit_warnings(
         SamplerTelemetry::NonHamiltonian { constant, .. } => (false, constant),
     };
     for parameter in &report.params {
-        let held_constant = constant.contains(&parameter.name);
+        let held_constant = Some(constant.contains(&parameter.name));
         parameter_warnings(
+            report.num_chains,
             report.num_draws,
             parameter,
             hamiltonian,
@@ -231,11 +232,14 @@ pub(crate) fn single_chain_warning(num_chains: usize) -> Option<FitWarning> {
     })
 }
 
+/// `held_constant` is whether the model can hold the parameter constant, or
+/// `None` if the caller cannot tell.
 pub(crate) fn parameter_warnings(
+    num_chains: usize,
     num_draws: usize,
     parameter: &super::ParamDiagnostics,
     hamiltonian: bool,
-    held_constant: bool,
+    held_constant: Option<bool>,
     warnings: &mut Vec<FitWarning>,
 ) {
     use WarningCode::*;
@@ -287,16 +291,18 @@ pub(crate) fn parameter_warnings(
                 1 => format!("{} is", missing[0]),
                 _ => format!("{} are", missing.join(" and ")),
             };
-            let (status, cause) = if held_constant {
-                (Unavailable, "as the model can hold it constant")
-            } else if hamiltonian {
-                (Fail, "so a chain is stuck")
-            } else {
-                (
+            let (status, cause) = match held_constant {
+                Some(true) => (Unavailable, "as the model can hold it constant"),
+                None => (
+                    Fail,
+                    "so either the model holds it constant or a chain is stuck",
+                ),
+                Some(false) if hamiltonian => (Fail, "so a chain is stuck"),
+                Some(false) => (
                     Fail,
                     "although the sampler draws it, so a chain is stuck or its draws \
                      collapsed below floating-point resolution",
-                )
+                ),
             };
             warnings.push(
                 FitWarning::new(DiagnosticsUnavailable, status, f64::NAN, minimum as f64)
@@ -314,12 +320,16 @@ pub(crate) fn parameter_warnings(
     // chains stuck at different values have no ESS but an infinite R-hat.
     let r_hat = parameter.r_hat;
     if r_hat > R_HAT_THRESHOLD {
+        let compared = match num_chains {
+            1 => "the two halves of the only chain",
+            _ => "the chains",
+        };
         warnings.push(
             FitWarning::new(RHat, Fail, r_hat, R_HAT_THRESHOLD)
                 .parameter(name)
                 .message(format!(
                     "R-hat of '{name}' is {r_hat:.4}, above the {R_HAT_THRESHOLD} threshold; \
-                     the chains do not agree"
+                     {compared} do not agree"
                 )),
         );
     }

@@ -197,7 +197,7 @@ def test_positions_are_not_names():
     def positions(labels):
         return {"X": Frame(dict(zip(labels, [PRICE, TEMP]))), "y": Y}
 
-    for labels in [(0, 1), (np.int64(0), np.int64(1))]:
+    for labels in [(0, 1), (np.int64(0), np.int64(1)), (0.0, 1.0), (np.float32(0), np.float32(1))]:
         fit = builder().compile().sample(positions(labels), **QUICK)
         assert json.loads(fit.to_json())["version"] == 4
         fit.predict(future(order=REVERSED))
@@ -206,7 +206,7 @@ def test_positions_are_not_names():
     hours = np.timedelta64(0, "h"), np.timedelta64(1, "h")
     for labels, shown in [((1, 0), ("1", "0")), ((False, True), ("False", "True")),
                           (hours, ("0 hours", "1 hours")),
-                          (("0", "1"), ("0", "1")), ((0.0, 1.0), ("0.0", "1.0"))]:
+                          (("0", "1"), ("0", "1")), ((0.5, 1.0), ("0.5", "1"))]:
         fit = builder().compile().sample(positions(labels), **QUICK)
         with refused(trained=shown, given=("price", "temp")):
             fit.predict(future())
@@ -238,8 +238,19 @@ def test_a_missing_label_matches_itself():
     labels = [0.0, float("nan")]
     fit = builder().compile().sample({"X": Labeled(labels, PRICE, TEMP), "y": Y}, **QUICK)
     fit.predict({"X": Labeled([0.0, float("nan")], np.ones(2), np.ones(2))})
-    with refused(trained=("0.0", "nan"), given=("price", "temp")):
+    with refused(trained=("0", "nan"), given=("price", "temp")):
         fit.predict(future())
+
+
+def test_a_whole_number_is_one_name_as_an_int_or_a_float():
+    """pandas turns integer labels into floats, for one when a frame gains a missing label."""
+    two = np.ones(2)
+    fit = builder().compile().sample({"X": Labeled([1, 2], PRICE, TEMP), "y": Y}, **QUICK)
+    for labels in [(1, 2), (1.0, 2.0), (np.float32(1), np.int8(2))]:
+        fit.predict({"X": Labeled(labels, two, two)})
+    for labels, shown in [((2.0, 1.0), ("2", "1")), ((1.5, 2), ("1.5", "2")), ((1, np.inf), ("1", "inf"))]:
+        with refused(trained=("1", "2"), given=shown):
+            fit.predict({"X": Labeled(labels, two, two)})
 
 
 def test_repeated_names_are_refused_where_they_would_be_checked():

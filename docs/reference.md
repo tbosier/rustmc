@@ -173,6 +173,21 @@ pool trends or seasonal shapes and is not a stochastic local-level model. A comm
 within-program observation variance and shared group/program variances are assumed;
 variance priors can materially influence singleton programs and weakly populated groups.
 
+## Limits on the sampling schedule
+
+A forecasting fit is limited to 25 million iterations over all of its chains, where each
+chain runs `warmup + draws * thin`. A longer schedule raises `InferenceError` before
+sampling starts. `fit_batch` applies the limit to each cell; with `errors="collect"` the
+error is in the batch's `.errors` instead of being raised. A fit that is sampled exactly
+runs neither its warmup nor its thinned iterations, so they do not count: this is the
+case for a runoff fit with every total known and a `BayesianHurdleLogNormal` fit with no
+positive amount.
+
+`sample()`, `CompiledModel.sample()` and the graph-model batch calls have the same limit
+on `chains * (warmup + draws)` and raise `ValueError`. An HMC transition can take at most
+25 million leapfrog steps. A graph model may have at most 25 million parameters, counting
+each element of a vector prior and each column of a matrix that multiplies a scalar one.
+
 ## Forecast seeds
 
 Every forecasting fit's `forecast()` takes an optional `seed`. Pass one to fix the
@@ -200,9 +215,9 @@ give. Five things to know:
   not stay paired. `forecast_scenarios()` instead gives each scenario label its own
   seed.
 - `ScenarioForecast.mixture()` picks scenarios by its own seed alone. Mixtures of
-  separate series with the same probabilities pick the same scenario in each draw,
-  which is right when the scenarios are the same event. Pass different seeds when they
-  are not.
+  separate series with the same scenario labels and probabilities pick the same one in
+  each draw, which is right when the scenarios are the same events. Pass different seeds
+  when they are not.
 - Independent draws are not a claim that the series are independent. If their errors
   move together, model them together.
 
@@ -628,10 +643,10 @@ model does not read, a misspelled one included.
 Data values must be 1-D or 2-D arrays (or lists) of real numbers. Integer arrays are
 accepted when every value is exactly representable as a float64. Scalars, arrays
 with more than two dimensions, boolean, string, bytes, object or complex arrays,
-`True`/`False` inside a list, masked arrays with a masked entry, and long doubles or
-integers that float64 would round are rejected with an error naming the key rather
-than converted. Convert an object column with `.astype(float)`; mark a missing value
-with `NaN` where the model allows one.
+`True`/`False` inside a list or another sequence, masked arrays with a masked entry, and
+long doubles or integers that float64 would round are rejected with an error naming the
+key rather than converted. Convert an object column with `.astype(float)`; mark a missing
+value with `NaN` where the model allows one.
 
 <a id="matrix-column-names"></a>
 **Matrix columns.** `beta @ "X"` multiplies columns by position. When `X` is a pandas or
@@ -640,8 +655,9 @@ polars DataFrame, the fit keeps its column names, in memory and when saved. `pre
 whose columns have other names or another order, and show both lists. They never reorder;
 select the training columns yourself, as in `future[["price", "temp"]]`.
 
-- Names are compared, as text, only when both matrices have them. If either one is an
-  array, the columns are used in the order given and nothing is checked.
+- Names are compared only when both matrices have them. If either one is an array, the
+  columns are used in the order given and nothing is checked.
+- Names are compared as text, and the labels `1` and `1.0` are the same name.
 - Columns labeled 0, 1, ..., as pandas labels those of an array, count as unnamed.
 - Fitting to a DataFrame with two columns of the same name raises, because a change in
   their order would not show.
@@ -1445,7 +1461,9 @@ Forecasting models accept any real numeric array-like for observations, `exog` a
 priors: float or integer NumPy arrays in any memory layout, or lists. They follow the
 same exact-conversion rule as `ModelBuilder` data above, so boolean, complex, string
 and object arrays, masked entries, values float64 would round, ragged lists and the
-wrong number of dimensions raise a `ValueError` naming the argument.
+wrong number of dimensions raise a `ValueError` naming the argument. The Python layer
+around them (`ForecastSession`, `NamedDesign`, `ForecastDraws`, `backtest()`,
+`naive_forecast()` and the scores) refuses masked entries too.
 
 ## Result types
 

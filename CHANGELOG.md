@@ -137,6 +137,13 @@ versioning while the public API is stabilized.
   past 12,000 it now raises, as does loading its file, which never loaded.
 - `to_json()` raises for a model that `from_json()` would refuse, such as one with a
   matrix of more than 1,000,000 columns, instead of writing a file that cannot be loaded.
+  `FitResult.to_json()` also raises for a fit without parameters, and Rust's
+  `ModelFit::to_json()` for one whose step sizes are not finite and positive, such as one
+  made from a compound sampler's result.
+- A model that uses the response of a log-normal likelihood as a predictor in another
+  likelihood now loads and compiles without data whatever the order of the two. With the
+  log-normal likelihood second, `compile()` raised that its response was not positive, and
+  a fit was saved but could not be loaded. Fits saved that way now load.
   `FitResult.to_json()` also raises for a fit without parameters.
 - The Rust example `load_model` works for a model with 61 or more added terms. Its
   `artifact` output is now the model's JSON as a string, where it was an object.
@@ -144,6 +151,10 @@ versioning while the public API is stabilized.
   the length of a response passed in `data`. On a model with no predictors trained on
   100 rows, `fit.predict({"y": np.zeros(12)})` returned 100 predictions; it now returns
   12. The length counts only for a dimension that neither a predictor nor `sizes` gives,
+  and responses that disagree about such a dimension raise. Their values still do not
+  affect the predictions, except those of a response that the model also reads as a
+  predictor or in a deterministic or potential: it is still required, and
+  `docs/custom-models.md` now warns against passing its later observations in a backtest.
   and responses that disagree about such a dimension raise. Their values are still not
   read.
 - Predictions of a Poisson or negative binomial likelihood no longer raise when the rate
@@ -154,6 +165,9 @@ versioning while the public API is stabilized.
 - Asking for more than 4,096 `threads` raises, in graph-model fits, batches, Pathfinder
   and forecasting `fit_batch` alike. `threads=10**6` never returned, because starting
   the threads takes longer the more there are.
+- `posterior_predictive(n_samples=..., sizes=...)` checks its size limit against the draws
+  it uses. It counted every posterior draw, so one draw of 250,001 observations was refused
+  for a fit with 4,000 draws. In Rust, `ModelFit::prediction_graph_for_samples()` is new.
 - The reference no longer says that `FitResult.posterior_predictive(n_samples=n)` always
   returns `n` rows. It uses each posterior draw at most once, so a request for more than
   `chains * draws` returns one row per draw, as before.
@@ -187,6 +201,18 @@ versioning while the public API is stabilized.
   known limitation of its sampler printed no warning. There is one `WARNING:` line per
   code, with the message `warnings()` gives and, when several records share the code, the
   worst of them and their number. The old wording (`Some R-hat values > 1.01`) is gone.
+  A `StructuralFit` with an inferred variance saved by an earlier version, the one kind
+  that still carries `known_limitation`, now prints that warning. A quantity the model holds constant,
+  such as a fixed variance, no longer prints an R-hat warning. In Rust,
+  `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
+  `to_table()` still prints only the checks its report can make, and reads the report as
+  one of a Hamiltonian fit. For a quantity whose draws do not vary,
+  `to_table_with_sampler()` says that the model holds it constant or a chain is stuck,
+  since the report does not record which.
+- Rust only: the table of a compound fit and `CompoundResult::to_sample_result()` count a
+  draw in which two blocks diverged once. They counted it once per block, so the summary
+  could report more divergent draws than there were draws.
+  `CompoundResult::divergences()` still counts per block.
   A `StructuralFit` saved by an earlier version that carries `known_limitation` ends with
   that warning. A quantity the model holds constant, such as a fixed variance, no longer
   prints an R-hat warning. In Rust,
@@ -199,6 +225,97 @@ versioning while the public API is stabilized.
   code that tests `warnings() == []` on one-chain fits, including those of `sample_batch`
   and `batch_sample` at their defaults, will no longer see an empty list. In Rust,
   `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
+  another arm. A failed R-hat of such a fit now says that the two halves of the chain do
+  not agree, where it spoke of "the chains".
+- Three calls that took the Python interpreter down now raise.
+  `BayesianSeasonalLocalLevel` and `LinearGaussianStateSpace.seasonal_local_level`
+  allocated a zero for each step of `period` before checking it, so a period of `10**13`
+  aborted the process and one of `2**62` raised a `PanicException`. Compiling a model
+  with an oversized `vector_normal_prior` allocated a name or a column per element
+  first. A graph model may now have at most 25 million parameters, counting the elements of
+  vector priors and the columns of a matrix that multiplies a scalar one. A saved model
+  or fit with more than that no longer loads.
+- Every forecasting fit that iterates is limited to 25 million iterations over all of its
+  chains, counting `warmup + draws * thin` for each, and raises above that. Before,
+  `warmup=2**63` or `thin=10**13` was accepted and never returned. This covers the
+  local-level, trend, seasonal, regression, hurdle, hierarchical-mean, structural and
+  dynamic GLM fits, each cell of `fit_batch`, and runoff fits with an unknown total. A
+  `BayesianHurdleLogNormal` fit with no positive amount is sampled exactly and is not
+  affected. Graph models already had the limit on `chains * (warmup + draws)`. A longer
+  schedule that would have finished is refused too; saved fits load whatever schedule
+  they record.
+- `num_leapfrog_steps` is limited to 25 million. Before, `num_leapfrog_steps=10**13`
+  was accepted and the first HMC transition never ended. NUTS does not use the setting
+  but checks it too, as before.
+- `ForecastDraws.save()` and `load()` keep tuple series labels, such as the keys of a
+  pandas `MultiIndex`, and NumPy numbers. Before, tuples saved without an error and
+  `load()` raised `TypeError: unhashable type: 'list'`, and `np.int64` labels failed in
+  `save()`. The file format is unchanged, so files already saved with tuple labels now
+  load. A NumPy integer, boolean or float of up to 64 bits loads as the equal Python
+  value. Any other label the archive cannot hold, such as a date or a NaN from a missing
+  `MultiIndex` key, raises `TypeError` in `save()`, which names the label. A NaN used to
+  raise `ValueError` there. The type annotations of `series` no longer require strings.
+- `StructuralModel.prior_predict()` and the dynamic GLMs' `prior_predictive()` no longer
+  report their `uncertainty_kind` as posterior. It is now
+  `"parameter_integrated_prior_predictive"`, with `_conditional_on_fixed_scales` added
+  for the dynamic GLMs. `ForecastDraws.from_result` copies the label into `metadata`,
+  so archives saved from a prior predictive before this keep the posterior label.
+  The draws are unchanged, and so are the labels of forecasts from a fit.
+- `reconcile()` keeps the `uncertainty_kind` of the forecast it is given, as a new
+  property of `ReconciledForecast`, and `ForecastDraws.from_result` copies it. Before,
+  the label was lost and `from_result` wrote `"posterior_predictive"`, also for a prior
+  predictive. A reconciled forecast from a fit now has the fit's own label, such as
+  `"parameter_integrated_posterior_predictive"`. Arrays, and a `ForecastDraws` without a
+  label such as a scenario mixture, do not say what kind of draws they hold. For those
+  the property is `None`, and so is the label that `from_result` writes, which was
+  `"posterior_predictive"`.
+- `ForecastSession` checks the column names of a pandas or polars DataFrame as it does
+  those of a `NamedDesign`. Before, a session trained on a DataFrame accepted one with
+  the same columns in another order and multiplied each by the wrong coefficient. A
+  session trained on a plain array also dropped the names of a later `NamedDesign` and
+  used its columns in the order given. These calls now raise `ValueError` in
+  `forecast()`, `update()` and `forecast_scenarios()`:
+  - after training on a DataFrame, one with other columns or another order, or a plain
+    array;
+  - after training on a plain array, a `NamedDesign` or a DataFrame. Train on a named
+    design instead, or pass an array with its columns in training order.
+
+  Training refuses a DataFrame with two columns of the same name, since a change in
+  their order would not show. For a panel, a list with one DataFrame per series is
+  checked too, and all of them must have the same columns in the same order.
+
+  `forecast_scenarios()` with a fit in place of a session refuses DataFrames, as it
+  already refused `NamedDesign`. A DataFrame whose columns are labeled 0, 1, ... counts
+  as a plain array, and a column labeled 1.0 has the name of one labeled 1. A session trained on a `NamedDesign` now also takes a DataFrame
+  with the same columns in the same order. `NamedDesign(frame, features)` raises if the
+  frame's column names are not `features`; before, it kept only `features`, which hid a
+  frame in another order. To rename columns, rename them in the frame or pass an array.
+- Masked NumPy entries raise `ValueError` in the Python forecasting layer, as they
+  already did in a model's own `fit()` and `forecast()`. Before, the mask was dropped
+  and the hidden values were used as data. This covers the observations, `exog` and
+  `exposure` of `ForecastSession` and `backtest()`, `NamedDesign`,
+  `forecast_scenarios()`, `naive_forecast()`, `ForecastDraws` and its `aggregate()`
+  weights, and the arguments of `interval_score()`, `crps()`,
+  `weighted_interval_score()` and `score_forecast()`, and masked arrays inside a list,
+  a `deque` or another sequence. The `exposure` passed to `ForecastSession.forecast()` and
+  `forecast_scenarios()` is checked for any model. A masked array with no entry
+  masked is still accepted. Fill missing observations with `.filled(np.nan)`, after
+  `.astype(float)` for an integer array.
+- Model data, and the arguments of a forecasting model's own methods such as `fit()`,
+  follow the rule for lists when given as a `deque`, a `UserList` or another type
+  registered as a `collections.abc.Sequence`: `True`/`False`, masked entries and integers
+  that float64 would round raise. Before, they were converted. So were the elements of a
+  `range` or a `memoryview` inside a list that also holds floats.
+- A `StructuralFit` artifact stores its numbers of chains and draws, and `from_json()`
+  refuses one that holds different numbers. Before, an artifact with one of its chains
+  deleted loaded without an error and forecast from the chains that were left. The counts
+  are stored from version 3 of the `rustmc.structural` format on, so a missing chain in
+  an older artifact is still not noticed.
+- `ScenarioForecast.mixture()` picks scenarios in the order of their labels, not the order
+  they are listed in, so mixtures of separate series at one seed draw the same event in
+  each draw. When two of them listed equally likely `high` and `low` scenarios in opposite
+  orders, they always drew opposite ones, and a total of 0 or 200 came out as 100 in every
+  draw. Seeded mixtures whose scenarios were not in label order draw differently.
   another arm.
 - A graph model fitted to a pandas or polars DataFrame now checks the columns of the
   DataFrame it predicts from. `beta @ "X"` multiplies columns by position, so a fit on
@@ -211,7 +328,7 @@ versioning while the public API is stabilized.
   - Names are compared only when both matrices have them. An array on either side is
     accepted as before, and columns labeled 0, 1, ... count as unnamed.
   - Fitting to a DataFrame with two matrix columns of the same name raises. Names are
-    compared as text, so the labels `1` and `"1"` are the same name.
+    compared as text, so the labels `1`, `1.0` and `"1"` are the same name.
   - `bind()`, `sample()` and `sample_batch()` still take a new dataset with its columns in
     another order. Its coefficients are then in that order, and its fit is checked
     against it.
@@ -401,10 +518,12 @@ forecast noise unless the caller passed a seed.
 - `forecast_scenarios()` without a seed takes the fit's `default_forecast_seed` as
   the base for its per-scenario seeds instead of 43. `ForecastSession.forecast()`
   passes through to its fit, so it changes the same way.
-- A `StructuralFit` is saved as version 2 of the `rustmc.structural` artifact, which
-  records the fit seed and which 0.16.0 and earlier cannot load. Version 1 artifacts
-  still load. They have no seed, so their forecasts without a seed keep the old
-  default of 43, and they are saved again as version 1.
+- A `StructuralFit` is saved as version 3 of the `rustmc.structural` artifact, which
+  records the fit seed and the numbers of chains and draws, and which 0.16.0 and
+  earlier cannot load. Version 1 artifacts still load. They have no seed, so their
+  forecasts without a seed keep the old default of 43, and they are saved again as
+  version 1. Version 2, which records the seed alone, was written only by development
+  builds; it still loads and is saved again as version 3.
 - A `DynamicGLMFit` artifact saved by 0.16.0 already records its fit seed, so once
   loaded it forecasts without a seed under the new rule, not with 43.
 - Rust struct literals of `structural::StructuralPosterior` need the new `seed`

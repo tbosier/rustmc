@@ -3,7 +3,10 @@
 use numpy::{PyArrayDyn, PyArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyStringMethods, PyTuple};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyMemoryView, PyRange, PySequence,
+    PyString, PyStringMethods,
+};
 use rustmc_core::data::{DataInputs, MatrixBinding};
 use rustmc_core::model::MuExpr;
 use std::collections::HashMap;
@@ -75,24 +78,34 @@ pub(crate) fn parse_data_dict(
 /// `columns`, `dtypes` and `to_numpy`. An xarray `DataArray` has no `dtypes`,
 /// but has `columns` when a dimension is called that.
 ///
-/// Labels 0, 1, ... are positions rather than names, whether pandas numbered
-/// the columns by default or someone else did, so they count as none. Text,
-/// because a missing label (NaN) does not equal itself. The text also tells
-/// 0 from `False` and from a NumPy time offset, which are integers equal to it.
+/// The labels 1 and 1.0 are the same name, because pandas turns one into the
+/// other. Labels 0, 1, ... are positions rather than names, whether pandas
+/// numbered the columns by default or someone else did, so they count as none.
+/// Text, because a missing label (NaN) does not equal itself. The text also
+/// tells 0 from `False` and from a NumPy time offset, which are integers equal
+/// to it. `_feature_names` in `forecasting.py` follows the same rule.
 fn column_names(value: &Bound<'_, PyAny>) -> PyResult<Option<Arc<[String]>>> {
     for attribute in ["columns", "dtypes", "to_numpy"] {
         if !value.hasattr(attribute)? {
             return Ok(None);
         }
     }
-    let integer_type = value.py().import("numpy")?.getattr("integer")?;
+    let numpy = value.py().import("numpy")?;
+    let (integer, floating) = (numpy.getattr("integer")?, numpy.getattr("floating")?);
     let mut names = Vec::new();
     let mut positions = true;
     for (position, label) in value.getattr("columns")?.try_iter()?.enumerate() {
         let label = label?;
-        let name = label.str()?.to_string_lossy().into_owned();
+        let float = label.is_instance_of::<PyFloat>() || label.is_instance(&floating)?;
+        let whole = float && label.extract::<f64>()?.fract() == 0.0;
+        let text = if whole {
+            label.call_method0("__int__")?.str()?
+        } else {
+            label.str()?
+        };
+        let name = text.to_string_lossy().into_owned();
         positions = positions
-            && (label.is_instance_of::<PyInt>() || label.is_instance(&integer_type)?)
+            && (float || label.is_instance_of::<PyInt>() || label.is_instance(&integer)?)
             && name == position.to_string();
         names.push(name);
     }
@@ -118,8 +131,8 @@ fn numeric_payload(key: &str, value: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, V
 ///
 /// This is the one conversion behind model data dictionaries and every
 /// forecasting array argument. It accepts float and integer NumPy arrays of
-/// any width, memory order or strides, and (nested) lists and tuples of
-/// numbers, but only when float64 holds every value exactly:
+/// any width, memory order or strides, and (nested) lists, tuples and other
+/// sequences of numbers, but only when float64 holds every value exactly:
 ///
 /// - integers of magnitude at most 2**53, and larger ones only when they are
 ///   representable (such as 2**60); Python integers beyond the 64-bit range,
@@ -150,7 +163,7 @@ pub(crate) fn real_numbers(
              missing values are allowed"
         )));
     }
-    if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
+    if holds_elements(value) {
         refuse_inexact_elements(&numpy, value, subject)?;
     }
     let array = numpy.call_method1("asarray", (value,)).map_err(|error| {
@@ -206,6 +219,18 @@ pub(crate) fn real_numbers(
 /// the walk on a list that contains itself.
 const MAX_NESTING: usize = 64;
 
+/// Whether NumPy reads `value` element by element, as it does a list, a tuple
+/// or a deque. Text is one value to NumPy. It reads the other types left out
+/// here as arrays, and the type of that array shows what they hold.
+fn holds_elements(value: &Bound<'_, PyAny>) -> bool {
+    value.downcast::<PySequence>().is_ok()
+        && !(value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyBytes>()
+            || value.is_instance_of::<PyByteArray>()
+            || value.is_instance_of::<PyMemoryView>()
+            || value.is_instance_of::<PyRange>())
+}
+
 /// Refuse list elements that `numpy.asarray` would silently turn into other
 /// numbers: booleans (read as 0 and 1), integers that float64 would round
 /// when the list also holds floats, and arrays or NumPy scalars inside the
@@ -232,9 +257,7 @@ fn refuse_inexact_elements(
             if item.is_instance_of::<PyFloat>() {
                 continue;
             }
-            if item.is_instance_of::<PyList>() || item.is_instance_of::<PyTuple>() {
-                pending.push((item, depth + 1));
-            } else if item.is_instance_of::<PyBool>() {
+            if item.is_instance_of::<PyBool>() {
                 return Err(PyValueError::new_err(format!(
                     "{subject} must hold real numbers (float or integer); got bool values \
                      ({item} in a list)"
@@ -253,8 +276,14 @@ fn refuse_inexact_elements(
                 if !exact {
                     return Err(inexact_integer(subject, &integer.to_string(), None));
                 }
-            } else if item.is_instance(&ndarray)? || item.is_instance(&generic)? {
+            } else if item.is_instance(&ndarray)?
+                || item.is_instance(&generic)?
+                || item.is_instance_of::<PyRange>()
+                || item.is_instance_of::<PyMemoryView>()
+            {
                 real_numbers(&item, subject)?;
+            } else if holds_elements(&item) {
+                pending.push((item, depth + 1));
             }
         }
     }

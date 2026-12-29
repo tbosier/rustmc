@@ -257,7 +257,7 @@ impl FitResult {
         let fit = &self.fit;
         let draws = py
             .allow_threads(|| {
-                let graph = fit.prediction_graph(inputs, sizes)?;
+                let graph = fit.prediction_graph_for_samples(n_samples, inputs, sizes)?;
                 fit.posterior_predictive(&graph, n_samples, seed, expected)
             })
             .map_err(model_error)?;

@@ -8,6 +8,8 @@ complex values lost their imaginary part, and int64 values above 2**53 were
 rounded.
 """
 import re
+from array import array
+from collections import UserList, deque
 
 import numpy as np
 import pytest
@@ -67,6 +69,15 @@ Y = np.array([0.5, -1.0, 2.0])
         ([np.array(2**53 + 1), 0.5, 1.0], "2**53"),
         ([0.5, np.uint64(2**64 - 1), 1.0], "2**53"),
         ([np.bool_(True), 0.5, 1.0], "bool"),
+        # NumPy reads any sequence as it does a list.
+        (deque([np.ma.masked_array(1.0, mask=True), 1e6, 3.0]), "masked"),
+        (deque([True, 0.5, 1.0]), "bool"),
+        (UserList([0.5, 2**53 + 1, 1.0]), "2**53"),
+        ([deque([np.True_, 0.5]), UserList([1.0, 2.0]), (3.0, 4.0)], "bool"),
+        (deque(["1.5", "2.5", "3.5"]), "str"),
+        # Next to floats, NumPy converts these too before their type can be checked.
+        ([range(2**53 + 1, 2**53 + 3), [0.5, 1.0], [1.0, 2.0]], "2**53"),
+        (deque([memoryview(np.array([True, False])), [0.5, 1.0], [1.0, 2.0]]), "bool"),
     ],
 )
 def test_inexact_or_non_numeric_data_is_refused_naming_the_key(value, message):
@@ -76,6 +87,13 @@ def test_inexact_or_non_numeric_data_is_refused_naming_the_key(value, message):
     compiled = compiled_regression()
     with pytest.raises(ValueError, match="'x'"):
         compiled.bind({"x": value, "y": Y})
+
+
+def test_rows_of_ranges_and_memoryviews_bind_as_numbers():
+    rows = [range(1, 3), memoryview(np.array([3.0, 4.0])), [5, 6.0]]
+    compiled = compiled_matrix()
+    value, reference = [compiled.log_density({"X": x, "y": Y}, [0.3, -0.2])[0] for x in (rows, X)]
+    assert value == reference
 
 
 def test_complex_data_is_refused_without_a_numpy_warning(recwarn):
@@ -96,6 +114,11 @@ def test_complex_data_is_refused_without_a_numpy_warning(recwarn):
         np.array([2**53, 2, 3], dtype=np.int64) - np.array([2**53 - 1, 0, 0]),
         (1.0, 2, 3.0),
         [np.int64(1), 2.0, np.float32(3.0)],
+        deque([1.0, 2, np.float32(3.0)]),
+        UserList([1.0, 2.0, 3.0]),
+        range(1, 4),
+        array("d", [1.0, 2.0, 3.0]),
+        memoryview(np.array([1.0, 2.0, 3.0])),
         np.ma.masked_array([1.0, 2.0, 3.0], mask=False),
         np.array([1, 2, 3], dtype=np.longdouble),
     ],

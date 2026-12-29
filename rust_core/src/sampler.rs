@@ -165,6 +165,7 @@ impl SamplerConfig {
         validate_target_accept(self.target_accept)?;
         validate_max_tree_depth(self.max_tree_depth)?;
         validate_leapfrog_steps(self.num_leapfrog_steps)?;
+        check_thread_count(self.num_threads)?;
         // Every iteration keeps a transition record; refuse a run whose
         // records alone could not be allocated before any chain starts.
         check_request_size(
@@ -786,12 +787,12 @@ pub(crate) fn validate_max_tree_depth(max_tree_depth: usize) -> Result<(), Strin
 }
 
 /// With no leapfrog step an HMC proposal is its own start, with a stale
-/// gradient.
+/// gradient; with too many the first transition never ends.
 pub(crate) fn validate_leapfrog_steps(num_leapfrog_steps: usize) -> Result<(), String> {
-    if num_leapfrog_steps > 0 {
+    if (1..=MAX_MATERIALIZED_VALUES).contains(&num_leapfrog_steps) {
         Ok(())
     } else {
-        Err("num_leapfrog_steps must be >= 1".to_string())
+        Err("num_leapfrog_steps must be between 1 and 25 million".to_string())
     }
 }
 
@@ -1151,6 +1152,7 @@ pub fn sample_batch_cells(
 ) -> Result<Vec<Result<SampleResult, String>>, String> {
     use crate::forecast_batch::{execute_batch, execute_batch_fail_fast, BatchError};
     config.validate()?;
+    check_thread_count(options.threads)?;
     let progress_state = config.show_progress.then(|| {
         Arc::new(ProgressState::new(
             cells.len() * config.num_chains,
@@ -1470,7 +1472,14 @@ mod tests {
                     num_leapfrog_steps: 0,
                     ..batch.clone()
                 },
-                "num_leapfrog_steps must be >= 1",
+                "num_leapfrog_steps must be between 1 and 25 million",
+            ),
+            (
+                BatchSampleConfig {
+                    num_leapfrog_steps: 25_000_001,
+                    ..batch.clone()
+                },
+                "num_leapfrog_steps must be between 1 and 25 million",
             ),
         ];
         for (config, message) in refused {

@@ -464,15 +464,36 @@ impl CompoundResult {
         self.divergences().iter().sum()
     }
 
+    /// Per chain, the draw sweeps in which any kernel diverged: a count of
+    /// draws, where [`Self::divergences`] counts a sweep once per kernel.
+    fn divergent_sweeps(&self) -> Vec<usize> {
+        (0..self.samples.len())
+            .map(|chain| {
+                let sweeps = self
+                    .kernels
+                    .first()
+                    .map_or(0, |k| k.transitions[chain].len());
+                let diverged = |k: &KernelReport, sweep: usize| {
+                    let t = &k.transitions[chain][sweep];
+                    !t.is_warmup && t.divergent
+                };
+                (0..sweeps)
+                    .filter(|&sweep| self.kernels.iter().any(|k| diverged(k, sweep)))
+                    .count()
+            })
+            .collect()
+    }
+
     /// R-hat, bulk and tail ESS, MCSE and the summary statistics of every
     /// coordinate, from [`diagnostics::compute_diagnostics`], with
-    /// [`Self::accept_rates`] and [`Self::total_divergences`].
+    /// [`Self::accept_rates`] and the number of draw sweeps in which any
+    /// kernel diverged.
     pub fn diagnostics(&self) -> DiagnosticsReport {
         diagnostics::compute_diagnostics(
             &self.samples,
             &self.param_names,
             &self.accept_rates(),
-            self.total_divergences(),
+            self.divergent_sweeps().iter().sum(),
         )
     }
 
@@ -503,10 +524,11 @@ impl CompoundResult {
         let mut warnings = Vec::new();
         for parameter in &report.params {
             diagnostics::warnings::parameter_warnings(
+                report.num_chains,
                 report.num_draws,
                 parameter,
                 false,
-                false,
+                Some(false),
                 &mut warnings,
             );
         }
@@ -575,9 +597,10 @@ impl CompoundResult {
 
     /// The draws as a [`SampleResult`], for code that consumes one.
     ///
-    /// `samples`, `param_names`, `divergences` (per chain, summed over
-    /// kernels) and `accept_rates` ([`Self::accept_rates`]) carry over, so
-    /// its `diagnostics`, `mean` and `std` equal this result's.
+    /// `samples`, `param_names` and `accept_rates` ([`Self::accept_rates`])
+    /// carry over, and `divergences` holds, per chain, the draw sweeps in
+    /// which any kernel diverged, so its `diagnostics`, `mean` and `std`
+    /// equal this result's.
     ///
     /// A `SampleResult` describes one kernel, so its `transitions` are a
     /// summary when there is more than one block:
@@ -605,7 +628,7 @@ impl CompoundResult {
             unconstrained_samples: None,
             accept_rates: self.accept_rates(),
             step_sizes: vec![f64::NAN; chains],
-            divergences: self.divergences(),
+            divergences: self.divergent_sweeps(),
             transitions,
             param_names: self.param_names.clone(),
             max_tree_depth,

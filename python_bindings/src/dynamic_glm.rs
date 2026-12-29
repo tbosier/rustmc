@@ -67,7 +67,10 @@ impl PyDynamicGLM {
                 )
             })
             .map_err(bayesian_forecast_error)?;
-        Ok(PyDynamicGLMForecast { inner })
+        Ok(PyDynamicGLMForecast {
+            inner,
+            uncertainty_kind: "parameter_integrated_prior_predictive_conditional_on_fixed_scales",
+        })
     }
     #[new]
     #[pyo3(signature=(family="poisson", *, initial_mean=0.0, occurrence_initial_mean=0.0, coefficient_sd=1.0, group_sd=0.5, process_sd=0.1, shared_process_sd=0.0, observation_sd=1.0, dispersion=5.0))]
@@ -334,7 +337,11 @@ impl PyDynamicGLMFit {
                     .forecast(steps, exog.as_ref(), exposure.as_ref(), seed)
             })
             .map_err(bayesian_forecast_error)?;
-        Ok(PyDynamicGLMForecast { inner })
+        Ok(PyDynamicGLMForecast {
+            inner,
+            uncertainty_kind:
+                "parameter_integrated_posterior_predictive_conditional_on_fixed_scales",
+        })
     }
     fn to_arviz<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let kwargs = PyDict::new(py);
@@ -353,6 +360,7 @@ impl PyDynamicGLMFit {
 #[derive(Clone)]
 pub(crate) struct PyDynamicGLMForecast {
     inner: DynamicGlmForecast,
+    uncertainty_kind: &'static str,
 }
 #[pymethods]
 impl PyDynamicGLMForecast {
@@ -410,7 +418,7 @@ impl PyDynamicGLMForecast {
         (!self.inner.positive_mean_paths.is_empty())
             .then(|| path_array(py, &self.inner.positive_mean_paths))
     }
-    /// Sum groups within each aligned posterior draw, preserving dependence.
+    /// Sum groups within each aligned draw, preserving dependence.
     #[getter]
     fn aggregate_observation_samples<'py>(
         &self,
@@ -430,7 +438,7 @@ impl PyDynamicGLMForecast {
     }
     #[getter]
     fn uncertainty_kind(&self) -> &'static str {
-        "parameter_integrated_posterior_predictive_conditional_on_fixed_scales"
+        self.uncertainty_kind
     }
 }
 fn path_array<'py>(py: Python<'py>, paths: &Paths) -> Bound<'py, PyArray4<f64>> {
