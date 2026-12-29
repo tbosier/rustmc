@@ -200,6 +200,23 @@ versioning while the public API is stabilized.
   and `batch_sample` at their defaults, will no longer see an empty list. In Rust,
   `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
   another arm.
+- A graph model fitted to a pandas or polars DataFrame now checks the columns of the
+  DataFrame it predicts from. `beta @ "X"` multiplies columns by position, so a fit on
+  the columns `price` and `temp` given `temp` and `price` used to multiply each by the
+  other's coefficient, with no error. `predict()`, `posterior_predictive()` and
+  `deterministics()` now raise `ValueError` when the names or their order differ from the
+  training matrix's, and show both lists; nothing is reordered. The names are kept however
+  the training data was given: in the builder, a call, `shared`, a `BoundModel` or a
+  stream, and in a saved fit. Limits and consequences:
+  - Names are compared only when both matrices have them. An array on either side is
+    accepted as before, and columns labeled 0, 1, ... count as unnamed.
+  - Fitting to a DataFrame with two matrix columns of the same name raises.
+  - `bind()`, `sample()` and `sample_batch()` still take a new dataset with its columns in
+    another order. Its coefficients are then in that order, and its fit is checked
+    against it.
+  - A fit with column names is saved as version 5 of the `rustmc.graph-fit` artifact,
+    which 0.16.0 and earlier cannot load. A fit without them is still saved as version 4.
+    A fit saved by an earlier version has no names, so its predictions are not checked.
 
 ### Breaking changes
 
@@ -211,6 +228,10 @@ versioning while the public API is stabilized.
 - Rust only: struct literals of `dynamic_glm::DynamicGlmPosterior` need the new
   `fitted_with_exposure` field (`Option<bool>`, `None` for one loaded from a version 1
   artifact, whose count forecasts need exposure).
+- Rust only: struct literals of `data::MatrixBinding` need the new `columns` field, with
+  `None` for a matrix without column names. `data::BindError` has two new variants,
+  `ColumnNameCount` and `RepeatedColumnName`, so an exhaustive `match` on it needs two
+  more arms. `DataBinding::matrix_columns()` and `set_matrix_columns()` are new.
 
 ### Added
 

@@ -330,10 +330,15 @@ pub(crate) fn batch_sample(
         let spec = spec_bound.borrow();
         reject_discrete_priors_for_gradient_sampling(&spec.priors).map_err(in_dataset)?;
         // Bound data from ModelSpec is the base; call-site dict overrides/extends.
-        let (data_map, matrix_map) = spec.data_with(Some(data_bound)).map_err(in_dataset)?;
+        let (data_map, matrix_map, columns) =
+            spec.data_with(Some(data_bound)).map_err(in_dataset)?;
         let compiled = compile_python_model(&spec, &data_map, &matrix_map).map_err(in_dataset)?;
-        let binding =
-            CoreDataBinding::from_graph(&compiled.graph).map_err(|error| error.to_string());
+        let binding = CoreDataBinding::from_graph(&compiled.graph)
+            .and_then(|mut binding| {
+                binding.set_matrix_columns(&columns)?;
+                Ok(binding)
+            })
+            .map_err(|error| error.to_string());
         cells.push(ModelBatchCell {
             id: index.to_string(),
             model: compiled.into_model(&spec),

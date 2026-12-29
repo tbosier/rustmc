@@ -22,6 +22,7 @@ fn inputs(rows: usize) -> DataInputs {
             data: Arc::from(design),
             n_rows: rows,
             n_cols: 2,
+            columns: None,
         },
     );
     let y = (0..rows).map(|i| i as f64 / 2.).collect::<Vec<_>>();

@@ -24,6 +24,7 @@ fn inputs(text: &str) -> Result<DataInputs, Box<dyn Error>> {
                     n_rows: matrix.len(),
                     n_cols,
                     data: Arc::from(matrix.into_iter().flatten().collect::<Vec<_>>()),
+                    columns: None,
                 },
             );
         } else {

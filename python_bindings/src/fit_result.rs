@@ -88,6 +88,7 @@ impl FitResult {
             model: self.fit.model().clone(),
             default_data_1d,
             default_data_2d,
+            default_columns: self.fit.binding().matrix_columns(),
         })
     }
     fn get_samples<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

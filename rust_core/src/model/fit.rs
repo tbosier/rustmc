@@ -145,13 +145,44 @@ impl ModelFit {
         }
     }
 
+    /// Refuse a matrix whose columns are named otherwise, or in another order,
+    /// than the training matrix's: a product multiplies columns by position, so
+    /// each would meet another column's coefficient. There is nothing to compare
+    /// when either matrix has no names.
+    fn check_columns(&self, inputs: &DataInputs) -> ModelResult<()> {
+        let trained = self.binding.matrix_columns();
+        for slot in &self.model.structure.schema.matrices {
+            let Some(matrix) = inputs.matrices.get(&slot.key) else {
+                continue;
+            };
+            matrix
+                .check_columns(&slot.key)
+                .map_err(|e| ModelError::invalid(e.to_string()))?;
+            if let (Some(trained), Some(given)) = (trained.get(&slot.key), &matrix.columns) {
+                if trained != given {
+                    return Err(ModelError::invalid(format!(
+                        "matrix '{}': future features {given:?} must match training order \
+                         {trained:?}",
+                        slot.key
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The graph predictions are evaluated on: the training data when neither
     /// inputs nor sizes are given, otherwise the training structure bound to them.
+    /// A matrix in `inputs` with column names must have the names of the training
+    /// matrix, in the same order, if that one has names.
     pub fn prediction_graph(
         &self,
         inputs: Option<DataInputs>,
         sizes: Option<HashMap<String, usize>>,
     ) -> ModelResult<Graph> {
+        if let Some(inputs) = &inputs {
+            self.check_columns(inputs)?;
+        }
         let graph = self.graph();
         if let Some(sizes) = &sizes {
             // Every prediction holds one value per posterior draw and

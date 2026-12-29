@@ -66,6 +66,8 @@ observation noise. Future predictors determine their dimensions' sizes; `sizes`
 sets dimensions with no future predictors. No response arrays are required, and the
 values of one in `data` are not read. Its length sizes a dimension that has neither
 predictors nor an entry in `sizes`; with none of the three, the training size is kept.
+A matrix given as a DataFrame must have the training DataFrame's columns in the same
+order; see [matrix columns](reference.md#matrix-column-names).
 `posterior_predictive(data=...)` retains the legacy flattened `(sample, observation)`
 shape and optional posterior subsampling. Generic prediction applies a fitted graph
 to new data; recursive state propagation belongs to the structural forecasting API.
@@ -104,7 +106,7 @@ add the groups. `to_json()` refuses a model that `from_json()` would not load.
 
 ## Saving a fitted graph model
 
-`fit.to_json()` creates a `rustmc.graph-fit` version 4 artifact, and
+`fit.to_json()` creates a `rustmc.graph-fit` artifact, version 4 or 5, and
 `rustmc.FitResult.from_json(text)` restores it. This fitted artifact includes the
 compiled declarative model, keyed training data, every stored chain/draw position,
 parameter names/order, and sampler telemetry. Unlike a compiled-model artifact,
@@ -156,3 +158,10 @@ An artifact before version 4 that carries termination reasons is refused, and so
 one whose reasons disagree with their trees: a divergence on a transition not
 flagged divergent, or an exhausted depth on a tree below the limit or with fewer
 than `2^depth - 1` leapfrog steps.
+
+Version 5 adds the column names of matrices that were given as DataFrames, so that a
+restored fit still checks the columns it predicts from. A fit without any is saved as
+version 4, which 0.15.0 and later can load. Fits restored from versions 1 to 4 have no
+names, and their predictions accept the columns in any order. An artifact before version 5 that
+carries names is refused, and so is a version 5 artifact without any, or with repeated
+names or a number of names other than the matrix's width.

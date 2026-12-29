@@ -1,6 +1,6 @@
 //! `CompiledModel` and `BoundModel`: structure compiled once, data bound per use.
 use crate::batch::{BatchResult, PyBatchFit};
-use crate::data_input::{data_inputs_from_maps, parse_data_dict, Data1d, Data2d};
+use crate::data_input::{data_inputs_from_maps, parse_data_dict, Data1d, Data2d, MatrixColumns};
 use crate::fit_result::FitResult;
 use crate::model_artifact;
 use crate::model_error;
@@ -33,6 +33,7 @@ pub(crate) struct PyCompiledModel {
     /// a call does not supply.
     pub(crate) default_data_1d: Data1d,
     pub(crate) default_data_2d: Data2d,
+    pub(crate) default_columns: MatrixColumns,
 }
 
 /// `key` is supplied both for a whole batch and by one of its datasets.
@@ -83,7 +84,7 @@ impl PyCompiledModel {
         let dict = value.downcast::<PyDict>().map_err(|_| {
             PyValueError::new_err("data must be a dict or a BoundModel from this compiled model")
         })?;
-        let (extra_1d, extra_2d) = parse_data_dict(dict)?;
+        let (extra_1d, extra_2d, mut columns) = parse_data_dict(dict)?;
         if let Some(key) = extra_1d
             .keys()
             .chain(extra_2d.keys())
@@ -104,6 +105,7 @@ impl PyCompiledModel {
                 data: Arc::from(values),
                 n_rows,
                 n_cols,
+                columns: columns.remove(&key),
             };
             inputs.matrices.insert(key, matrix);
         }
@@ -120,7 +122,11 @@ impl PyCompiledModel {
     }
 
     fn default_inputs(&self) -> DataInputs {
-        data_inputs_from_maps(&self.default_data_1d, &self.default_data_2d)
+        data_inputs_from_maps(
+            &self.default_data_1d,
+            &self.default_data_2d,
+            &self.default_columns,
+        )
     }
 
     fn bind_any(&self, value: &Bound<'_, PyAny>, id: String) -> PyResult<CoreDataBinding> {
@@ -220,8 +226,8 @@ impl PyCompiledModel {
         check_finite: bool,
     ) -> PyResult<PyBoundModel> {
         let mut inputs = self.default_inputs();
-        let (extra_1d, extra_2d) = parse_data_dict(data)?;
-        let extra = data_inputs_from_maps(&extra_1d, &extra_2d);
+        let (extra_1d, extra_2d, columns) = parse_data_dict(data)?;
+        let extra = data_inputs_from_maps(&extra_1d, &extra_2d, &columns);
         for key in extra_1d.keys() {
             inputs.matrices.remove(key);
         }
@@ -572,7 +578,7 @@ impl PyCompiledModel {
         let mut base = self.default_inputs();
         let mut shared_keys = HashSet::new();
         if let Some(shared) = shared {
-            let (shared_1d, shared_2d) = parse_data_dict(shared)?;
+            let (shared_1d, shared_2d, columns) = parse_data_dict(shared)?;
             for key in shared_1d.keys() {
                 base.matrices.remove(key);
             }
@@ -581,7 +587,7 @@ impl PyCompiledModel {
             }
             shared_keys.extend(shared_1d.keys().cloned());
             shared_keys.extend(shared_2d.keys().cloned());
-            let shared = data_inputs_from_maps(&shared_1d, &shared_2d);
+            let shared = data_inputs_from_maps(&shared_1d, &shared_2d, &columns);
             base.vectors.extend(shared.vectors);
             base.matrices.extend(shared.matrices);
         }

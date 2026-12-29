@@ -633,6 +633,23 @@ integers that float64 would round are rejected with an error naming the key rath
 than converted. Convert an object column with `.astype(float)`; mark a missing value
 with `NaN` where the model allows one.
 
+<a id="matrix-column-names"></a>
+**Matrix columns.** `beta @ "X"` multiplies columns by position. When `X` is a pandas or
+polars DataFrame, the fit keeps its column names, in memory and when saved. `predict()`,
+`posterior_predictive()` and `deterministics()` then raise `ValueError` for a DataFrame
+whose columns have other names or another order, and show both lists. They never reorder;
+select the training columns yourself, as in `future[["price", "temp"]]`.
+
+- Names are compared only when both matrices have them. If either one is an array, the
+  columns are used in the order given and nothing is checked.
+- Columns labeled 0, 1, ..., as pandas labels those of an array, count as unnamed.
+- Fitting to a DataFrame with two columns of the same name raises, because a change in
+  their order would not show.
+- Each fit is checked against the data it was fitted to. Another dataset with its columns
+  in another order is a valid dataset for `bind()`, `sample()` and `sample_batch()`, and
+  its coefficients are in that order: `beta[0]` belongs to its first column. Keep one
+  order across datasets whose coefficients you compare.
+
 The builder also has `data(name, dim=None)`, `potential(name, expression)` for a bare
 log-density term (the expression must be scalar), and `deterministic(name, expression)`
 for a named quantity recorded alongside the draws. See
@@ -1107,7 +1124,7 @@ than absolute batch throughput.
 | `step_sizes()` | `list[float]` | Per-chain adapted step sizes |
 | `divergences()` | `list[int]` | Per-chain divergence counts |
 | `posterior_predictive(n_samples=None, seed=42, data=None, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Posterior predictive samples shaped `(rows, n_obs)` per likelihood, one row per posterior draw used: every draw by default, or `n_samples` of them chosen without replacement. A request for more than `chains * draws` returns one row per draw. `data` substitutes new predictors; `expected=True` returns conditional means instead of sampled draws |
-| `predict(data=None, seed=42, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Predictive draws on `(chain, draw, obs)` axes. [Custom models](custom-models.md) explains what sets the length of `obs` |
+| `predict(data=None, seed=42, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Predictive draws on `(chain, draw, obs)` axes. [Custom models](custom-models.md) explains what sets the length of `obs`, and [matrix columns](#matrix-column-names) what is checked of a DataFrame |
 | `deterministics(data=None, sizes=None)` | `dict[str, np.ndarray]` | Draws of each declared `deterministic()`, on `(chain, draw)` or `(chain, draw, obs)` axes |
 | `log_likelihood()` | `dict[str, np.ndarray]` | Pointwise log-likelihood shaped `(chain, draw, obs)` per likelihood |
 | `to_arviz(include_ppc=False, ppc_samples=None, ppc_seed=42, include_log_likelihood=True)` | ArviZ inference container | Convert to ArviZ's version-native container (`InferenceData` on 0.x, `DataTree` on 1.x) with observed data, optionally including predictive draws and pointwise log-likelihood. `sample_stats` holds `diverging`, `step_size`, `energy` and, for NUTS, `tree_depth` and `reached_max_treedepth`, so `az.bfmi()` works on it |
