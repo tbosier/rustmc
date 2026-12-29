@@ -281,14 +281,15 @@ versioning while the public API is stabilized.
   with the same columns in the same order. `NamedDesign(frame, features)` raises if the
   frame's column names are not `features`; before, it kept only `features`, which hid a
   frame in another order. To rename columns, rename them in the frame or pass an array.
-  with the same columns in the same order.
 - Masked NumPy entries raise `ValueError` in the Python forecasting layer, as they
   already did in a model's own `fit()` and `forecast()`. Before, the mask was dropped
   and the hidden values were used as data. This covers the observations, `exog` and
   `exposure` of `ForecastSession` and `backtest()`, `NamedDesign`,
   `forecast_scenarios()`, `naive_forecast()`, `ForecastDraws` and its `aggregate()`
   weights, and the arguments of `interval_score()`, `crps()`,
-  `weighted_interval_score()` and `score_forecast()`. A masked array with no entry
+  `weighted_interval_score()` and `score_forecast()`, and masked arrays inside a list,
+  a `deque` or another sequence. The `exposure` passed to `ForecastSession.forecast()` and
+  `forecast_scenarios()` is checked for any model. A masked array with no entry
   masked is still accepted. Fill missing observations with `.filled(np.nan)`, after
   `.astype(float)` for an integer array.
 

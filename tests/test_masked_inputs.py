@@ -3,6 +3,7 @@
 The native binding refuses such arrays. The Python layer converts some
 arguments itself, so it has to refuse them in the same words.
 """
+from collections import UserList, deque
 from types import SimpleNamespace
 
 import numpy as np
@@ -42,8 +43,11 @@ CALLS = {
     "update exog": lambda m: session().update(Y, exog=m(X), exposure=Y),
     "update exposure": lambda m: session().update(Y, exog=X, exposure=m(Y)),
     "forecast exog": lambda m: session().forecast(8, exog=m(X)),
+    "forecast exposure": lambda m: session().forecast(8, exog=X, exposure=m(Y)),
     "forecast_scenarios session": lambda m: r.forecast_scenarios(session(), {"base": m(X)}),
     "forecast_scenarios fit": lambda m: r.forecast_scenarios(session().fit, {"base": m(X)}),
+    "forecast_scenarios session exposure": lambda m: r.forecast_scenarios(session(), {"base": X}, exposure=m(Y)),
+    "forecast_scenarios fit exposure": lambda m: r.forecast_scenarios(session().fit, {"base": X}, exposure=m(Y)),
     "backtest observations": lambda m: r.backtest(Model(), m(Y), horizon=2, origins=[4]),
     "backtest exog": lambda m: r.backtest(Model(), Y, exog=m(X), horizon=2, origins=[4]),
     "backtest exposure": lambda m: r.backtest(Model(), Y, exposure=m(Y), horizon=2, origins=[4]),
@@ -81,6 +85,44 @@ def test_masks_inside_a_list_are_refused():
     for rows in ([*masked(X)], [[0., 1.]] * 7 + [[0., np.ma.masked]], [(0., 1.)] * 7 + [masked([0., 1.])]):
         with pytest.raises(ValueError, match="exog is a masked array"):
             r.ForecastSession(Model(), Y, exog=rows)
+
+
+@pytest.mark.parametrize("sequence", [deque, UserList, lambda rows: [deque(rows)]])
+def test_masks_inside_any_sequence_are_refused(sequence):
+    panel, plain = sequence([masked(Y), Y]), sequence([Y, Y])
+    for call in (lambda y: r.ForecastSession(Model(), y), lambda y: r.crps(np.ones((5,) + np.shape(plain)), y)):
+        call(plain)
+        with pytest.raises(ValueError, match="is a masked array with masked entries"):
+            call(panel)
+    # Sequences that hold no arrays are not searched, however long they are.
+    assert r.ForecastSession(Model(), range(3)).observations.tolist() == [0., 1., 2.]
+    assert r.ForecastSession(Model(), memoryview(X)).observations.shape == X.shape
+
+
+COPIES = {
+    "NamedDesign": lambda x: r.NamedDesign(x, ("a", "b")).values,
+    "ForecastDraws observations": lambda x: r.ForecastDraws(x).observation_samples,
+    "ForecastDraws means": lambda x: r.ForecastDraws(x, x).mean_samples,
+    "ForecastSession observations": lambda x: r.ForecastSession(Model(), x).observations,
+    "ForecastSession exog": lambda x: r.ForecastSession(Model(), Y, exog=x).exog,
+    "ForecastSession exposure": lambda x: r.ForecastSession(Model(), Y, exposure=x).exposure,
+}
+
+
+@pytest.mark.parametrize("copied", COPIES)
+def test_a_copy_keeps_the_memory_order(copied):
+    """NumPy adds in memory order, so another order gives sums that round differently."""
+    draws = np.arange(48.).reshape(2, 12, 2)
+    for x in (np.asfortranarray(draws), draws, draws.transpose(1, 0, 2)):
+        kept = COPIES[copied](x)
+        np.testing.assert_array_equal(kept, x)
+        assert kept.strides == x.strides and not np.shares_memory(kept, x)
+
+
+def test_the_mean_of_column_major_draws_rounds_as_it_did():
+    path = [1e16, 0., 1., 1., -1e16, 0., 0., 0.]
+    draws = np.asfortranarray(np.array([path, path]).T[np.newaxis])
+    np.testing.assert_array_equal(r.ForecastDraws(draws).observation_mean, [.25, .25])
 
 
 def test_backtest_reports_a_model_that_returns_masked_draws():

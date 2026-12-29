@@ -1,6 +1,7 @@
 """Probabilistic forecast scores and evaluation at historical forecast origins."""
 from __future__ import annotations
 
+from collections import abc
 from dataclasses import dataclass
 from hashlib import blake2b
 from typing import Any, Mapping, Sequence
@@ -9,19 +10,27 @@ import numpy as np
 
 
 def _has_masked(values: Any) -> bool:
+    """Whether ``values``, or anything in it if it is a sequence, has a masked entry."""
     if isinstance(values, np.ma.MaskedArray):
         return bool(np.ma.is_masked(values))
-    return isinstance(values, (list, tuple)) and any(
-        _has_masked(value) for value in values if isinstance(value, (list, tuple, np.ma.MaskedArray)))
+    if not isinstance(values, abc.Sequence) or isinstance(values, (str, bytes, bytearray, memoryview, range)):
+        return False
+    return any(_has_masked(value) for value in values if not isinstance(value, (float, int)))
 
 
-def _floats(values: Any, subject: str) -> np.ndarray:
-    """``values`` as a float64 array. Masked entries are refused, in the words of the native
-    conversion, because NumPy's conversion drops the mask and leaves the hidden values as data."""
+def _refuse_masked(values: Any, subject: str) -> None:
+    """Refuse masked entries, in the words of the native conversion, because NumPy's
+    conversion drops the mask and leaves the hidden values as data."""
     if _has_masked(values):
         raise ValueError(f"{subject} is a masked array with masked entries, and the mask would be ignored; "
             "fill them explicitly, for example with .filled(np.nan) where missing values are allowed")
-    return np.asarray(values, dtype=float)
+
+
+def _floats(values: Any, subject: str, *, copy: bool = False) -> np.ndarray:
+    """``values`` as a float64 array, without masked entries. A copy keeps the memory order,
+    which ``ndarray.copy()`` does not, and with it the rounding of sums over the array."""
+    _refuse_masked(values, subject)
+    return np.array(values, dtype=float, copy=True) if copy else np.asarray(values, dtype=float)
 
 
 def _draws(samples: Any, actual: Any) -> tuple[np.ndarray, np.ndarray]:
