@@ -59,3 +59,17 @@ def test_oversized_prediction_raises():
     with pytest.raises(ValueError, match="safety limit"):
         fit.predict(sizes={"obs": HUGE})
     assert fit.predict(sizes={"obs": 4})["obs"].shape == (2, 20, 4)
+
+
+def test_a_prediction_from_some_draws_is_limited_by_those():
+    fit = model().compile().sample(DATA, draws=1000, warmup=10, chains=4, show_progress=False)
+    # 4,000 draws of this many observations are over the limit of 10**9 values.
+    sizes = {"obs": 250_001}
+    with pytest.raises(ValueError, match="safety limit"):
+        fit.posterior_predictive(sizes=sizes)
+    with pytest.raises(ValueError, match="safety limit"):
+        fit.posterior_predictive(n_samples=3999, sizes={"obs": 250_063})
+    for size in (sizes, {"obs": 2}):
+        assert fit.posterior_predictive(n_samples=2, sizes=size)["obs"].shape == (2, size["obs"])
+    with pytest.raises(ValueError, match="safety limit"):
+        fit.posterior_predictive(n_samples=1, sizes={"obs": HUGE})

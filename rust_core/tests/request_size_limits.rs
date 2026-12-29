@@ -10,11 +10,14 @@ use rustmc_core::distributions::Normal;
 use rustmc_core::forecast_batch::execute_batch;
 use rustmc_core::graph::Graph;
 use rustmc_core::model::{compile, GraphModel, ModelSpec};
+use rustmc_core::pathfinder::{sample_target_with_pathfinder_init, PathfinderConfig};
 use rustmc_core::sampler::{
     sample, sample_batch_cells, BatchCell, BatchSampleConfig, BatchSeedPolicy, BoundBatchOptions,
     SampleResult, SamplerConfig, MAX_THREADS,
 };
+use rustmc_core::target::LogDensity;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 const HUGE: usize = 1_000_000_000_000;
@@ -134,6 +137,19 @@ fn oversized_fits_are_refused_before_sampling() {
     assert_refused(model.sample(binding, config, None));
 }
 
+/// A standard normal that counts its evaluations.
+struct CountsCalls(AtomicUsize);
+impl LogDensity for CountsCalls {
+    fn dimension(&self) -> usize {
+        1
+    }
+    fn log_density_gradient(&self, q: &[f64], g: &mut [f64]) -> Result<f64, String> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        g[0] = -q[0];
+        Ok(-0.5 * q[0] * q[0])
+    }
+}
+
 #[test]
 fn too_many_threads_are_refused_before_any_start() {
     let config = |num_threads| {
@@ -145,6 +161,17 @@ fn too_many_threads_are_refused_before_any_start() {
             ..Default::default()
         })
     };
+    // A fit validates its settings before it starts anything, a progress bar's
+    // thread and Pathfinder included.
+    assert_refused(config(MAX_THREADS + 1).validate());
+    let target = CountsCalls(AtomicUsize::new(0));
+    let paths = PathfinderConfig::default();
+    assert_refused(
+        sample_target_with_pathfinder_init(&target, config(MAX_THREADS + 1), &paths).map(|_| ()),
+    );
+    assert_eq!(target.0.load(Ordering::Relaxed), 0);
+    assert!(sample_target_with_pathfinder_init(&target, config(2), &paths).is_ok());
+    assert!(target.0.load(Ordering::Relaxed) > 0);
     assert_refused(sample(scalar_graph(), config(MAX_THREADS + 1)));
     assert!(sample(scalar_graph(), config(2)).is_ok());
     let cells = [("a".to_string(), 1)];

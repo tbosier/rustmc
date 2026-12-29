@@ -162,6 +162,9 @@ versioning while the public API is stabilized.
 - Asking for more than 4,096 `threads` raises, in graph-model fits, batches, Pathfinder
   and forecasting `fit_batch` alike. `threads=10**6` never returned, because starting
   the threads takes longer the more there are.
+- `posterior_predictive(n_samples=..., sizes=...)` checks its size limit against the draws
+  it uses. It counted every posterior draw, so one draw of 250,001 observations was refused
+  for a fit with 4,000 draws. In Rust, `ModelFit::prediction_graph_for_samples()` is new.
 - The reference no longer says that `FitResult.posterior_predictive(n_samples=n)` always
   returns `n` rows. It uses each posterior draw at most once, so a request for more than
   `chains * draws` returns one row per draw, as before.
