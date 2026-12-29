@@ -261,10 +261,10 @@ def test_a_saved_structural_fit_keeps_its_answer_and_an_old_one_has_none():
         artifact["posterior"]["initial_state"][field] = value
         with pytest.raises(ValueError, match="initial state check"):
             rustmc.StructuralFit.from_json(json.dumps(artifact))
-    # Version 1 records no seed, and nothing that wrote it had the check.
+    # Version 1 records no seed or counts, and nothing that wrote it had the check.
     artifact = json.loads(fit.to_json())
     artifact["version"] = 1
-    del artifact["posterior"]["seed"]
+    del artifact["posterior"]["seed"], artifact["chains"], artifact["draws"]
     with pytest.raises(ValueError, match="has no initial state check"):
         rustmc.StructuralFit.from_json(json.dumps(artifact))
     del artifact["posterior"]["initial_state"]
