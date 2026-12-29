@@ -78,10 +78,14 @@ pub struct PaymentTriangle {
 }
 
 impl PaymentTriangle {
-    /// `seed` keyed to the counts and known totals.
+    /// `seed` keyed to the triangle's shape, counts and known totals.
     fn data_seed(&self, seed: u64) -> u64 {
+        let cohorts = std::iter::once(self.counts.len() as f64);
         let values = self.counts.iter().flatten().chain(&self.known_totals);
-        data_seed(seed, values.map(|n| n.map_or(f64::NAN, |n| n as f64)))
+        data_seed(
+            seed,
+            cohorts.chain(values.map(|n| n.map_or(f64::NAN, |n| n as f64))),
+        )
     }
 }
 
@@ -818,6 +822,25 @@ mod tests {
             mean,
             values.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / values.len() as f64,
         )
+    }
+
+    #[test]
+    fn triangles_of_other_shapes_have_other_streams() {
+        // Both hold 2, 1, 3 and three unknowns, read row by row.
+        let two = PaymentTriangle {
+            counts: vec![vec![Some(2), Some(1)], vec![Some(3), None]],
+            origins: vec![0, 1],
+            valuation: 1,
+            known_totals: vec![None, None],
+        };
+        let one = PaymentTriangle {
+            counts: vec![vec![Some(2), Some(1), Some(3), None, None]],
+            origins: vec![0],
+            valuation: 2,
+            known_totals: vec![None],
+        };
+        assert!(two.validate(2).is_ok() && one.validate(5).is_ok());
+        assert_ne!(two.data_seed(42), one.data_seed(42));
     }
 
     #[test]
