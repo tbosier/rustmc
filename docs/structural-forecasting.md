@@ -143,7 +143,8 @@ with a fit, and 0.12.0's seeded forecasts overstated predictive spread.
 
 Models and fits support `to_json()` and class-level `from_json(text)` with
 versioned, validated formats. A fit includes model priors, posterior variances,
-paired terminal states, training observation rows, optional state history, and the
+paired terminal states, training observation rows, optional state history, the result of
+the [initial state check](reference.md#initial-state-far-from-the-data), and the
 seed it was fitted with, so a restored fit's `forecast()` without a seed draws what
 the original's did. A fit is written as version 3 of the `rustmc.structural` format,
 which releases up to 0.16.0 cannot load. It records the column names of an exog given as a
@@ -154,6 +155,7 @@ saved again as version 1. They do not record the counts either, so a missing cha
 one goes unnoticed.
 Loading preserves floating-point values and seeded forecasts exactly within one
 version of rustmc; seeded draws are not promised to be stable across versions. The native
-fit intentionally does not store original observed values; retain those in your
-application if you want to refit after new data arrive. Existing specialized
+fit intentionally does not store original observed values, except that a fit which fails
+the initial state check keeps the first one for its message and does not save it. Retain
+them in your application if you want to refit after new data arrive. Existing specialized
 forecasting presets remain available.

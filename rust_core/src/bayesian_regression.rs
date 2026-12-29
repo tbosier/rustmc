@@ -13,6 +13,10 @@ use crate::forecast_common::{
     REGRESSION_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
 use crate::marginal_filter::{slice_sweep, state_stream, MarginalFilter, VariancePrior};
+use crate::prior_conflict::{
+    check_initial_state, check_seed, conflict_warning, widened_covariance, Drawn,
+    InitialStateCheck, Precisions, StateLabel, Sweeps,
+};
 use crate::seeding::data_seed;
 use crate::state_space::{LinearGaussianStateSpace, StateSpaceError};
 
@@ -187,6 +191,10 @@ impl DrawValues for RegressionDraw {
 pub struct RegressionPosterior {
     pub config: RegressionConfig,
     pub chains: Vec<Vec<RegressionDraw>>,
+    /// How far the data put the initial state and the coefficients from their
+    /// prior, which [`Self::warnings`] reads; `None` if that could not be
+    /// computed.
+    pub initial_state: Option<InitialStateCheck>,
 }
 
 pub use crate::forecast_common::Paths;
@@ -204,6 +212,64 @@ fn invalid(message: &str) -> StateSpaceError {
     StateSpaceError::InvalidParameter(message.into())
 }
 pub fn fit_regression(
+    y: &[f64],
+    design: &[Vec<f64>],
+    config: &RegressionConfig,
+) -> Result<RegressionPosterior, StateSpaceError> {
+    let mut posterior = sample_posterior(y, design, config)?;
+    posterior.initial_state = check_prior(y, design, config);
+    Ok(posterior)
+}
+
+/// Compare the initial state and the coefficients the data imply with their
+/// prior.
+fn check_prior(
+    y: &[f64],
+    design: &[Vec<f64>],
+    config: &RegressionConfig,
+) -> Option<InitialStateCheck> {
+    let coefficients = &config.coefficient_prior;
+    let model = config
+        .structural_model
+        .with_static_regression(design, &coefficients.mean, &coefficients.covariance)
+        .ok()?;
+    let (d, n) = (config.structural_model.dimension(), model.dimension());
+    let widened = widened_covariance(y, &model, n);
+    let block = |range: std::ops::Range<usize>| -> Vec<f64> {
+        let rows = range.clone();
+        rows.flat_map(|i| widened[i * n + range.start..i * n + range.end].to_vec())
+            .collect()
+    };
+    let refit = |sweeps: Sweeps| {
+        let widened = RegressionConfig {
+            structural_model: config
+                .structural_model
+                .clone()
+                .with_initial_covariance(block(0..d)),
+            coefficient_prior: GaussianCoefficientPrior {
+                mean: coefficients.mean.clone(),
+                covariance: block(d..n),
+            },
+            num_chains: 1,
+            num_warmup: sweeps.warmup,
+            num_draws: sweeps.draws,
+            thinning: 1,
+            seed: check_seed(config.seed),
+            ..config.clone()
+        };
+        let draws = sample_posterior(y, design, &widened).ok()?.chains.pop()?;
+        let drawn = draws.into_iter().map(|draw| Drawn {
+            variances: draw.variances,
+            noise: draw.observation_variance,
+            precisions: Precisions::One,
+        });
+        Some(drawn.collect())
+    };
+    check_initial_state(y, &model, &widened, &config.innovation_indices, n, refit)
+}
+
+/// Fit without the check of the initial state.
+fn sample_posterior(
     y: &[f64],
     design: &[Vec<f64>],
     config: &RegressionConfig,
@@ -316,6 +382,7 @@ pub fn fit_regression(
     Ok(RegressionPosterior {
         config: config.clone(),
         chains,
+        initial_state: None,
     })
 }
 
@@ -365,13 +432,37 @@ impl RegressionPosterior {
             .filter(|(_, deterministic)| *deterministic)
             .map(|(i, _)| format!("terminal_state[{i}]"))
             .collect();
-        crate::diagnostics::fit_warnings(
+        let mut warnings = crate::diagnostics::fit_warnings(
             &self.diagnostics(),
             crate::diagnostics::SamplerTelemetry::NonHamiltonian {
                 sampler: SAMPLER_NAME,
                 constant: &constant,
             },
-        )
+        );
+        warnings.extend(conflict_warning(
+            self.initial_state.as_ref(),
+            "first observation",
+            |state| self.state_label(state),
+        ));
+        warnings
+    }
+
+    /// The coordinate's name and the arguments that set its prior: those of
+    /// the model the configuration came from, or for any other structural
+    /// model the entries of its initial moments.
+    fn state_label(&self, state: usize) -> StateLabel {
+        let d = self.config.structural_model.dimension();
+        if state >= d {
+            StateLabel::coefficient(state - d)
+        } else if self.config.seasonal {
+            crate::bayesian_seasonal::seasonal_label(d, state)
+        } else if self.config.is_local_linear_trend() {
+            crate::bayesian_trend::trend_label(state)
+        } else if d == 1 && self.config.structural_model.transition()[0] == 1.0 {
+            StateLabel::new("initial level", "initial_mean", "initial_variance")
+        } else {
+            StateLabel::entry("", state)
+        }
     }
 
     pub fn forecast(
@@ -1012,6 +1103,7 @@ mod tests {
         let post = RegressionPosterior {
             config: c,
             chains: vec![vec![draw; 15000]],
+            initial_state: None,
         };
         let paths = post.forecast(&[vec![0.0], vec![0.0]], 81).unwrap();
         let product = |a: &Vec<Vec<f64>>, b: &Vec<Vec<f64>>, i: usize, j: usize| {

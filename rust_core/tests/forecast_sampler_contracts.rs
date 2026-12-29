@@ -121,6 +121,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
             ];
             CHAINS
         ],
+        initial_state: None,
     };
     assert_size_refusal(local.forecast(HUGE_HORIZON, 1));
     assert_size_refusal(local.forecast(usize::MAX, 1));
@@ -139,6 +140,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
             ];
             CHAINS
         ],
+        initial_state: None,
     };
     assert_size_refusal(trend.forecast(HUGE_HORIZON, 1));
 
@@ -157,6 +159,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
             ];
             CHAINS
         ],
+        initial_state: None,
     };
     assert_size_refusal(seasonal.forecast(HUGE_HORIZON, 1));
 
@@ -192,6 +195,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
         time_count: 1,
         observed_count: 1,
         positive_count: 1,
+        initial_state: None,
     };
     assert_size_refusal(hurdle.forecast(HUGE_HORIZON, 1));
 

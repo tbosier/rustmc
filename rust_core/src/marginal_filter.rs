@@ -211,7 +211,10 @@ impl MarginalFilter {
                 Some(precisions) => (noise / precisions[time]).sqrt(),
                 None => noise_sd,
             };
-            log_likelihood += self.condition(observation, start, sd);
+            let (standardized, scale) = self.condition(observation, start, sd);
+            // z^2 / 2 as (z / sqrt(2))^2 overflows only when the term does.
+            let halved = standardized * std::f64::consts::FRAC_1_SQRT_2;
+            log_likelihood -= HALF_LOG_2_PI + scale.ln() + halved * halved;
         }
         if log_likelihood.is_finite() && self.mean.iter().all(|value| value.is_finite()) {
             log_likelihood
@@ -299,8 +302,10 @@ impl MarginalFilter {
     }
 
     /// Condition on one observation with the row starting at `start` and noise
-    /// standard deviation `sd`; return its log predictive density.
-    fn condition(&mut self, observation: f64, start: usize, sd: f64) -> f64 {
+    /// standard deviation `sd`; return its standardized prediction error and
+    /// its predictive standard deviation. `column` is left holding the
+    /// covariance of each state with the observation over the latter.
+    fn condition(&mut self, observation: f64, start: usize, sd: f64) -> (f64, f64) {
         let d = self.dimension;
         let row = &self.rows[start..start + d];
         for (column, loading) in self.loading.iter_mut().enumerate() {
@@ -342,9 +347,120 @@ impl MarginalFilter {
         for (mean, column) in self.mean.iter_mut().zip(&self.column) {
             *mean += column * standardized;
         }
-        // z^2 / 2 as (z / sqrt(2))^2 overflows only when the term does.
-        let halved = standardized * std::f64::consts::FRAC_1_SQRT_2;
-        -(HALF_LOG_2_PI + scale.ln() + halved * halved)
+        (standardized, scale)
+    }
+}
+
+/// A filter that carries the initial state `x[-1]` along with the current one,
+/// for what the observations say about its mean.
+pub(crate) struct InitialStateFilter {
+    /// Over `u` and then `x[t]`, each in reverse order, where `u` has unit
+    /// variances and `x[-1]` is its prior mean plus `root u`.
+    joint: MarginalFilter,
+    /// The lower triangular root of the covariance of `x[-1]`, by column.
+    root: Vec<f64>,
+}
+
+impl InitialStateFilter {
+    /// The arguments are those of [`MarginalFilter::new`].
+    pub(crate) fn new(
+        model: &LinearGaussianStateSpace,
+        inferred: &[usize],
+    ) -> Result<Self, StateSpaceError> {
+        let one = MarginalFilter::new(model, inferred)?;
+        let d = one.dimension;
+        let after_zeros = |values: &[f64]| [&vec![0.0; d], values].concat();
+        let moved = one
+            .transition
+            .iter()
+            .map(|&(row, column, value)| (row + d, column + d, value));
+        let starts = one.column_start.iter().map(|start| start + d);
+        // `u` and `x[-1]` have one source of noise, so they share columns.
+        let mut initial_factor = vec![0.0; 4 * d * d];
+        let columns = one.initial_factor.chunks(d);
+        for (k, (root, both)) in columns.zip(initial_factor.chunks_mut(2 * d)).enumerate() {
+            both[k] = 1.0;
+            both[d..].copy_from_slice(root);
+        }
+        let noise = one.fixed_noise.iter();
+        let joint = MarginalFilter {
+            dimension: 2 * d,
+            inferred: one.inferred.iter().map(|state| state + d).collect(),
+            transition: (0..d).map(|i| (i, i, 1.0)).chain(moved).collect(),
+            column_start: (0..d).chain(starts).collect(),
+            upper_bandwidth: one.upper_bandwidth,
+            identity_transition: one.identity_transition,
+            fixed_noise: noise
+                .map(|(first, root)| (first + d, after_zeros(root)))
+                .collect(),
+            rows: one.rows.chunks(d).flat_map(after_zeros).collect(),
+            varying_rows: one.varying_rows,
+            initial_mean: after_zeros(&one.initial_mean),
+            initial_factor,
+            mean: vec![0.0; 2 * d],
+            factor: vec![0.0; 4 * d * d],
+            column: vec![0.0; 2 * d],
+            loading: vec![0.0; 2 * d],
+        };
+        let root = one.initial_factor;
+        Ok(Self { joint, root })
+    }
+
+    /// For the mean of each coordinate of `x[-1]`, in the model's own order,
+    /// the derivative of the log likelihood and the square root of minus the
+    /// second derivative. Their ratio is a standard normal over series the
+    /// model generates. The first over the square of the second is how far the
+    /// mean that fits best, with the others as they are, is from the model's.
+    /// The arguments are those of [`MarginalFilter::log_likelihood`], with
+    /// `precision(t)` for `precisions[t]`.
+    ///
+    /// The standardized prediction errors `z[t]` are independent standard
+    /// normals, and a unit more of the mean takes `g[t]` off each, where
+    /// `root' g[t] = Cov(u, z[t])`. The derivatives are the sums of
+    /// `g[t] z[t]` and `-g[t]^2`.
+    pub(crate) fn mean_scores(
+        &mut self,
+        observations: &[f64],
+        variances: &[f64],
+        noise: f64,
+        precision: impl Fn(usize) -> f64,
+    ) -> Vec<(f64, f64)> {
+        let (root, filter) = (&self.root, &mut self.joint);
+        let d = filter.dimension / 2;
+        filter.mean.copy_from_slice(&filter.initial_mean);
+        filter.factor.copy_from_slice(&filter.initial_factor);
+        let mut scores = vec![(0.0, 0.0_f64); d];
+        for (time, &observation) in observations.iter().enumerate() {
+            filter.predict(variances);
+            if observation.is_nan() {
+                continue;
+            }
+            let start = if filter.varying_rows { time * 2 * d } else { 0 };
+            let sd = (noise / precision(time)).sqrt();
+            let (standardized, _) = filter.condition(observation, start, sd);
+            let effect = &mut filter.column[..d];
+            for j in (0..d).rev() {
+                let column = &root[j * d..(j + 1) * d];
+                let (mut left, mut size) = (effect[j], effect[j].abs());
+                for (a, b) in column[j + 1..].iter().zip(&effect[j + 1..]) {
+                    left -= a * b;
+                    size += (a * b).abs();
+                }
+                // As in `condition`, a rounding error is not a small effect.
+                let rounding = 4.0 * d as f64 * f64::EPSILON * size;
+                effect[j] = if left.abs() > rounding {
+                    left / column[j]
+                } else {
+                    0.0
+                };
+            }
+            for ((score, information), effect) in scores.iter_mut().zip(effect) {
+                *score += *effect * standardized;
+                *information = information.hypot(*effect);
+            }
+        }
+        scores.reverse();
+        scores
     }
 }
 

@@ -11,7 +11,9 @@
 //! two variances with the level path integrated out.
 
 use crate::bayesian_forecast::local_level_marginal;
-use crate::diagnostics::DiagnosticsReport;
+use crate::diagnostics::{
+    fit_warnings, DiagnosticsReport, FitWarning, InitialStateCheck, SamplerTelemetry,
+};
 use crate::forecast_common::{
     check_forecast_size, checked_value_count, invalid_config, inverse_gamma_conditional, numerical,
     overdispersed_positive, path_means, path_quantiles, run_chains, run_gibbs_chains,
@@ -21,7 +23,12 @@ use crate::forecast_common::{
     MAX_MATERIALIZED_VALUES,
 };
 use crate::marginal_filter::{slice_sweep, state_stream, VariancePrior};
+use crate::prior_conflict::{
+    check_initial_state, check_seed, conflict_warning, widened_covariance, Drawn, Precisions,
+    StateLabel, Sweeps,
+};
 use crate::seeding::data_seed;
+use crate::state_space::LinearGaussianStateSpace;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Beta, Distribution};
@@ -124,6 +131,9 @@ pub struct HurdleLogNormalPosterior {
     pub time_count: usize,
     pub observed_count: usize,
     pub positive_count: usize,
+    /// How far the data put the initial log level from its prior, which
+    /// [`Self::warnings`] reads; `None` if that could not be computed.
+    pub initial_state: Option<InitialStateCheck>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -196,6 +206,60 @@ pub fn fit_hurdle_lognormal(
     observations: &[f64],
     config: &HurdleLogNormalConfig,
 ) -> Result<HurdleLogNormalPosterior, BayesianForecastError> {
+    let mut posterior = sample_posterior(observations, config)?;
+    posterior.initial_state = check_prior(observations, config);
+    Ok(posterior)
+}
+
+/// Compare the initial log level the positive amounts imply with its prior.
+fn check_prior(amounts: &[f64], config: &HurdleLogNormalConfig) -> Option<InitialStateCheck> {
+    let y = log_positive(amounts);
+    if y.iter().all(|v| v.is_nan()) {
+        // The posterior of the severity is its prior.
+        return Some(InitialStateCheck {
+            state: 0,
+            distance: 0.0,
+            prior_mean: config.initial_log_level,
+            prior_sd: config.initial_variance.sqrt(),
+            estimate: None,
+            first_observation: None,
+        });
+    }
+    let (mean, variance) = (config.initial_log_level, config.initial_variance);
+    let model = LinearGaussianStateSpace::local_level(1.0, 1.0, mean, variance).ok()?;
+    let widened = widened_covariance(&y, &model, 1);
+    let refit = |sweeps: Sweeps| {
+        let widened = HurdleLogNormalConfig {
+            initial_variance: widened[0],
+            num_chains: 1,
+            num_warmup: sweeps.warmup,
+            num_draws: sweeps.draws,
+            thinning: 1,
+            seed: check_seed(config.seed),
+            ..config.clone()
+        };
+        let draws = sample_posterior(amounts, &widened).ok()?.chains.pop()?;
+        let drawn = draws.into_iter().map(|draw| Drawn {
+            variances: vec![draw.process_variance],
+            noise: draw.observation_variance,
+            precisions: Precisions::One,
+        });
+        Some(drawn.collect())
+    };
+    check_initial_state(&y, &model, &widened, &[0], 1, refit)
+}
+
+/// The log of each positive amount, NaN where there is none.
+fn log_positive(amounts: &[f64]) -> Vec<f64> {
+    let log = |y: &f64| if *y > 0.0 { y.ln() } else { f64::NAN };
+    amounts.iter().map(log).collect()
+}
+
+/// Fit without the check of the initial state.
+fn sample_posterior(
+    observations: &[f64],
+    config: &HurdleLogNormalConfig,
+) -> Result<HurdleLogNormalPosterior, BayesianForecastError> {
     let schedule = config.schedule()?;
     if observations.iter().any(|y| y.is_infinite() || *y < 0.0) {
         return Err(BayesianForecastError::InvalidObservations(
@@ -226,10 +290,7 @@ pub fn fit_hurdle_lognormal(
     }
     let occurrence =
         Beta::new(occurrence_alpha, occurrence_beta).map_err(|e| numerical(e.to_string()))?;
-    let log_observations: Vec<f64> = observations
-        .iter()
-        .map(|y| if *y > 0.0 { y.ln() } else { f64::NAN })
-        .collect();
+    let log_observations = log_positive(observations);
 
     let slice_priors = [
         (config.process_variance_prior, config.process_variance_upper),
@@ -331,6 +392,7 @@ pub fn fit_hurdle_lognormal(
         time_count: observations.len(),
         observed_count,
         positive_count,
+        initial_state: None,
     })
 }
 
@@ -372,6 +434,35 @@ impl HurdleLogNormalPosterior {
             &self.parameter_samples(),
             &Self::parameter_names(),
         )
+    }
+
+    /// The sampler that produced the draws, as fit warnings name it.
+    pub fn sampler_name(&self) -> &'static str {
+        if self.positive_count == 0 {
+            "independent_prior_and_beta"
+        } else {
+            "gibbs_collapsed_hurdle_lognormal"
+        }
+    }
+
+    /// Every failed or unavailable check of this fit (see
+    /// [`fit_warnings`]).
+    pub fn warnings(&self) -> Vec<FitWarning> {
+        let mut warnings = fit_warnings(
+            &self.diagnostics(),
+            SamplerTelemetry::NonHamiltonian {
+                sampler: self.sampler_name(),
+                constant: &[],
+            },
+        );
+        let label =
+            |_| StateLabel::new("initial log level", "initial_log_level", "initial_variance");
+        warnings.extend(conflict_warning(
+            self.initial_state.as_ref(),
+            "log of the first positive amount",
+            label,
+        ));
+        warnings
     }
 
     pub fn forecast(
@@ -664,6 +755,7 @@ mod tests {
             time_count: 1,
             observed_count: 1,
             positive_count: 1,
+            initial_state: None,
         };
         let f = fit.forecast(1, 42).unwrap();
         assert_eq!(f.expected_value_paths(), &f.paths.state_paths[..]);
