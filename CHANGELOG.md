@@ -328,6 +328,11 @@ versioning while the public API is stabilized.
   deleted loaded without an error and forecast from the chains that were left. The counts
   are stored from version 3 of the `rustmc.structural` format on, so a missing chain in
   an older artifact is still not noticed.
+- `ScenarioForecast.mixture()` picks scenarios in the order of their labels, not the order
+  they are listed in, so mixtures of separate series at one seed draw the same event in
+  each draw. When two of them listed equally likely `high` and `low` scenarios in opposite
+  orders, they always drew opposite ones, and a total of 0 or 200 came out as 100 in every
+  draw. Seeded mixtures whose scenarios were not in label order draw differently.
 
 ### Breaking changes
 
