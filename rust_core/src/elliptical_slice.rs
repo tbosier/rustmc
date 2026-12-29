@@ -4,11 +4,11 @@
 //! the standard-normal prior. Other coordinates are held fixed. Bracket
 //! exhaustion returns an error; it never silently discards a transition.
 //!
-//! Because the other coordinates are fixed, the callback may return only the
-//! terms the block can change: the slice test compares two values of the same
-//! function, so a constant offset cancels. When `update` succeeds, the last
-//! call to the callback was at the returned state, so a callback may cache
-//! what it computed there.
+//! Because the other coordinates are fixed, `update` neither reads nor checks
+//! them, and the callback may return only the terms the block can change: the
+//! slice test compares two values of the same function, so a constant offset
+//! cancels. When `update` succeeds, the last call to the callback was at the
+//! returned state, so a callback may cache what it computed there.
 use rand::Rng;
 use rand_distr::{Distribution, StandardNormal};
 
@@ -16,7 +16,7 @@ use rand_distr::{Distribution, StandardNormal};
 /// as it was on entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EllipticalSliceError {
-    /// A nonfinite state, an empty or out-of-range block, or a nonfinite
+    /// A nonfinite, empty or out-of-range block, or a nonfinite
     /// current log likelihood.
     InvalidInput,
     /// The callback returned NaN or positive infinity.
@@ -29,7 +29,7 @@ impl std::fmt::Display for EllipticalSliceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::InvalidInput => {
-                "ESS needs finite states, a nonempty valid block and finite current log likelihood"
+                "ESS needs a finite, nonempty valid block and finite current log likelihood"
             }
             Self::InvalidLikelihood => "ESS likelihood returned NaN or positive infinity",
             Self::BracketExhausted => "ESS bracket exhausted; no sample was returned",
@@ -49,7 +49,7 @@ pub fn update<R: Rng + ?Sized>(
     if block.is_empty()
         || block.end > state.len()
         || !current_log_likelihood.is_finite()
-        || state.iter().any(|v| !v.is_finite())
+        || state[block.clone()].iter().any(|v| !v.is_finite())
     {
         return Err(EllipticalSliceError::InvalidInput);
     }
