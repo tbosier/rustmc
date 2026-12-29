@@ -31,5 +31,6 @@ fn from_core(model: GraphModel) -> PyResult<PyCompiledModel> {
         model,
         default_data_1d: HashMap::new(),
         default_data_2d: HashMap::new(),
+        default_columns: HashMap::new(),
     })
 }

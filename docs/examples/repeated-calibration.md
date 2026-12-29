@@ -101,6 +101,7 @@ gain           1.0201   0.0152     0.9918     1.0477       4209       2928   1.0
 noise          0.1512   0.0128     0.1283     0.1759       3448       2877   0.9997   0.000221
 ──────────────────────────────────────────────────────────────────────────────────────────────
 Mean accept rate: 0.91  │  Divergences: 0
+WARNING: 1 of 4000 draw transitions reached the maximum tree depth of 8, above the threshold of 0; those trees used every doubling the limit allows, so the limit may have cut their trajectories short (raise max_tree_depth or reparameterize)
 ===== instrument-2
 4 chains × 1000 draws per chain
 

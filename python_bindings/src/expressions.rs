@@ -2,7 +2,7 @@ use rustmc_core::graph::ElementwiseOp;
 use rustmc_core::model::MuExpr;
 // Python expression construction; compilation and evaluation live outside this module.
 use crate::builder::validate_finite;
-use crate::ParameterError;
+use crate::{model_error, ParameterError};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -131,22 +131,21 @@ fn merge_owners(a: Option<u64>, b: Option<u64>, a_name: &str) -> PyResult<Option
 
 /// First parameter name appearing in an expression, for error messages.
 pub(super) fn first_param_name(expr: &MuExpr) -> String {
-    match expr {
-        MuExpr::Const(_) | MuExpr::Data(_) => "<constant>".to_string(),
-        MuExpr::Unary(_, a) | MuExpr::Sum(a) => first_param_name(a),
-        MuExpr::Param(name) => name.clone(),
-        MuExpr::ParamTimesData { param_name, .. }
-        | MuExpr::MatVec { param_name, .. }
-        | MuExpr::Gather { param_name, .. } => param_name.clone(),
-        MuExpr::Add(a, b) | MuExpr::Binary(_, a, b) => {
-            let left = first_param_name(a);
-            if left == "<constant>" {
-                first_param_name(b)
-            } else {
-                left
+    expr.nodes()
+        .find_map(|node| match node {
+            MuExpr::Param(name)
+            | MuExpr::ParamTimesData {
+                param_name: name, ..
             }
-        }
-    }
+            | MuExpr::MatVec {
+                param_name: name, ..
+            }
+            | MuExpr::Gather {
+                param_name: name, ..
+            } => Some(name.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "<constant>".to_string())
 }
 
 /// A scalar parameter, as returned by a `ModelBuilder` prior.
@@ -244,11 +243,14 @@ impl Expr {
     fn as_expr(&self) -> Expr {
         self.clone()
     }
-    fn unary(&self, op: ElementwiseOp) -> Expr {
-        Expr {
-            inner: MuExpr::Unary(op, Box::new(self.inner.clone())),
-            owner: self.owner,
-        }
+    /// An operation on expressions, refused if it would nest too deeply: past
+    /// the limit, dropping the expression could overflow the stack.
+    fn operation(inner: MuExpr, owner: Option<u64>) -> PyResult<Expr> {
+        inner.validate_depth().map_err(model_error)?;
+        Ok(Expr { inner, owner })
+    }
+    fn unary(&self, op: ElementwiseOp) -> PyResult<Expr> {
+        Self::operation(MuExpr::Unary(op, Box::new(self.inner.clone())), self.owner)
     }
     fn binary(&self, other: &Bound<'_, PyAny>, op: ElementwiseOp, reverse: bool) -> PyResult<Expr> {
         let rhs = extract_expr(other)?;
@@ -263,7 +265,7 @@ impl Expr {
         } else {
             MuExpr::Binary(op, Box::new(a), Box::new(b))
         };
-        Ok(Expr { inner, owner })
+        Self::operation(inner, owner)
     }
     fn power(
         &self,
@@ -322,39 +324,36 @@ macro_rules! scalar_expression_methods {
             ) -> PyResult<Expr> {
                 self.as_expr().power(other, modulo, true)
             }
-            fn __neg__(&self) -> Expr {
+            fn __neg__(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Neg)
             }
-            fn exp(&self) -> Expr {
+            fn exp(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Exp)
             }
-            fn log(&self) -> Expr {
+            fn log(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Log)
             }
-            fn sqrt(&self) -> Expr {
+            fn sqrt(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Sqrt)
             }
-            fn sigmoid(&self) -> Expr {
+            fn sigmoid(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Sigmoid)
             }
-            fn tanh(&self) -> Expr {
+            fn tanh(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Tanh)
             }
-            fn softplus(&self) -> Expr {
+            fn softplus(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Softplus)
             }
-            fn sin(&self) -> Expr {
+            fn sin(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Sin)
             }
-            fn cos(&self) -> Expr {
+            fn cos(&self) -> PyResult<Expr> {
                 self.as_expr().unary(ElementwiseOp::Cos)
             }
-            fn sum(&self) -> Expr {
+            fn sum(&self) -> PyResult<Expr> {
                 let expr = self.as_expr();
-                Expr {
-                    inner: MuExpr::Sum(Box::new(expr.inner)),
-                    owner: expr.owner,
-                }
+                Expr::operation(MuExpr::Sum(Box::new(expr.inner)), expr.owner)
             }
         }
     };

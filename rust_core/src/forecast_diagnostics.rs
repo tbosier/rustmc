@@ -128,4 +128,18 @@ mod tests {
                 .contains("Mean accept rate"));
         }
     }
+
+    /// A report does not know which quantities the model holds constant, so
+    /// its table cannot say that the sampler drew one.
+    #[test]
+    fn a_table_does_not_claim_that_a_constant_was_sampled() {
+        let report =
+            parameter_diagnostics(&[vec![vec![1.]; 40], vec![vec![1.]; 40]], &["x".into()]);
+        let table = report.to_table_with_sampler(Some("Sampler: Gibbs"));
+        assert!(!table.contains("the sampler draws it"), "{table}");
+        assert!(
+            table.contains("either the model holds it constant or a chain is stuck"),
+            "{table}"
+        );
+    }
 }

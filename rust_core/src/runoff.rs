@@ -12,7 +12,7 @@ use rand_distr::{Beta, Binomial, Distribution, Gamma};
 
 use crate::count_sampling::MAX_EXACT_COUNT;
 use crate::forecast_common::{
-    checked_value_count, run_chains, slice_step, MAX_MATERIALIZED_VALUES,
+    check_iterations, checked_value_count, run_chains, slice_step, MAX_MATERIALIZED_VALUES,
     RUNOFF_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
 };
 use crate::numerics::softplus;
@@ -78,10 +78,14 @@ pub struct PaymentTriangle {
 }
 
 impl PaymentTriangle {
-    /// `seed` keyed to the counts and known totals.
+    /// `seed` keyed to the triangle's shape, counts and known totals.
     fn data_seed(&self, seed: u64) -> u64 {
+        let cohorts = std::iter::once(self.counts.len() as f64);
         let values = self.counts.iter().flatten().chain(&self.known_totals);
-        data_seed(seed, values.map(|n| n.map_or(f64::NAN, |n| n as f64)))
+        data_seed(
+            seed,
+            cohorts.chain(values.map(|n| n.map_or(f64::NAN, |n| n as f64))),
+        )
     }
 }
 
@@ -348,7 +352,6 @@ impl CollapsedLags {
                 }
             }
         }
-        let grip = Self::grip(triangle, config, &concentration);
         let mut transfers = Vec::new();
         for lag in 1..categories {
             // Where the data fix the first lags' probabilities, moving a lag
@@ -358,16 +361,15 @@ impl CollapsedLags {
             transfers.push([lag - 1, lag, categories]);
             transfers.push([0, lag, lag + 1]);
             // With both, the first lags stay fixed while the later ones an
-            // unknown total has observed rescale together. Add that step from
-            // every depth held more than twice as firmly as all the later ones.
+            // unknown total has observed rescale together. How many stay fixed
+            // depends on all the data, and a chain can stall without the right
+            // step, so take one for every depth where the data of some cohort
+            // end with events that may be missing. The others need none: where
+            // no such cohort ends, the split of the two lags on either side is
+            // an independent Beta.
             if unknown[lag] > 0.0 {
-                let mut firmest = grip[lag - 1].max(1.0);
-                for low in (1..lag - 1).rev() {
-                    if grip[low] > 2.0 * firmest {
-                        firmest = grip[low];
-                        transfers.push([low, lag, categories]);
-                    }
-                }
+                let ends = (1..lag - 1).filter(|&low| unknown[low] + known[low] > 0.0);
+                transfers.extend(ends.map(|low| [low, lag, categories]));
             }
         }
         Self {
@@ -377,41 +379,6 @@ impl CollapsedLags {
             known,
             transfers,
         }
-    }
-
-    /// Roughly how firmly the prior and the data hold each `ln E(m)`, as a
-    /// number of events. It only decides which steps a sweep takes, so it
-    /// affects how fast the chain mixes and not what it converges to.
-    fn grip(triangle: &PaymentTriangle, config: &RunoffConfig, concentration: &[f64]) -> Vec<f64> {
-        // `x` events against `y`, or a chain of two such comparisons.
-        let combine = |x: f64, y: f64| x * (y / (x + y));
-        let mut grip = vec![0.0; concentration.len()];
-        for depth in 1..concentration.len() {
-            let (before, after) = config.alpha.split_at(depth);
-            let mut last = before[depth - 1];
-            let mut earlier = before.iter().sum::<f64>() - last;
-            let mut rest = after.iter().sum::<f64>();
-            for (row, total) in triangle.counts.iter().zip(&triangle.known_totals) {
-                let Some(observed) = row[..depth].iter().copied().sum::<Option<u64>>() else {
-                    continue;
-                };
-                let lag = row[depth - 1].unwrap_or(0);
-                last += lag as f64;
-                earlier += (observed - lag) as f64;
-                // An unknown total is known about as well as a count of
-                // `shape` events.
-                rest += match total.or(row.iter().copied().sum()) {
-                    Some(total) => (total - observed) as f64,
-                    None => config.total_shape,
-                };
-            }
-            // Either totals hold `E(depth)` directly, or `E(depth - 1)` is held
-            // and so is the last lag's ratio to it.
-            let direct = combine(concentration[..depth].iter().sum(), rest);
-            let linked = combine(grip[depth - 1], combine(earlier, last));
-            grip[depth] = direct.max(linked);
-        }
-        grip
     }
 
     /// The log of a draw from the prior with one more event at every lag, which
@@ -494,17 +461,29 @@ impl CollapsedLags {
         let shares = (low..high)
             .map(|lag| (log_p[lag] - if lag < middle { log_a } else { log_b }).exp())
             .collect::<Vec<_>>();
-        // The share of its block held by lags `from..to`.
-        let share = |from: usize, to: usize| shares[from - low..to - low].iter().sum::<f64>();
+        // The share of its block that a cohort of each depth has not observed,
+        // and `head` below the share it has, for the block its lags end in.
+        let mut tails = vec![0.0; high - low + 1];
+        for lag in (low + 1..high).rev() {
+            if lag != middle {
+                tails[lag - low] = tails[lag + 1 - low] + shares[lag - low];
+            }
+        }
+        let mut head = 0.0;
         let mut factors = Vec::new();
         for depth in low + 1..high {
+            if depth == middle + 1 {
+                head = 0.0;
+            }
+            head += shares[depth - 1 - low];
+            let tail = tails[depth - low];
             if self.unknown[depth] == 0.0 && self.known[depth] == 0.0 {
                 continue;
             }
             let (seen, unseen) = if depth <= middle {
-                ([share(low, depth), 0.0], [share(depth, middle), 1.0])
+                ([head, 0.0], [tail, 1.0])
             } else {
-                ([1.0, share(middle, depth)], [0.0, share(depth, high)])
+                ([1.0, head], [0.0, tail])
             };
             // How much `E(m)` rises as `a` takes from `b`.
             let slope = if depth <= middle { seen[0] } else { unseen[1] };
@@ -571,6 +550,8 @@ pub fn fit_runoff(
             .ok_or_else(|| invalid("lag count overflow"))?,
     ])?;
     let exact = triangle.known_totals.iter().all(Option::is_some);
+    let warmup = if exact { 0 } else { config.warmup };
+    check_iterations(config.chains, warmup + config.draws).map_err(invalid)?;
     let hazards = if exact {
         Some(known_total_hazard_posterior(triangle, &config.alpha)?)
     } else {
@@ -592,7 +573,6 @@ pub fn fit_runoff(
             Some(lags) => lags.start(&config.alpha, rng)?,
             None => Vec::new(),
         };
-        let warmup = if exact { 0 } else { config.warmup };
         let mut retained = Vec::with_capacity(config.draws);
         for iteration in 0..warmup + config.draws {
             let mut exact_hazards = Vec::new();
@@ -818,6 +798,25 @@ mod tests {
             mean,
             values.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / values.len() as f64,
         )
+    }
+
+    #[test]
+    fn triangles_of_other_shapes_have_other_streams() {
+        // Both hold 2, 1, 3 and three unknowns, read row by row.
+        let two = PaymentTriangle {
+            counts: vec![vec![Some(2), Some(1)], vec![Some(3), None]],
+            origins: vec![0, 1],
+            valuation: 1,
+            known_totals: vec![None, None],
+        };
+        let one = PaymentTriangle {
+            counts: vec![vec![Some(2), Some(1), Some(3), None, None]],
+            origins: vec![0],
+            valuation: 2,
+            known_totals: vec![None],
+        };
+        assert!(two.validate(2).is_ok() && one.validate(5).is_ok());
+        assert_ne!(two.data_seed(42), one.data_seed(42));
     }
 
     #[test]
@@ -1192,6 +1191,29 @@ mod tests {
             .collect()
     }
 
+    /// What the references below give moments of: the tail probability, the
+    /// open reserve, their product, and the missing events of the unknown totals
+    /// at each regular lag.
+    fn quantities(triangle: &PaymentTriangle, fit: &RunoffPosterior) -> Vec<Vec<Vec<f64>>> {
+        let tail = triangle.counts[0].len() - 1;
+        let missing = |d: &RunoffDraw, lag: usize| {
+            (0..triangle.counts.len())
+                .filter(|&i| triangle.known_totals[i].is_none())
+                .filter(|&i| triangle.counts[i][lag].is_none())
+                .map(|i| d.counts[i][lag])
+                .sum::<u64>() as f64
+        };
+        let mut all = vec![
+            quantity(fit, |d| d.lag_probabilities[tail]),
+            quantity(fit, |d| open_reserve(triangle, d)),
+            quantity(fit, |d| {
+                d.lag_probabilities[tail] * open_reserve(triangle, d)
+            }),
+        ];
+        all.extend((0..tail).map(|lag| quantity(fit, |d| missing(d, lag))));
+        all
+    }
+
     /// A reference mean and variance with their own standard errors, which
     /// are zero for quadrature.
     #[derive(Clone, Copy, Debug)]
@@ -1232,7 +1254,8 @@ mod tests {
     /// forward through the Gamma-Poisson and multinomial definitions, and keep
     /// the simulations whose observed cells match the data. It uses no formula
     /// for the posterior, so it also checks the integration over missing
-    /// counts and intensities that the sampler relies on.
+    /// counts and intensities that the sampler relies on. The payments of the
+    /// next three periods check that missing events land on the right dates.
     #[test]
     fn small_counts_match_simulations_that_reproduce_the_data() {
         let alpha = [1.2, 0.8, 0.9, 0.6];
@@ -1244,10 +1267,11 @@ mod tests {
             (&[2], Some(5)),
             (&[], None),
         ];
-        let simulate = |rng: &mut ChaCha8Rng| -> Option<[f64; 5]> {
+        let simulate = |rng: &mut ChaCha8Rng| -> Option<[f64; 11]> {
             let gammas = alpha.map(|a| Gamma::new(a, 1.0).unwrap().sample(rng));
             let p = gammas.map(|g| g / gammas.iter().sum::<f64>());
             let (mut reserve, mut tail, mut first_intensity) = (0.0, 0.0, f64::NAN);
+            let (mut missing, mut calendar) = ([0.0; 3], [0.0; 3]);
             for (prefix, total) in &cohorts {
                 let mut left = total.unwrap_or(0);
                 let mut mass = 1.0;
@@ -1274,12 +1298,19 @@ mod tests {
                     if lag >= prefix.len() && total.is_none() {
                         reserve += n as f64;
                     }
+                    if lag >= prefix.len() && lag < 3 {
+                        calendar[lag - prefix.len()] += n as f64;
+                        missing[lag] += if total.is_none() { n as f64 } else { 0.0 };
+                    }
                     tail += if lag == 3 { n as f64 } else { 0.0 };
                 }
             }
-            Some([p[3], reserve, tail, first_intensity, p[3] * reserve])
+            let mut all = [p[3], reserve, p[3] * reserve].to_vec();
+            all.extend(missing.iter().chain(&[tail, first_intensity]));
+            all.extend(calendar);
+            all.try_into().ok()
         };
-        let kept: Vec<[f64; 5]> = run_chains(64, 90, 0x5245_4A45_4354, |_, _, rng| {
+        let kept: Vec<[f64; 11]> = run_chains(64, 90, 0x5245_4A45_4354, |_, _, rng| {
             Ok::<Vec<_>, RunoffError>((0..800_000).filter_map(|_| simulate(rng)).collect())
         })
         .unwrap()
@@ -1292,25 +1323,30 @@ mod tests {
         cfg.seed += crate::exact_reference::seed_offset();
         let fit = fit_runoff(&triangle, &cfg).unwrap();
         let tail_count = |d: &RunoffDraw| d.counts.iter().map(|row| row[3]).sum::<u64>() as f64;
-        let draws = [
-            quantity(&fit, |d| d.lag_probabilities[3]),
-            quantity(&fit, |d| open_reserve(&triangle, d)),
-            quantity(&fit, tail_count),
-            quantity(&fit, |d| d.intensities[0].unwrap()),
-            quantity(&fit, |d| {
-                d.lag_probabilities[3] * open_reserve(&triangle, d)
-            }),
-        ];
-        for (k, name) in [
+        let mut draws = quantities(&triangle, &fit);
+        draws.push(quantity(&fit, tail_count));
+        draws.push(quantity(&fit, |d| d.intensities[0].unwrap()));
+        let calendar = fit.calendar_samples(3).unwrap();
+        draws.extend((0..3).map(|step| {
+            calendar
+                .iter()
+                .map(|chain| chain.iter().map(|payments| payments[step] as f64).collect())
+                .collect()
+        }));
+        let names = [
             "tail",
             "reserve",
+            "tail x reserve",
+            "missing at lag 0",
+            "missing at lag 1",
+            "missing at lag 2",
             "tail count",
             "intensity",
-            "tail x reserve",
-        ]
-        .iter()
-        .enumerate()
-        {
+            "payments in period 1",
+            "payments in period 2",
+            "payments in period 3",
+        ];
+        for (k, name) in names.iter().enumerate() {
             let values = kept.iter().map(|q| q[k]).collect::<Vec<_>>();
             let count = values.len() as f64;
             let (mean, variance) = mean_var(&values);
@@ -1332,81 +1368,138 @@ mod tests {
         }
     }
 
-    /// Posterior moments of the tail probability, the open reserve and their
-    /// product for two regular lags and an open tail, by sums over an even grid in
-    /// the log odds of `tail` and of `split = p0 / (p0 + p1)`, whose edges carry
-    /// no weight. `finer` widens both axes by half and narrows their spacing.
-    fn quadrature(triangle: &PaymentTriangle, cfg: &RunoffConfig, finer: bool) -> [Reference; 3] {
-        let logistic = |x: f64| (1.0 / (1.0 + (-x).exp()), 1.0 / (1.0 + x.exp()));
-        // The cohorts that observed both regular lags pin down `split`.
-        let both = triangle.counts.iter().filter(|row| row[1].is_some());
-        let events = |lag: usize| 0.5 + both.clone().filter_map(|row| row[lag]).sum::<u64>() as f64;
-        let (center, sd) = (
-            (events(0) / events(1)).ln(),
-            (1.0 / events(0) + 1.0 / events(1)).sqrt(),
-        );
-        let (wide, tails, splits) = if finer {
-            (1.5, 4_000, 200)
-        } else {
-            (1.0, 1_600, 80)
-        };
-        let mut nodes = Vec::with_capacity((tails + 1) * (splits + 1));
-        for i in 0..=tails {
-            let (tail, rest) = logistic(wide * (80.0 * i as f64 / tails as f64 - 60.0));
-            for j in 0..=splits {
-                let (split, other) =
-                    logistic(center + wide * sd * (24.0 * j as f64 / splits as f64 - 12.0));
-                let p = [rest * split, rest * other, tail];
-                let mut log_weight = (0..3).map(|l| cfg.alpha[l] * p[l].ln()).sum::<f64>();
-                let (mut mean, mut variance) = (0.0, 0.0);
-                for (row, total) in triangle.counts.iter().zip(&triangle.known_totals) {
-                    let (mut n, mut seen, mut unseen) = (0.0, 0.0, 0.0);
-                    for l in 0..3 {
-                        if let Some(x) = row[l] {
-                            n += x as f64;
-                            seen += p[l];
-                            log_weight += x as f64 * p[l].ln();
-                        } else {
-                            unseen += p[l];
-                        }
-                    }
-                    if let Some(total) = total {
-                        log_weight += (*total as f64 - n) * unseen.ln();
+    /// Posterior moments of `quantities` by sums over `points`, values of `p`
+    /// on an even grid whose edges carry no weight. Its axes are log odds that
+    /// split the lags in two, then each part in two, and so on, for which the
+    /// Jacobian is `prod_l p[l]`.
+    fn quadrature(
+        triangle: &PaymentTriangle,
+        cfg: &RunoffConfig,
+        points: impl Iterator<Item = Vec<f64>>,
+    ) -> Vec<Reference> {
+        let tail = cfg.alpha.len() - 1;
+        let mut largest = f64::NEG_INFINITY;
+        let mut total = 0.0;
+        let mut sums = vec![[0.0; 2]; 3 + tail];
+        let mut moments = sums.clone();
+        for p in points {
+            let mut log_weight = (0..=tail).map(|l| cfg.alpha[l] * p[l].ln()).sum::<f64>();
+            // The mean and variance of the reserve and of the missing events at
+            // each lag, given `p`.
+            let mut reserve = [0.0; 2];
+            moments[3..].fill([0.0; 2]);
+            for (row, total) in triangle.counts.iter().zip(&triangle.known_totals) {
+                let (mut n, mut seen, mut unseen) = (0.0, 0.0, 0.0);
+                for (p, x) in p.iter().zip(row) {
+                    if let Some(x) = x {
+                        n += *x as f64;
+                        seen += p;
+                        log_weight += *x as f64 * p.ln();
                     } else {
-                        // The intensity is Gamma(shape, rate) given p and the
-                        // observed cells, and the missing counts are Poisson.
-                        let (shape, rate) = (cfg.total_shape + n, cfg.total_rate + seen);
-                        log_weight -= shape * rate.ln();
-                        mean += shape / rate * unseen;
-                        variance += shape / rate * unseen * (1.0 + unseen / rate);
+                        unseen += p;
                     }
                 }
-                nodes.push((log_weight, tail, mean, variance));
+                if let Some(total) = total {
+                    log_weight += (*total as f64 - n) * unseen.ln();
+                    continue;
+                }
+                // The intensity is Gamma(shape, rate) given p and the observed
+                // cells, and the missing counts are Poisson.
+                let (shape, rate) = (cfg.total_shape + n, cfg.total_rate + seen);
+                log_weight -= shape * rate.ln();
+                let add = |to: &mut [f64; 2], p: f64| {
+                    to[0] += shape / rate * p;
+                    to[1] += shape / rate * p * (1.0 + p / rate);
+                };
+                add(&mut reserve, unseen);
+                for lag in (0..tail).filter(|&lag| row[lag].is_none()) {
+                    add(&mut moments[3 + lag], p[lag]);
+                }
+            }
+            for [mean, second] in &mut moments[3..] {
+                *second += *mean * *mean;
+            }
+            let (t, second) = (p[tail], reserve[1] + reserve[0] * reserve[0]);
+            moments[0] = [t, t * t];
+            moments[1] = [reserve[0], second];
+            moments[2] = [t * reserve[0], t * t * second];
+            // Weights are relative to the largest so far.
+            if log_weight > largest {
+                let shrink = (largest - log_weight).exp();
+                total *= shrink;
+                sums.iter_mut().flatten().for_each(|sum| *sum *= shrink);
+                largest = log_weight;
+            }
+            let weight = (log_weight - largest).exp();
+            total += weight;
+            for (sum, value) in sums.iter_mut().flatten().zip(moments.iter().flatten()) {
+                *sum += weight * value;
             }
         }
-        let largest = nodes.iter().fold(f64::NEG_INFINITY, |m, n| m.max(n.0));
-        let total: f64 = nodes.iter().map(|n| (n.0 - largest).exp()).sum();
-        let expect = |f: &dyn Fn(f64, f64, f64) -> f64| {
-            nodes
-                .iter()
-                .map(|&(w, t, m, v)| (w - largest).exp() * f(t, m, v))
-                .sum::<f64>()
-                / total
-        };
-        let reference = |first: f64, second: f64| Reference {
-            mean: first,
-            variance: second - first * first,
-            mean_error: 0.0,
-            variance_error: 0.0,
-        };
-        [
-            reference(expect(&|t, _, _| t), expect(&|t, _, _| t * t)),
-            reference(expect(&|_, m, _| m), expect(&|_, m, v| v + m * m)),
-            reference(
-                expect(&|t, m, _| t * m),
-                expect(&|t, m, v| t * t * (v + m * m)),
-            ),
-        ]
+        sums.iter()
+            .map(|[first, second]| Reference {
+                mean: first / total,
+                variance: second / total - (first / total).powi(2),
+                mean_error: 0.0,
+                variance_error: 0.0,
+            })
+            .collect()
+    }
+
+    /// Even steps of log odds: their center, how far they reach on either side,
+    /// and how many there are.
+    type Axis = (f64, f64, usize);
+
+    /// Twelve standard deviations on either side of the log odds of `a` events
+    /// against `b`.
+    fn odds_of_events(a: f64, b: f64, count: usize) -> Axis {
+        ((a / b).ln(), 12.0 * (1.0 / a + 1.0 / b).sqrt(), count)
+    }
+
+    /// The probability and its complement at each step, reaching `wide` times
+    /// as far in `finer` times as many steps.
+    fn log_odds(
+        (center, reach, count): Axis,
+        wide: f64,
+        finer: usize,
+    ) -> impl Iterator<Item = (f64, f64)> + Clone {
+        let count = count * finer;
+        (0..=count).map(move |i| {
+            let x = center + wide * reach * (2.0 * i as f64 / count as f64 - 1.0);
+            (1.0 / (1.0 + (-x).exp()), 1.0 / (1.0 + x.exp()))
+        })
+    }
+
+    /// `quadrature` on a grid that is checked against a finer one, reaching half
+    /// as far again.
+    fn checked_quadrature<I: Iterator<Item = Vec<f64>>>(
+        triangle: &PaymentTriangle,
+        cfg: &RunoffConfig,
+        points: impl Fn(f64, usize) -> I,
+    ) -> Vec<Reference> {
+        let coarse = quadrature(triangle, cfg, points(1.0, 1));
+        let fine = quadrature(triangle, cfg, points(1.5, 2));
+        for (coarse, fine) in coarse.iter().zip(fine) {
+            assert!((coarse.mean - fine.mean).abs() <= 1e-6 * fine.variance.sqrt());
+            assert!((coarse.variance - fine.variance).abs() <= 1e-6 * fine.variance);
+        }
+        coarse
+    }
+
+    /// Points for two regular lags and an open tail.
+    fn three_lag_points(
+        triangle: &PaymentTriangle,
+        wide: f64,
+        finer: usize,
+    ) -> impl Iterator<Item = Vec<f64>> {
+        // The cohorts that observed both regular lags pin down their split.
+        let both = triangle.counts.iter().filter(|row| row[1].is_some());
+        let events = |lag: usize| 0.5 + both.clone().filter_map(|row| row[lag]).sum::<u64>() as f64;
+        let splits = log_odds(odds_of_events(events(0), events(1), 80), wide, finer);
+        log_odds((-20.0, 40.0, 1_600), wide, finer).flat_map(move |(tail, rest)| {
+            let point = move |(split, other)| vec![rest * split, rest * other, tail];
+            splits.clone().map(point)
+        })
     }
 
     /// Two regular lags at about `scale` events a cohort, with 10% of events in
@@ -1447,21 +1540,11 @@ mod tests {
             let mut cfg = config(alpha.to_vec());
             (cfg.total_rate, cfg.chains) = (4.0 / scale, 4);
             cfg.seed += crate::exact_reference::seed_offset();
-            let exact = quadrature(&triangle, &cfg, false);
-            for (coarse, fine) in exact.iter().zip(quadrature(&triangle, &cfg, true)) {
-                let sd = fine.variance.sqrt();
-                assert!((coarse.mean - fine.mean).abs() < 1e-6 * sd);
-                assert!((coarse.variance - fine.variance).abs() < 1e-6 * fine.variance);
-            }
+            let points = |wide, finer| three_lag_points(&triangle, wide, finer);
+            let exact = checked_quadrature(&triangle, &cfg, points);
             let fit = fit_runoff(&triangle, &cfg).unwrap();
-            let draws = [
-                quantity(&fit, |d| d.lag_probabilities[2]),
-                quantity(&fit, |d| open_reserve(&triangle, d)),
-                quantity(&fit, |d| {
-                    d.lag_probabilities[2] * open_reserve(&triangle, d)
-                }),
-            ];
-            let worst = |exact: &[Reference; 3]| {
+            let draws = quantities(&triangle, &fit);
+            let worst = |exact: &[Reference]| {
                 draws
                     .iter()
                     .zip(exact)
@@ -1476,7 +1559,81 @@ mod tests {
             // The comparison must be able to fail: the same draws are not a
             // sample of the posterior under a prior shape of 5 instead of 4.
             cfg.total_shape += 1.0;
-            assert!(worst(&quadrature(&triangle, &cfg, false)) > 2.0 * ERROR_LIMIT);
+            let other = quadrature(&triangle, &cfg, points(1.0, 1));
+            assert!(worst(&other) > 2.0 * ERROR_LIMIT);
+        }
+    }
+
+    /// Steps that move two blocks and leave the lags before them alone. In the
+    /// first triangle the first cohort fixes the first lag's probability and the
+    /// last ties the next two together, so the step that moves those two against
+    /// the tail does most of the work: without it, the ESS of the reserve is
+    /// below the 400 that `standardized_errors` requires. In the second, a known
+    /// total and an unknown one have data that end inside the later block.
+    #[test]
+    fn steps_that_keep_the_first_lags_fixed_match_quadrature() {
+        let lopsided: &[(&[u64], _)] = &[
+            (&[1000], Some(1_000_000_000)),
+            (&[0, 0], Some(665)),
+            (&[], None),
+            (&[1, 1000, 200_000], None),
+        ];
+        let ordinary: &[(&[u64], _)] = &[
+            (&[6], Some(20)),
+            (&[4, 3], None),
+            (&[3, 2, 4], Some(15)),
+            (&[5, 3, 2], None),
+            (&[], None),
+        ];
+        // The axes are the log odds of the first lag against the rest, the tail
+        // against the other two, and the second lag against the third.
+        for (cohorts, rate, [first, tail, second]) in [
+            (
+                lopsided,
+                0.000002,
+                [
+                    odds_of_events(1000.5, 1e9, 40),
+                    (-10.0, 30.0, 400),
+                    odds_of_events(1000.5, 200_000.5, 40),
+                ],
+            ),
+            (
+                ordinary,
+                0.1,
+                [
+                    odds_of_events(19.0, 30.0, 40),
+                    odds_of_events(7.0, 16.0, 40),
+                    odds_of_events(9.0, 7.0, 40),
+                ],
+            ),
+        ] {
+            let triangle = prefix_triangle(4, cohorts);
+            let mut cfg = config(vec![1.0; 4]);
+            (cfg.total_shape, cfg.total_rate, cfg.chains) = (2.0, rate, 4);
+            cfg.seed += crate::exact_reference::seed_offset();
+            assert!(CollapsedLags::new(&triangle, &cfg)
+                .transfers
+                .contains(&[1, 3, 4]));
+            let points = |wide: f64, finer: usize| {
+                let later = log_odds(tail, wide, finer).flat_map(move |tail| {
+                    log_odds(second, wide, finer).map(move |second| (tail, second))
+                });
+                log_odds(first, wide, finer).flat_map(move |(first, others)| {
+                    later.clone().map(move |((tail, rest), (second, third))| {
+                        let rest = others * rest;
+                        vec![first, rest * second, rest * third, others * tail]
+                    })
+                })
+            };
+            let exact = checked_quadrature(&triangle, &cfg, points);
+            let fit = fit_runoff(&triangle, &cfg).unwrap();
+            for (k, (chains, exact)) in quantities(&triangle, &fit).iter().zip(exact).enumerate() {
+                let errors = standardized_errors(chains, exact);
+                assert!(
+                    errors.iter().all(|e| *e < ERROR_LIMIT),
+                    "rate {rate}, quantity {k}: {errors:?} standard errors from {exact:?}"
+                );
+            }
         }
     }
 
@@ -1493,9 +1650,10 @@ mod tests {
         assert!(poor.is_empty(), "{case}: R-hat and bulk ESS {poor:?}");
     }
 
-    /// Mixing must not depend on the number of events or lags. The cases with a
-    /// known total need moves the others do not: it fixes the probabilities of
-    /// the lags it has observed while the later ones and the tail stay free.
+    /// Expected ultimates of 5 to 1,000,000 events and up to 24 categories. The
+    /// cases with a known total need moves the others do not: it fixes the
+    /// probabilities of the lags it has observed while the later ones and the
+    /// tail stay free.
     #[test]
     fn lag_probabilities_mix_at_large_counts_and_many_lags() {
         for (categories, scale, alpha, known) in [
@@ -1536,8 +1694,10 @@ mod tests {
         // whose later lags have to be rescaled together. Which depth that is
         // depends on the other cohorts: the second of two known totals with
         // nearly the same rest, the last of twelve equal ones, many small
-        // unknown totals, those and a cohort that ties one more lag to them, or
-        // several depths, each held less firmly than the one before.
+        // unknown totals, those and a cohort that ties one more lag to them,
+        // several depths, each held less firmly than the one before, the first
+        // of two known totals though the second has events left too, or the
+        // first of a cohort at every depth.
         let ones = [[1; 12].as_slice(), &[4000, 3000]].concat();
         let two = |first| {
             vec![
@@ -1562,6 +1722,14 @@ mod tests {
             .collect::<Vec<_>>();
         let late = [[5; 15].as_slice(), &[1000; 3]].concat();
         several.push((&late, None));
+        let empty = vec![
+            (&[1000][..], Some(1_000_000_000)),
+            (&[0, 0], Some(665)),
+            (&[1, 1000, 200_000], None),
+        ];
+        let fifties = [[0].as_slice(), &[50; 22]].concat();
+        let mut every = (2..24).map(|m| (&fifties[..m], None)).collect::<Vec<_>>();
+        every.push((&[1000], Some(1_000_000_000)));
         for (name, categories, alpha, rate, cohorts) in [
             ("known total 995,000", 5, 1.0, 0.002, two(995_000)),
             ("known total 995,001", 5, 1.0, 0.002, two(995_001)),
@@ -1569,6 +1737,8 @@ mod tests {
             ("many unknown totals", 4, 1.0, 0.00004, many),
             ("tied third lag", 7, 1.0, 0.00004, tied),
             ("several depths", 20, 0.1, 0.00004, several),
+            ("known total without events", 4, 1.0, 0.000004, empty),
+            ("a cohort at every depth", 24, 1.0, 0.000004, every),
         ] {
             let mut cfg = config(vec![alpha; categories]);
             (cfg.total_rate, cfg.chains) = (rate, 4);

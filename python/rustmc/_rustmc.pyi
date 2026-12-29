@@ -52,6 +52,7 @@ _WarningCode = Literal[
     "ess_bulk",
     "ess_tail",
     "diagnostics_unavailable",
+    "single_chain",
     "divergences",
     "e_bfmi",
     "tree_depth_saturation",
@@ -1655,6 +1656,8 @@ class ReconciledForecast:
     def hierarchy(self) -> Hierarchy: ...
     @property
     def method(self) -> str: ...
+    @property
+    def uncertainty_kind(self) -> str | None: ...
     @property
     def shrinkage_intensity(self) -> float | None: ...
     @property

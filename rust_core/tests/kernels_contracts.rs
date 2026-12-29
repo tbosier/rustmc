@@ -479,6 +479,53 @@ fn per_kernel_telemetry_is_attributed() {
     assert_eq!(fit.diagnostics().accept_rates, fit.accept_rates());
 }
 
+/// Two blocks can diverge in one sweep. Per draw, that is one divergence.
+#[test]
+fn a_sweep_in_which_two_blocks_diverge_is_one_divergent_draw() {
+    /// A standard normal cut off at 0.3 in both coordinates.
+    struct Cut;
+    impl LogDensity for Cut {
+        fn dimension(&self) -> usize {
+            2
+        }
+        fn log_density_gradient(&self, q: &[f64], g: &mut [f64]) -> Result<f64, String> {
+            (g[0], g[1]) = (-q[0], -q[1]);
+            if q.iter().any(|x| x.abs() > 0.3) {
+                return Ok(f64::NEG_INFINITY);
+            }
+            Ok(-0.5 * (q[0] * q[0] + q[1] * q[1]))
+        }
+    }
+    let fit = CompoundSampler::new(&Cut)
+        .block([0], Nuts::new().step_size(2.0).target_accept(0.6))
+        .block([1], Nuts::new().step_size(2.0).target_accept(0.6))
+        .sample(&config(5, 1), Some(vec![vec![0.0, 0.0]; 3]))
+        .unwrap();
+    let diverged = |chain: usize| {
+        let blocks = (
+            &fit.kernels[0].transitions[chain],
+            &fit.kernels[1].transitions[chain],
+        );
+        let sweeps = blocks.0.iter().zip(blocks.1).filter(|(a, _)| !a.is_warmup);
+        let either = sweeps.clone().filter(|(a, b)| a.divergent || b.divergent);
+        let both = sweeps.filter(|(a, b)| a.divergent && b.divergent);
+        (either.count(), both.count())
+    };
+    let sweeps: Vec<usize> = (0..3).map(|chain| diverged(chain).0).collect();
+    let both: usize = (0..3).map(|chain| diverged(chain).1).sum();
+    assert!(both > 0);
+    let total: usize = sweeps.iter().sum();
+    assert_eq!(fit.total_divergences(), total + both);
+
+    let converted = fit.to_sample_result();
+    assert_eq!(converted.divergences, sweeps);
+    assert_eq!(converted.transition_diagnostics().total_divergences, total);
+    let line = format!("WARNING: {total} of 900 draw transitions diverged");
+    for table in [fit.diagnostics().to_table(), converted.summary()] {
+        assert!(table.contains(&line), "{table}");
+    }
+}
+
 /// The compound result's warnings carry each Hamiltonian block's checks,
 /// divergences included, and report E-BFMI as unavailable for a block that
 /// shares the target, since the other blocks move its energy.
@@ -552,6 +599,30 @@ fn warnings_report_block_divergences_and_shared_e_bfmi() {
         .unwrap()
         .to_sample_result();
     assert!(gradient_free.transitions.iter().all(Vec::is_empty));
+
+    // Fits with one chain say so, with and without a Hamiltonian block.
+    let target = Normals::new();
+    let one_chain = CompoundConfig {
+        num_chains: 1,
+        ..config(5, 1)
+    };
+    for fit in [
+        CompoundSampler::new(&target)
+            .block(0..3, Slice::new())
+            .sample(&one_chain, None),
+        CompoundSampler::new(&target)
+            .block(0..2, Slice::new())
+            .block([2], Nuts::new())
+            .sample(&one_chain, None),
+    ] {
+        let warnings = fit.unwrap().warnings();
+        let records: Vec<_> = warnings
+            .iter()
+            .filter(|w| w.code == WarningCode::SingleChain)
+            .collect();
+        assert_eq!(records.len(), 1, "{warnings:#?}");
+        assert_eq!(records[0].status, WarningStatus::Unavailable);
+    }
 
     // A single block over the whole target keeps its E-BFMI.
     let whole = CompoundSampler::new(&Normals::new())

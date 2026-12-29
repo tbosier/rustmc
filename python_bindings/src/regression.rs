@@ -74,6 +74,7 @@ pub(crate) fn fit(
     })?;
     let config = config(prior.inner.clone()).map_err(inference_error)?;
     let design = real_matrix(exog, "exog")?;
+    let columns = training_columns(exog, &design, "exog")?;
     let posterior = py
         .allow_threads(|| core::fit_regression(&observations, &design, &config))
         .map_err(inference_error)?;
@@ -82,6 +83,7 @@ pub(crate) fn fit(
         PyBayesianRegressionFit {
             posterior: Arc::new(posterior),
             observations: observations.into(),
+            columns,
         },
     )?
     .into_any())
@@ -92,6 +94,9 @@ pub(crate) fn fit(
 pub(crate) struct PyBayesianRegressionFit {
     pub(crate) posterior: Arc<RegressionPosterior>,
     pub(crate) observations: Arc<[f64]>,
+    /// The names of the training design's columns, which a future design with
+    /// names must have too.
+    pub(crate) columns: Columns,
 }
 impl ForecastFit for PyBayesianRegressionFit {
     fn fit_seed(&self) -> u64 {
@@ -214,6 +219,7 @@ impl PyBayesianRegressionFit {
             InferenceError::new_err("future exog is required for regression forecasts")
         })?;
         let design = real_matrix(exog, "exog")?;
+        match_columns(self.columns.as_deref(), exog, "exog")?;
         if design.len() != steps {
             return Err(InferenceError::new_err(
                 "future exog row count must equal steps",

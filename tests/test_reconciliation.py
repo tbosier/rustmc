@@ -335,6 +335,7 @@ def test_hierarchical_forecast_adapter_builds_the_tree_and_is_already_coherent(r
                     group_names=["west", "east"], chains=2, draws=40, warmup=40, seed=3)
     forecast = fit.forecast(4, seed=5)
     result = rmc.reconcile(forecast, method="ols")
+    assert result.uncertainty_kind == forecast.uncertainty_kind
     assert result.node_names == ["total", "east", "west", "east/p", "west/q", "east/r"]
     samples = result.observation_samples
     np.testing.assert_allclose(samples[:, :, 0, :], forecast.total_observation_samples, rtol=1e-12)
@@ -372,6 +373,37 @@ def test_batch_forecast_adapter_places_cells_by_id(rmc):
     np.testing.assert_allclose(
         result.node_samples("total"),
         forecast["a"].observation_samples + forecast["b"].observation_samples, rtol=1e-15)
+    assert result.uncertainty_kind == forecast["a"].uncertainty_kind
+
+
+def test_reconciling_keeps_what_kind_of_draws_they_were(rmc, tmp_path):
+    hierarchy = rmc.Hierarchy.from_labels([("a",), ("b",)])
+    model = rmc.BayesianDynamicPoisson()
+    prior = rmc.ForecastDraws.from_result(
+        model.prior_predictive(2, groups=3, draws=8), series=hierarchy.node_names)
+    fit = model.fit(np.ones((3, 4)), chains=1, draws=8, warmup=4)
+    posterior = rmc.ForecastDraws.from_result(fit.forecast(2), series=hierarchy.node_names)
+    for forecast, kind in ((prior, "prior"), (posterior, "posterior")):
+        result = rmc.reconcile(forecast, hierarchy, method="ols")
+        assert result.uncertainty_kind == f"parameter_integrated_{kind}_predictive_conditional_on_fixed_scales"
+        wrapped = rmc.ForecastDraws.from_result(result)
+        assert wrapped.metadata == {"source": "ReconciledForecast", "uncertainty_kind": result.uncertainty_kind}
+        wrapped.save(tmp_path / f"{kind}.npz")
+        assert rmc.ForecastDraws.load(tmp_path / f"{kind}.npz").metadata == wrapped.metadata
+        again = rmc.reconcile(wrapped, hierarchy, method="bottom_up")
+        assert again.uncertainty_kind == result.uncertainty_kind
+
+
+def test_unlabeled_draws_reconcile_without_a_kind(rmc, hierarchy):
+    draws = base_draws(hierarchy.node_count)
+    # A mixture drops the label, here of prior draws.
+    prior = rmc.ForecastDraws(draws, metadata={"uncertainty_kind": "parameter_integrated_prior_predictive"})
+    mixture = rmc.ScenarioForecast({"base": prior}, {"base": 1.0}).mixture(draws=8)
+    for unlabeled in (draws, dict(zip(NODES, np.moveaxis(draws, 2, 0))), rmc.ForecastDraws(draws), mixture,
+                      rmc.ForecastDraws(draws, metadata={"uncertainty_kind": 3})):
+        result = rmc.reconcile(unlabeled, hierarchy, method="ols")
+        assert result.uncertainty_kind is None
+        assert rmc.ForecastDraws.from_result(result).metadata["uncertainty_kind"] is None
 
 
 @pytest.mark.parametrize(
