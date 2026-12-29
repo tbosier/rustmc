@@ -319,7 +319,8 @@ versioning while the public API is stabilized.
   follow the rule for lists when given as a `deque`, a `UserList` or another type
   registered as a `collections.abc.Sequence`: `True`/`False`, masked entries and integers
   that float64 would round raise. Before, they were converted. So were the elements of a
-  `range` or a `memoryview` inside a list that also holds floats.
+  `range`, a `memoryview`, a DataFrame or a Series inside a list that also holds floats:
+  a boolean DataFrame beside a float one in a dynamic GLM's `exog` now raises.
 
 ### Breaking changes
 

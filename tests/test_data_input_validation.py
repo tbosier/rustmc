@@ -89,6 +89,29 @@ def test_inexact_or_non_numeric_data_is_refused_naming_the_key(value, message):
         compiled.bind({"x": value, "y": Y})
 
 
+class ArrayLike:
+    """Converts to an array but is neither one nor a sequence, as a DataFrame."""
+
+    def __init__(self, values):
+        self.values = np.asarray(values)
+
+    def __array__(self, dtype=None, copy=None):
+        return np.array(self.values, dtype=dtype)
+
+
+@pytest.mark.parametrize("values, message", [([True, False], "bool"), ([2**53 + 1, 0], "2**53")])
+@pytest.mark.parametrize("kind", ["stand-in", "pandas"])
+def test_a_data_frame_or_series_inside_a_list_is_held_to_the_rule(kind, values, message):
+    # Beside a float one, NumPy converts it before its type can be checked.
+    row = ArrayLike if kind == "stand-in" else pytest.importorskip("pandas").Series
+    frame = ArrayLike if kind == "stand-in" else pytest.importorskip("pandas").DataFrame
+    with pytest.raises(ValueError, match=rf"'X'.*{re.escape(message)}"):
+        compiled_matrix().bind({"X": [row(values), row([0.5, 1.0]), row([1.0, 2.0])], "y": Y})
+    panel = [frame([[v] for v in values]), frame([[0.5], [1.0]])]
+    with pytest.raises(ValueError, match=rf"exog.*{re.escape(message)}"):
+        rustmc.BayesianHierarchicalDynamicRegression().fit([[1.0, 2.0]] * 2, exog=panel, chains=1, draws=10, warmup=10)
+
+
 def test_rows_of_ranges_and_memoryviews_bind_as_numbers():
     rows = [range(1, 3), memoryview(np.array([3.0, 4.0])), [5, 6.0]]
     compiled = compiled_matrix()
