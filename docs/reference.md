@@ -643,10 +643,10 @@ model does not read, a misspelled one included.
 Data values must be 1-D or 2-D arrays (or lists) of real numbers. Integer arrays are
 accepted when every value is exactly representable as a float64. Scalars, arrays
 with more than two dimensions, boolean, string, bytes, object or complex arrays,
-`True`/`False` inside a list, masked arrays with a masked entry, and long doubles or
-integers that float64 would round are rejected with an error naming the key rather
-than converted. Convert an object column with `.astype(float)`; mark a missing value
-with `NaN` where the model allows one.
+`True`/`False` inside a list or another sequence, masked arrays with a masked entry, and
+long doubles or integers that float64 would round are rejected with an error naming the
+key rather than converted. Convert an object column with `.astype(float)`; mark a missing
+value with `NaN` where the model allows one.
 
 The builder also has `data(name, dim=None)`, `potential(name, expression)` for a bare
 log-density term (the expression must be scalar), and `deterministic(name, expression)`
