@@ -3,7 +3,10 @@
 use numpy::{PyArrayDyn, PyArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyTuple};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyMemoryView, PyRange, PySequence,
+    PyString,
+};
 use rustmc_core::data::{DataInputs, MatrixBinding};
 use rustmc_core::model::MuExpr;
 use std::collections::HashMap;
@@ -74,8 +77,8 @@ fn numeric_payload(key: &str, value: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, V
 ///
 /// This is the one conversion behind model data dictionaries and every
 /// forecasting array argument. It accepts float and integer NumPy arrays of
-/// any width, memory order or strides, and (nested) lists and tuples of
-/// numbers, but only when float64 holds every value exactly:
+/// any width, memory order or strides, and (nested) lists, tuples and other
+/// sequences of numbers, but only when float64 holds every value exactly:
 ///
 /// - integers of magnitude at most 2**53, and larger ones only when they are
 ///   representable (such as 2**60); Python integers beyond the 64-bit range,
@@ -106,7 +109,7 @@ pub(crate) fn real_numbers(
              missing values are allowed"
         )));
     }
-    if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
+    if holds_elements(value) {
         refuse_inexact_elements(&numpy, value, subject)?;
     }
     let array = numpy.call_method1("asarray", (value,)).map_err(|error| {
@@ -162,6 +165,18 @@ pub(crate) fn real_numbers(
 /// the walk on a list that contains itself.
 const MAX_NESTING: usize = 64;
 
+/// Whether NumPy reads `value` element by element, as it does a list, a tuple
+/// or a deque. Text is one value to NumPy, and the elements of the other types
+/// left out here are plain numbers.
+fn holds_elements(value: &Bound<'_, PyAny>) -> bool {
+    value.downcast::<PySequence>().is_ok()
+        && !(value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyBytes>()
+            || value.is_instance_of::<PyByteArray>()
+            || value.is_instance_of::<PyMemoryView>()
+            || value.is_instance_of::<PyRange>())
+}
+
 /// Refuse list elements that `numpy.asarray` would silently turn into other
 /// numbers: booleans (read as 0 and 1), integers that float64 would round
 /// when the list also holds floats, and arrays or NumPy scalars inside the
@@ -188,9 +203,7 @@ fn refuse_inexact_elements(
             if item.is_instance_of::<PyFloat>() {
                 continue;
             }
-            if item.is_instance_of::<PyList>() || item.is_instance_of::<PyTuple>() {
-                pending.push((item, depth + 1));
-            } else if item.is_instance_of::<PyBool>() {
+            if item.is_instance_of::<PyBool>() {
                 return Err(PyValueError::new_err(format!(
                     "{subject} must hold real numbers (float or integer); got bool values \
                      ({item} in a list)"
@@ -211,6 +224,8 @@ fn refuse_inexact_elements(
                 }
             } else if item.is_instance(&ndarray)? || item.is_instance(&generic)? {
                 real_numbers(&item, subject)?;
+            } else if holds_elements(&item) {
+                pending.push((item, depth + 1));
             }
         }
     }

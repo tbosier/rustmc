@@ -32,6 +32,9 @@ pub(super) fn validate_parameter_count(
     Ok(())
 }
 
+/// One made-up value for each data key without bound data, to compile a model's
+/// structure. A key can be a response, a predictor and an index at once, and its
+/// value has to be valid as each: 0 is, except as a log-normal response.
 pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)> {
     validate_parameter_count(spec, &HashMap::new())?;
     let mut one_d = spec.bound_data_1d.clone();
@@ -82,10 +85,17 @@ pub fn template_data_for_spec(spec: &ModelSpec) -> ModelResult<(Data1d, Data2d)>
         Ok(())
     }
     for likelihood in &spec.likelihoods {
+        if matches!(likelihood.family, LikelihoodFamily::LogNormal) {
+            one_d
+                .entry(likelihood.observed_key.clone())
+                .or_insert_with(|| vec![1.0]);
+        }
+    }
+    for likelihood in &spec.likelihoods {
         visit(&likelihood.mu_expr, &mut one_d, &mut two_d, &vector_sizes)?;
         one_d
             .entry(likelihood.observed_key.clone())
-            .or_insert_with(|| vec![1.0]);
+            .or_insert_with(|| vec![0.0]);
     }
     for (_, expr) in spec.potentials.iter().chain(&spec.deterministics) {
         visit(expr, &mut one_d, &mut two_d, &vector_sizes)?;

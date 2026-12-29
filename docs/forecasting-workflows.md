@@ -277,7 +277,8 @@ argument defaults to `"raise"`, so one failing fold aborts the run unless
 
 ## Named predictors, scenarios, and updates
 
-`NamedDesign(array, ("price", "holiday"))` records feature identity and order. Wrap a
+`NamedDesign(array, ("price", "holiday"))` records feature identity and order. Given a
+DataFrame instead of an array, it raises if the column names are not the features. Wrap a
 model in `ForecastSession(model, y, exog=named_design, fit_kwargs=...)`; subsequent
 forecast/update designs must have exactly those names in the same order. A pandas or
 polars DataFrame works as a `NamedDesign` whose features are its columns, except that
