@@ -60,6 +60,20 @@ def assert_messages_state_thresholds(warnings):
         assert any(p in warning["message"] for p in phrasings), warning
 
 
+def assert_summary_prints_the_failures(fit):
+    """`summary()` ends with one line per code that `warnings()` reports as a
+    failure: the record furthest past its threshold, and how many there are."""
+    failed = [w for w in fit.warnings() if w["status"] == "fail"]
+    expected = set()
+    for code in codes(failed):
+        records = [w for w in failed if w["code"] == code]
+        worst = max(records, key=lambda w: abs((w["value"] or 0.0) - w["threshold"]))
+        count = f" (worst of {len(records)} {code} warnings)" if len(records) > 1 else ""
+        expected.add(f"WARNING: {worst['message']}{count}")
+    printed = [line for line in fit.summary().splitlines() if line.startswith("WARNING")]
+    assert len(printed) == len(expected) and set(printed) == expected
+
+
 def assert_hamiltonian_checks_unavailable_once(warnings):
     for code in HAMILTONIAN_ONLY:
         records = [w for w in warnings if w["code"] == code]
@@ -148,6 +162,63 @@ def test_independent_normals_raise_nothing(seed):
     del z
     fit = m.compile().sample({}, seed=seed, show_progress=False)
     assert fit.warnings() == []
+
+
+def test_summary_prints_every_failed_check_of_a_graph_fit():
+    compiled = centred_eight_schools()
+    clean = compiled.sample(INFORMATIVE, seed=1, show_progress=False)
+    assert "WARNING" not in clean.summary()
+
+    # Nothing but the tree depth is wrong with this fit.
+    shallow = compiled.sample(INFORMATIVE, seed=1, max_tree_depth=3, show_progress=False)
+    assert codes(shallow.warnings()) == {"tree_depth_saturation"}
+    assert_summary_prints_the_failures(shallow)
+
+    funnel = compiled.sample(FUNNEL, seed=1, show_progress=False)
+    assert {"divergences", "e_bfmi", "r_hat"} <= codes(funnel.warnings())
+    assert_summary_prints_the_failures(funnel)
+
+    batch = compiled.sample_batch([FUNNEL], ids=["funnel"], seed=11, show_progress=False, **SHIPPED)
+    assert "e_bfmi" in codes(batch.get("funnel").warnings())
+    assert_summary_prints_the_failures(batch.get("funnel"))
+
+
+def test_summary_prints_every_failed_check_of_a_forecasting_fit():
+    prior = rustmc.InverseGammaPrior(3.0, 0.4)
+    ig = rustmc.VarianceParameter.inverse_gamma(3.0, 0.4)
+    schedule = dict(chains=2, draws=50, warmup=50, seed=1)
+    y = series(1)
+    level = rustmc.StructuralComponent.level("level", rustmc.VarianceParameter.fixed(0.1), 0.0, 4.0)
+    seasonal = rustmc.BayesianSeasonalLocalLevel(
+        period=4, level_variance_prior=prior, seasonal_variance_prior=prior,
+        observation_variance_prior=prior,
+    )
+    fits = {
+        "local level": local_level().fit(y, **schedule),
+        "trend": local_linear_trend().fit(y, **schedule),
+        "trend with exog": local_linear_trend().fit(y, **schedule, **exog_options()),
+        "seasonal": seasonal.fit(y, **schedule),
+        "structural": structural(trend_component(ig, ig)).fit(y, **schedule),
+        "structural, fixed level variance": structural(level).fit(y, **schedule),
+        "autoregression": rustmc.BayesianAutoRegression(
+            1, rustmc.NormalInverseGammaPrior([0.0, 0.0], np.eye(2), 3.0, 1.0)
+        ).fit(y, chains=2, draws=50, seed=1),
+        "dynamic GLM": rustmc.BayesianDynamicPoisson(process_sd=0.0, shared_process_sd=0.0).fit(
+            [[0.0, 1.0, 2.0, 1.0, 3.0, 2.0]], chains=2, warmup=50, draws=100
+        ),
+        "runoff": rustmc.DirichletMultinomialRunoff([2, 3], total_shape=4, total_rate=0.2).fit(
+            np.array([[3.0, 1.0], [2.0, np.nan]]), [0, 1], 1, draws=400, chains=2, seed=3
+        ),
+        "hierarchical": rustmc.BayesianHierarchicalMean(
+            prior, prior, prior, population_mean_prior=0.0, population_variance_prior=4.0
+        ).fit([y[:5], y[5:9], y[9:20]], [0, 0, 1], **schedule),
+    }
+    for fit in fits.values():
+        assert_summary_prints_the_failures(fit)
+    assert "(worst of 3 ess_bulk warnings)" in fits["local level"].summary()
+    # Quantities the model holds constant have no R-hat, which is no failure.
+    for label in ["structural, fixed level variance", "dynamic GLM", "runoff"]:
+        assert "unavailable" in constant_records(fits[label]).values(), label
 
 
 def test_batch_flagged_returns_exactly_the_injected_bad_cells():

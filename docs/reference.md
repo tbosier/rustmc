@@ -1095,7 +1095,7 @@ than absolute batch throughput.
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `summary()` | `str` | Formatted diagnostics table |
+| `summary()` | `str` | Formatted diagnostics table, ending with the checks `warnings()` reports as failed |
 | `mean()` | `dict[str, float]` | Posterior mean per parameter |
 | `std()` | `dict[str, float]` | Posterior std per parameter |
 | `get_samples()` | `dict[str, np.ndarray]` | Flattened samples across chains |
@@ -1177,6 +1177,11 @@ returns one dict per check the fit failed or could not make, with keys `code`,
 E-BFMI only), `value` (`None` when there is none), `threshold`, and a one-line
 `message` that states the threshold. A check that passes adds nothing, so an empty
 list means every check ran and passed.
+
+`summary()` ends with a `WARNING:` line for each code that has a `"fail"` record. The
+line is that record's message; when a code has several, it is the one furthest past the
+threshold, followed by how many there are. `summary()` does not print `"unavailable"`
+records, so read `warnings()` to see which checks were not made.
 
 | Code | Status `"fail"` when | Where the threshold comes from |
 |------|----------------------|--------------------------------|

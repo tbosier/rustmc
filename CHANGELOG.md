@@ -165,6 +165,16 @@ versioning while the public API is stabilized.
   Models with a shared walk and about 1,500 or more periods (fewer with many groups)
   still use the old steps; "Inference, missingness, and numerical behavior" in
   `docs/dynamic-glm.md` has the other cases.
+- `summary()` now prints every check that `warnings()` reports as failed. It had its own
+  shorter list, so a fit whose only failure was tree-depth saturation, a low E-BFMI or a
+  known limitation of its sampler printed no warning. There is one `WARNING:` line per
+  code, with the message `warnings()` gives and, when several records share the code, the
+  worst of them and their number. The old wording (`Some R-hat values > 1.01`) is gone.
+  A `StructuralFit` saved by an earlier version that carries `known_limitation` ends with
+  that warning. A quantity the model holds constant, such as a fixed variance, no longer
+  prints an R-hat warning. In Rust,
+  `SampleResult::summary()` and `DiagnosticsReport::to_table_with_warnings()` are new;
+  `to_table()` still prints only the checks its report can make.
 
 ### Breaking changes
 

@@ -311,6 +311,48 @@ pub(crate) fn parameter_warnings(
     }
 }
 
+/// The record of a fit with `divergences` diverged transitions among `draws`.
+pub(super) fn divergence_warning(divergences: usize, draws: usize) -> Option<FitWarning> {
+    (divergences > 0).then(|| {
+        FitWarning::new(
+            WarningCode::Divergences,
+            WarningStatus::Fail,
+            divergences as f64,
+            COUNT_THRESHOLD,
+        )
+        .message(format!(
+            "{divergences} of {draws} draw transitions diverged, above the threshold of \
+             {COUNT_THRESHOLD}; the sampler could not follow the posterior's curvature, so the \
+             draws may be biased"
+        ))
+    })
+}
+
+/// The end of a summary table: a line for each code that failed, with the
+/// message of its record furthest past the threshold and, when there are
+/// more, how many.
+pub(super) fn failure_lines(warnings: &[FitWarning]) -> Vec<String> {
+    let past = |warning: &FitWarning| (warning.value - warning.threshold).abs();
+    WarningCode::ALL
+        .into_iter()
+        .filter_map(|code| {
+            let failed = warnings
+                .iter()
+                .filter(|w| w.code == code && w.status == WarningStatus::Fail);
+            let count = failed.clone().count();
+            let worst = failed.reduce(|a, b| if past(b) > past(a) { b } else { a })?;
+            Some(match count {
+                1 => format!("WARNING: {}", worst.message),
+                _ => format!(
+                    "WARNING: {} (worst of {count} {} warnings)",
+                    worst.message,
+                    code.as_str()
+                ),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn hamiltonian_warnings(
     transitions: &TransitionDiagnosticsReport,
     warnings: &mut Vec<FitWarning>,
@@ -319,18 +361,7 @@ pub(crate) fn hamiltonian_warnings(
     use WarningStatus::*;
     let draws = transitions.total_draw_transitions;
 
-    let divergences = transitions.total_divergences;
-    if divergences > 0 {
-        warnings.push(
-            FitWarning::new(Divergences, Fail, divergences as f64, COUNT_THRESHOLD).message(
-                format!(
-                    "{divergences} of {draws} draw transitions diverged, above the threshold \
-                     of {COUNT_THRESHOLD}; the sampler could not follow the posterior's \
-                     curvature, so the draws may be biased"
-                ),
-            ),
-        );
-    }
+    warnings.extend(divergence_warning(transitions.total_divergences, draws));
 
     for chain in &transitions.chains {
         let index = chain.chain_index;

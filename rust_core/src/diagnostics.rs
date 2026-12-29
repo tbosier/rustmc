@@ -244,13 +244,39 @@ fn count_cell(value: f64) -> String {
 }
 
 impl DiagnosticsReport {
-    /// Render the diagnostics as a formatted table string.
+    /// Render the diagnostics as a formatted table string, ending with the
+    /// failed checks this report can make: R-hat, ESS and divergences. It has
+    /// no energies, tree depths or known limitations; a fit's own `warnings()`
+    /// covers those, and [`Self::to_table_with_warnings`] prints them.
     pub fn to_table(&self) -> String {
         self.to_table_with_sampler(None)
     }
 
-    /// Supply sampler-specific metadata instead of Hamiltonian telemetry.
+    /// [`Self::to_table`] with sampler-specific metadata instead of
+    /// Hamiltonian telemetry.
     pub fn to_table_with_sampler(&self, sampler: Option<&str>) -> String {
+        let hamiltonian = sampler.is_none();
+        let mut warnings = Vec::new();
+        for parameter in &self.params {
+            warnings::parameter_warnings(
+                self.num_draws,
+                parameter,
+                hamiltonian,
+                false,
+                &mut warnings,
+            );
+        }
+        if hamiltonian {
+            let draws = self.num_chains * self.num_draws;
+            warnings.extend(warnings::divergence_warning(self.divergences, draws));
+        }
+        self.to_table_with_warnings(sampler, &warnings)
+    }
+
+    /// The table of a fit whose checks are `warnings`, as [`fit_warnings`]
+    /// returns them. It ends with one line for each code that failed. Checks
+    /// that could not be made are not printed.
+    pub fn to_table_with_warnings(&self, sampler: Option<&str>, warnings: &[FitWarning]) -> String {
         let mut lines = Vec::new();
         lines.push(format!(
             "{} chains × {} draws per chain",
@@ -312,32 +338,7 @@ impl DiagnosticsReport {
             ));
         }
 
-        let any_bad_rhat = self
-            .params
-            .iter()
-            .any(|p| p.r_hat > 1.01 || !p.r_hat.is_finite());
-        let any_low_ess = self
-            .params
-            .iter()
-            .any(|p| p.ess_bulk < 400.0 || p.ess_tail < 400.0);
-
-        if any_bad_rhat {
-            lines.push(
-                "WARNING: Some R-hat values > 1.01; chains may not have converged.".to_string(),
-            );
-        }
-        if any_low_ess {
-            lines.push(
-                "WARNING: Some ESS values < 400; consider increasing draws or tuning.".to_string(),
-            );
-        }
-        if sampler.is_none() && self.divergences > 0 {
-            lines.push(format!(
-                "WARNING: {} divergent transitions; results may be unreliable.",
-                self.divergences
-            ));
-        }
-
+        lines.extend(warnings::failure_lines(warnings));
         lines.join("\n")
     }
 }
@@ -1840,7 +1841,11 @@ mod tests {
             divergences: 0,
         };
 
-        assert!(report.to_table().contains("R-hat values > 1.01"));
+        let table = report.to_table();
+        assert!(table.ends_with(
+            "\nWARNING: R-hat of 'theta' is 1.0200, above the 1.01 threshold; \
+             the chains do not agree"
+        ));
     }
 
     #[test]
