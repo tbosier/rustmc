@@ -178,6 +178,7 @@ impl PathfinderConfig {
                 lbfgs::MIN_STEP
             ));
         }
+        crate::sampler::check_thread_count(self.num_threads)?;
         crate::sampler::check_request_size(
             "pathfinder draws",
             &[self.num_paths, self.num_draws],
