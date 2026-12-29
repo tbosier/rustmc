@@ -842,7 +842,7 @@ Notes:
   not fit at twice its size is stretched to the terminal buffer, so no window after
   the first is shorter than 25 draws. Below 41 warmup iterations only the step size
   adapts.
-- `threads=0` uses Rayon defaults.
+- `threads=0` uses Rayon defaults. No call that takes `threads` accepts more than 4,096.
 - `max_tree_depth` applies to NUTS.
 - `num_leapfrog_steps` applies to HMC.
 - `step_size=0.0` means auto-tune.
@@ -1106,7 +1106,7 @@ than absolute batch throughput.
 | `accept_rates()` | `list[float]` | Per-chain accept rates |
 | `step_sizes()` | `list[float]` | Per-chain adapted step sizes |
 | `divergences()` | `list[int]` | Per-chain divergence counts |
-| `posterior_predictive(n_samples=None, seed=42, data=None, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Posterior predictive samples shaped `(n_samples, n_obs)` per likelihood. `data` substitutes new predictors; `expected=True` returns conditional means instead of sampled draws |
+| `posterior_predictive(n_samples=None, seed=42, data=None, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Posterior predictive samples shaped `(rows, n_obs)` per likelihood, one row per posterior draw used: every draw by default, or `n_samples` of them chosen without replacement. A request for more than `chains * draws` returns one row per draw. `data` substitutes new predictors; `expected=True` returns conditional means instead of sampled draws |
 | `predict(data=None, seed=42, expected=False, sizes=None)` | `dict[str, np.ndarray]` | Predictive draws on `(chain, draw, obs)` axes. [Custom models](custom-models.md) explains what sets the length of `obs` |
 | `deterministics(data=None, sizes=None)` | `dict[str, np.ndarray]` | Draws of each declared `deterministic()`, on `(chain, draw)` or `(chain, draw, obs)` axes |
 | `log_likelihood()` | `dict[str, np.ndarray]` | Pointwise log-likelihood shaped `(chain, draw, obs)` per likelihood |
@@ -1122,7 +1122,7 @@ draw `(c, d)`. `ppc_samples` thins the draw axis rather than a flattened pool: t
 written onto the predictive group's `draw` coordinate, so
 `idata.posterior.sel(draw=idata.posterior_predictive.draw)` recovers the parameter draws
 that produced each predictive draw. `fit.posterior_predictive()` is unaffected and still
-returns `(n_samples, n_obs)`.
+returns a flat `(rows, n_obs)`.
 
 ## `rmc.sample_prior_predictive()`
 
