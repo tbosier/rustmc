@@ -168,6 +168,12 @@ def test_the_schedule_limit_is_over_all_chains(sampler):
     assert "safety limit" in refusal(SCHEDULED[sampler].format("chains=5, warmup=5_000_000"))
 
 
+@pytest.mark.parametrize("sampler", [name for name in SCHEDULED if name != "runoff"])
+def test_the_schedule_limit_multiplies_draws_by_thinning(sampler):
+    # 40 million iterations; adding `thin` to the draws would make it 44,000.
+    assert "safety limit" in refusal(SCHEDULED[sampler].format("chains=4, draws=1000, thin=10_000"))
+
+
 RUNOFF_KNOWN = ("fit(r.DirichletMultinomialRunoff([1.0, 1.0]), np.array([[1.0, np.nan]]), [0], 0, [3], {})")
 ALL_ZERO = "fit(r.BayesianHurdleLogNormal(ig, ig), [0.0, np.nan, 0.0], {})"
 

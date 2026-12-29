@@ -218,7 +218,6 @@ versioning while the public API is stabilized.
   `WarningCode` has a new variant `SingleChain`, so an exhaustive `match` on it needs
   another arm. A failed R-hat of such a fit now says that the two halves of the chain do
   not agree, where it spoke of "the chains".
-  another arm.
 - Three calls that took the Python interpreter down now raise.
   `BayesianSeasonalLocalLevel` and `LinearGaussianStateSpace.seasonal_local_level`
   allocated a zero for each step of `period` before checking it, so a period of `10**13`
