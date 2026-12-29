@@ -31,10 +31,10 @@ versioning while the public API is stabilized.
   `tests/test_shared_seeds.py` their forecasts correlated at 0.50 to 0.9998 in nine
   forecasting models, and predictions from separate graph models at 0.97. **Any total,
   difference or probability computed across separately fitted series was affected**: in
-  those ten cases a total's interval was too wide and a difference's too narrow. Forecasts
-  of one series on its own were not affected, nor were cells of `fit_batch` with different
-  IDs, which already had their own seeds. A fit's stream is now keyed to its observations
-  too, and a forecast's or prediction's to the posterior it is made from. This covers
+  those ten cases a total's standard deviation was too large and a difference's too
+  small. Forecasts of one series on its own were not affected, nor were cells of
+  `fit_batch` with different IDs, which already had their own seeds. A fit's stream is now
+  keyed to its observations too, and a forecast's or prediction's to the posterior it is made from. This covers
   every forecasting model, `DirichletMultinomialRunoff`, `FitResult.predict()`,
   `posterior_predictive()`, `to_arviz(include_ppc=True)`, `sample_batch` predictions and
   `naive_forecast()`. Consequences:
@@ -89,10 +89,6 @@ versioning while the public API is stabilized.
   exact rational arithmetic at levels up to 1e11. A forecast is still a sum of terms as
   large as the series, so it carries rounding of that size. The model is the same, but
   seeded draws change.
-  series, without an error. It now fits the series minus its median, with the prior
-  mapped to match, by orthogonal rotations. That agrees with exact rational arithmetic
-  at levels up to 1e11. The posterior is the same, but seeded draws
-  change.
 - `DirichletMultinomialRunoff` fits with an unknown ultimate no longer stop mixing as
   counts grow. The old sampler alternated between drawing the missing counts and drawing
   the lag probabilities. Its steps shrank as counts grew, so with more than a few dozen
