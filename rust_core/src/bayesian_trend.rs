@@ -26,15 +26,23 @@
 //! Independent chains execute on the active Rayon pool (or its global pool),
 //! while indexed collection preserves deterministic chain ordering.
 
-use crate::diagnostics::{fit_warnings, DiagnosticsReport, FitWarning, SamplerTelemetry};
+use crate::diagnostics::{
+    fit_warnings, DiagnosticsReport, FitWarning, InitialStateCheck, SamplerTelemetry,
+};
 use crate::forecast_common::{
     check_forecast_size, invalid_config, numerical, overdispersed_positive, path_means,
     path_quantiles, require_finite_observations, run_gibbs_chains, simulate_draws,
     slice_sample_positive, split_paths, standard_normal, validate_positive_variance,
-    BayesianForecastError, ForecastQuantile, GibbsSchedule, InverseGammaPrior,
+    BayesianForecastError, DrawValues, ForecastQuantile, GibbsSchedule, InverseGammaPrior,
     TREND_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN, TREND_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
 use crate::forecast_diagnostics::parameter_diagnostics;
+use crate::prior_conflict::{
+    check_initial_state, check_seed, conflict_warning, widened_covariance, Drawn, Precisions,
+    StateLabel, Sweeps,
+};
+use crate::seeding::data_seed;
+use crate::state_space::LinearGaussianStateSpace;
 use rand_chacha::ChaCha8Rng;
 
 const SYMMETRY_TOLERANCE: f64 = 1e-10;
@@ -91,10 +99,34 @@ pub struct LocalLinearTrendPosteriorDraw {
     pub terminal_slope: f64,
 }
 
+impl DrawValues for LocalLinearTrendPosteriorDraw {
+    fn values(&self) -> Vec<f64> {
+        vec![
+            self.level_variance,
+            self.slope_variance,
+            self.observation_variance,
+            self.terminal_level,
+            self.terminal_slope,
+        ]
+    }
+}
+
 /// Joint posterior draws indexed as `[chain][draw]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalLinearTrendPosterior {
     pub chains: Vec<Vec<LocalLinearTrendPosteriorDraw>>,
+    /// How far the data put the initial state from its prior, which
+    /// [`Self::warnings`] reads; `None` if that could not be computed.
+    pub initial_state: Option<InitialStateCheck>,
+}
+
+/// The initial state's coordinates and the arguments that set their priors.
+pub(crate) fn trend_label(state: usize) -> StateLabel {
+    if state == 0 {
+        StateLabel::new("initial level", "initial_level", "initial_level_variance")
+    } else {
+        StateLabel::new("initial slope", "initial_slope", "initial_slope_variance")
+    }
 }
 
 impl LocalLinearTrendPosterior {
@@ -133,13 +165,19 @@ impl LocalLinearTrendPosterior {
     /// in every setting of `benchmarks/state_variance_mixing.py`, so it
     /// carries no `known_limitation` record.
     pub fn warnings(&self) -> Vec<FitWarning> {
-        fit_warnings(
+        let mut warnings = fit_warnings(
             &self.diagnostics(),
             SamplerTelemetry::NonHamiltonian {
                 sampler: SAMPLER_NAME,
                 constant: &[],
             },
-        )
+        );
+        warnings.extend(conflict_warning(
+            self.initial_state.as_ref(),
+            "first observation",
+            trend_label,
+        ));
+        warnings
     }
 
     /// Pair every posterior draw with one coherent future state/observation path.
@@ -269,6 +307,51 @@ pub fn fit_bayesian_local_linear_trend(
     observations: &[f64],
     config: &BayesianLocalLinearTrendConfig,
 ) -> Result<LocalLinearTrendPosterior, BayesianForecastError> {
+    let chains = sample_chains(observations, config)?;
+    Ok(LocalLinearTrendPosterior {
+        chains,
+        initial_state: check_prior(observations, config),
+    })
+}
+
+/// Compare the initial level and slope the data imply with their prior.
+fn check_prior(y: &[f64], config: &BayesianLocalLinearTrendConfig) -> Option<InitialStateCheck> {
+    let model = LinearGaussianStateSpace::new(
+        2,
+        vec![1.0, 1.0, 0.0, 1.0],
+        vec![1.0, 0.0],
+        vec![1.0, 0.0, 0.0, 1.0],
+        1.0,
+        config.initial_mean.to_vec(),
+        config.initial_covariance.to_vec(),
+    )
+    .ok()?;
+    let widened = widened_covariance(y, &model, 2);
+    let refit = |sweeps: Sweeps| {
+        let widened = BayesianLocalLinearTrendConfig {
+            initial_covariance: widened.as_slice().try_into().ok()?,
+            num_chains: 1,
+            num_warmup: sweeps.warmup,
+            num_draws: sweeps.draws,
+            thinning: 1,
+            seed: check_seed(config.seed),
+            ..config.clone()
+        };
+        let draws = sample_chains(y, &widened).ok()?.pop()?.into_iter();
+        let drawn = draws.map(|draw| Drawn {
+            variances: vec![draw.level_variance, draw.slope_variance],
+            noise: draw.observation_variance,
+            precisions: Precisions::One,
+        });
+        Some(drawn.collect())
+    };
+    check_initial_state(y, &model, &widened, &[0, 1], 2, refit)
+}
+
+fn sample_chains(
+    observations: &[f64],
+    config: &BayesianLocalLinearTrendConfig,
+) -> Result<Vec<Vec<LocalLinearTrendPosteriorDraw>>, BayesianForecastError> {
     let schedule = config.validate()?;
     require_finite_observations(observations, 3, "local-linear-trend")?;
     // Five values per draw. The filter keeps only its current moments, so a
@@ -279,9 +362,9 @@ pub fn fit_bayesian_local_linear_trend(
         config.slope_variance_prior,
         config.observation_variance_prior,
     ];
-    let chains = run_gibbs_chains(
+    run_gibbs_chains(
         &schedule,
-        config.seed,
+        data_seed(config.seed, observations.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
             Ok::<_, BayesianForecastError>(
@@ -326,8 +409,7 @@ pub fn fit_bayesian_local_linear_trend(
                 terminal_slope,
             }))
         },
-    )?;
-    Ok(LocalLinearTrendPosterior { chains })
+    )
 }
 
 /// Log density of the observations given the level, slope and observation

@@ -749,3 +749,115 @@ fn binomial_draws_with_many_trials_and_a_small_mean() {
         |j| binomial_lpmf::<f64>(&[j as f64, n as f64], &[q]),
     );
 }
+
+/// Draws whose uniform is above nearly all of the mass. rand_distr's inversion
+/// never returned here, because its masses add up to 1 - 5e-8. The exact quantile
+/// at 1 - 2^-26 is 14; at 1 - 2^-53, the largest uniform, it is 22 but rests on
+/// rounding. At `n = 1000` it is above all of the masses for some of these `p`,
+/// and the draw needs a second uniform, here 1/2.
+#[test]
+fn a_binomial_draw_ends_whatever_the_uniform() {
+    let draw = |n, p, bits: u64| {
+        let mut uniforms = rand::rngs::mock::StepRng::new(bits, 1 << 63);
+        Binomial::sample(n, p, &mut uniforms).unwrap()
+    };
+    let (n, p, high) = (1_000_000_000, 2e-9, u64::MAX << 38);
+    assert_eq!((draw(n, p, high), n - draw(n, 1.0 - p, high)), (14, 14));
+    assert!(draw(n, p, u64::MAX) < 30);
+    for i in 1..100 {
+        assert!(draw(1000, f64::from(i) * 1e-4, u64::MAX) < 60);
+    }
+
+    // A certain outcome leaves the generator, and so later draws, alone.
+    let mut rng = ChaCha8Rng::seed_from_u64(1);
+    assert_eq!(Binomial::sample(8, 0.0, &mut rng), Ok(0));
+    assert_eq!(Binomial::sample(8, 1.0, &mut rng), Ok(8));
+    assert_eq!(rng, ChaCha8Rng::seed_from_u64(1));
+}
+
+/// Odd counts come up half the time however large the count, also where `n p`
+/// has no bits left for a fraction or, above 2^53, for every whole number.
+#[test]
+fn large_binomial_draws_are_odd_half_the_time() {
+    for n in [1u64 << 40, 1 << 52, (1 << 53) - 1, u64::MAX] {
+        for p in [0.5, 0.3, 0.7] {
+            let mut rng = ChaCha8Rng::seed_from_u64(80);
+            let (mean, sd) = (n as f64 * p, (n as f64 * p * (1.0 - p)).sqrt());
+            let (mut odd, mut sum, mut squares) = ([0.0; 2], 0.0, 0.0);
+            for _ in 0..100_000 {
+                let x = Binomial::sample(n, p, &mut rng).unwrap();
+                let z = (x as f64 - mean) / sd;
+                odd[usize::from(z > 0.0)] += (x % 2) as f64;
+                sum += z;
+                squares += z * z;
+            }
+            // Five standard errors each: 25,000 odd counts on either side.
+            for count in odd {
+                assert!((count - 25_000.0).abs() < 700.0, "n {n}, p {p}: {odd:?}");
+            }
+            assert!(sum.abs() < 1_600.0, "n {n}, p {p}: {sum}");
+            assert!((squares - 1e5).abs() < 2_300.0, "n {n}, p {p}: {squares}");
+        }
+    }
+}
+
+/// Every outcome against its exact probability by chi-square, on both sides of
+/// a mean of 10, where the method changes, and up to the largest counts a runoff
+/// fit takes. rand_distr gave no successes twice their probability above a mean
+/// of 10, and was off by more than sampling error from about 1e14 trials.
+#[test]
+fn binomial_draws_match_every_probability() {
+    const DRAWS: usize = 2_000_000;
+    for (case, (n, mean)) in [
+        (20u64, 5.0),
+        (20, 9.9),
+        (20, 10.0),
+        (1_000_000, 9.9),
+        (1_000_000, 10.1),
+        (100, 40.0),
+        (1_000_000_000, 40.0),
+        (9_000_000_000_000_000, 9.9),
+        (9_000_000_000_000_000, 1000.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = mean / n as f64;
+        for flip in [false, true] {
+            // Next to 1, `1 - p` rounds, and `p` with it.
+            let (asked, p) = if flip {
+                (1.0 - p, 1.0 - (1.0 - p))
+            } else {
+                (p, p)
+            };
+            let mut rng = ChaCha8Rng::seed_from_u64(60 + 2 * case as u64 + u64::from(flip));
+            let mut counts = [0.0; 1300];
+            for _ in 0..DRAWS {
+                let x = Binomial::sample(n, asked, &mut rng).unwrap();
+                counts[if flip { n - x } else { x }.min(1299) as usize] += 1.0;
+            }
+            // Outcomes expected fewer than 20 times are pooled.
+            let (mut chi_square, mut cells) = (0.0, -1.0);
+            let (mut rare, mut rare_expected) = (0.0, 0.0);
+            for (k, count) in counts.into_iter().enumerate() {
+                let mass = binomial_lpmf::<f64>(&[k as f64, n as f64], &[p]).exp();
+                let expected = DRAWS as f64 * mass;
+                if expected < 20.0 {
+                    rare += count;
+                    rare_expected += expected;
+                } else {
+                    chi_square += (count - expected).powi(2) / expected;
+                    cells += 1.0;
+                }
+            }
+            chi_square += (rare - rare_expected).powi(2) / rare_expected;
+            cells += 1.0;
+            let z = (chi_square - cells) / f64::sqrt(2.0 * cells);
+            println!("n {n}, mean {mean}, flip {flip}: chi-square {chi_square:.1} on {cells}");
+            assert!(
+                z < 6.0,
+                "n {n}, mean {mean}, flip {flip}: {chi_square} on {cells}"
+            );
+        }
+    }
+}

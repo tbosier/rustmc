@@ -1,18 +1,29 @@
-//! Joint Gaussian regression and structural-state Gibbs/FFBS inference.
+//! Joint Gaussian regression and structural-state inference.
 //!
 //! Proper Gaussian coefficient priors are independent of variance priors.
-//! Coefficients are static latent states with exactly zero innovation variance;
+//! Coefficients are static latent states with exactly zero innovation variance.
+//! Each variance is updated by one slice step with every state and coefficient
+//! integrated out (see `marginal_filter`), and a retained draw adds the
+//! coefficients and the terminal state from their joint filtered distribution;
 //! every forecast path retains one joint coefficient/state/variance draw.
 use crate::forecast_common::{
     check_forecast_size, overdispersed_positive, require_finite_observations, run_gibbs_chains,
-    simulate_draws, split_paths, standard_normal, GibbsSchedule, InverseGammaPrior,
+    simulate_draws, split_paths, standard_normal, DrawValues, GibbsSchedule, InverseGammaPrior,
     REGRESSION_FIT_SEED_DOMAIN as FIT_SEED_DOMAIN,
     REGRESSION_FORECAST_SEED_DOMAIN as FORECAST_SEED_DOMAIN,
 };
+use crate::marginal_filter::{slice_sweep, state_stream, MarginalFilter, VariancePrior};
+use crate::prior_conflict::{
+    check_initial_state, check_seed, conflict_warning, widened_covariance, Drawn,
+    InitialStateCheck, Precisions, StateLabel, Sweeps,
+};
+use crate::seeding::data_seed;
 use crate::state_space::{LinearGaussianStateSpace, StateSpaceError};
 
 /// How fit warnings name this model's sampler.
-const SAMPLER_NAME: &str = "joint conjugate Gibbs/FFBS";
+/// The sampler every fit reports in its warnings and `sampler_stats`.
+pub const SAMPLER_NAME: &str =
+    "Gibbs over variances with states and coefficients integrated out (slice steps)";
 
 #[derive(Clone, Debug)]
 pub struct GaussianCoefficientPrior {
@@ -139,10 +150,7 @@ impl RegressionConfig {
 
     /// Whether the structural model is the local-linear-trend template that
     /// `from_trend` builds: two states with transition `[[1, 1], [0, 1]]`
-    /// and a sampled innovation variance on each. This sampler draws the
-    /// states by FFBS and then each variance given them, so its level and
-    /// slope variances mix slowly; the local-linear-trend sampler without
-    /// `exog` integrates the states out instead.
+    /// and a sampled innovation variance on each.
     pub fn is_local_linear_trend(&self) -> bool {
         !self.seasonal
             && self.structural_model.dimension() == 2
@@ -167,10 +175,26 @@ pub struct RegressionDraw {
     pub terminal_state: Vec<f64>,
 }
 
+impl DrawValues for RegressionDraw {
+    fn values(&self) -> Vec<f64> {
+        [
+            &self.variances[..],
+            &[self.observation_variance],
+            &self.coefficients,
+            &self.terminal_state,
+        ]
+        .concat()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RegressionPosterior {
     pub config: RegressionConfig,
     pub chains: Vec<Vec<RegressionDraw>>,
+    /// How far the data put the initial state and the coefficients from their
+    /// prior, which [`Self::warnings`] reads; `None` if that could not be
+    /// computed.
+    pub initial_state: Option<InitialStateCheck>,
 }
 
 pub use crate::forecast_common::Paths;
@@ -192,10 +216,67 @@ pub fn fit_regression(
     design: &[Vec<f64>],
     config: &RegressionConfig,
 ) -> Result<RegressionPosterior, StateSpaceError> {
+    let mut posterior = sample_posterior(y, design, config)?;
+    posterior.initial_state = check_prior(y, design, config);
+    Ok(posterior)
+}
+
+/// Compare the initial state and the coefficients the data imply with their
+/// prior.
+fn check_prior(
+    y: &[f64],
+    design: &[Vec<f64>],
+    config: &RegressionConfig,
+) -> Option<InitialStateCheck> {
+    let coefficients = &config.coefficient_prior;
+    let model = config
+        .structural_model
+        .with_static_regression(design, &coefficients.mean, &coefficients.covariance)
+        .ok()?;
+    let (d, n) = (config.structural_model.dimension(), model.dimension());
+    let widened = widened_covariance(y, &model, n);
+    let block = |range: std::ops::Range<usize>| -> Vec<f64> {
+        let rows = range.clone();
+        rows.flat_map(|i| widened[i * n + range.start..i * n + range.end].to_vec())
+            .collect()
+    };
+    let refit = |sweeps: Sweeps| {
+        let widened = RegressionConfig {
+            structural_model: config
+                .structural_model
+                .clone()
+                .with_initial_covariance(block(0..d)),
+            coefficient_prior: GaussianCoefficientPrior {
+                mean: coefficients.mean.clone(),
+                covariance: block(d..n),
+            },
+            num_chains: 1,
+            num_warmup: sweeps.warmup,
+            num_draws: sweeps.draws,
+            thinning: 1,
+            seed: check_seed(config.seed),
+            ..config.clone()
+        };
+        let draws = sample_posterior(y, design, &widened).ok()?.chains.pop()?;
+        let drawn = draws.into_iter().map(|draw| Drawn {
+            variances: draw.variances,
+            noise: draw.observation_variance,
+            precisions: Precisions::One,
+        });
+        Some(drawn.collect())
+    };
+    check_initial_state(y, &model, &widened, &config.innovation_indices, n, refit)
+}
+
+/// Fit without the check of the initial state.
+fn sample_posterior(
+    y: &[f64],
+    design: &[Vec<f64>],
+    config: &RegressionConfig,
+) -> Result<RegressionPosterior, StateSpaceError> {
     // No infinite observations, and one finite observation per inferred
     // variance, the observation variance included.
-    let observed =
-        require_finite_observations(y, config.innovation_indices.len() + 1, "regression")?;
+    require_finite_observations(y, config.innovation_indices.len() + 1, "regression")?;
     if design.len() != y.len() {
         return Err(invalid(
             "exog must have one row per observation, including missing observations",
@@ -225,7 +306,7 @@ pub fn fit_regression(
             || (0..d)
                 .any(|j| j != i && config.structural_model.process_covariance()[i * d + j] != 0.0)
         {
-            return Err(invalid("inferred innovation indices must be unique and uncorrelated with all other innovations for inverse-gamma conjugacy"));
+            return Err(invalid("inferred innovation indices must be unique and uncorrelated with all other innovations"));
         }
     }
     for (prior, name) in config
@@ -243,84 +324,65 @@ pub fn fit_regression(
     schedule.check_fit_size(
         "regression fit",
         &[augmented.saturating_add(config.variance_priors.len() + 1)],
-        &[y.len() + 1, augmented, augmented, 3],
+        // The observation rows, and the filter's square roots and buffers.
+        &[
+            y.len().saturating_add(augmented.saturating_mul(4)),
+            augmented,
+        ],
     )?;
     let template = config.structural_model.with_static_regression(
         design,
         &config.coefficient_prior.mean,
         &config.coefficient_prior.covariance,
     )?;
+    let filter = MarginalFilter::new(&template, &config.innovation_indices)?;
+    // The innovation variances, then the observation variance.
+    let priors: Vec<InverseGammaPrior> = config
+        .variance_priors
+        .iter()
+        .copied()
+        .chain(std::iter::once(config.observation_variance_prior))
+        .collect();
+    let slice_priors: Vec<Option<VariancePrior>> =
+        priors.iter().map(|&prior| Some(prior.into())).collect();
+    let inferred = config.innovation_indices.len();
     let chains = run_gibbs_chains(
         &schedule,
-        config.seed,
+        data_seed(config.seed, y.iter().copied()),
         FIT_SEED_DOMAIN,
         |rng| {
-            let variances: Vec<f64> = config
-                .variance_priors
+            let variances: Vec<f64> = priors
                 .iter()
                 .map(|prior| overdispersed_positive(prior.mode(), rng))
                 .collect();
-            let observation_variance =
-                overdispersed_positive(config.observation_variance_prior.mode(), rng);
-            Ok::<_, StateSpaceError>((template.clone(), variances, observation_variance))
+            Ok::<_, StateSpaceError>((filter.clone(), variances))
         },
-        |(model, variances, observation_variance), rng, retain| {
-            model.set_variances(&config.innovation_indices, variances, *observation_variance);
-            let states = model.sample_states_ffbs(y, rng)?;
-            for (variance, (&index, &prior)) in variances.iter_mut().zip(
-                config
-                    .innovation_indices
-                    .iter()
-                    .zip(&config.variance_priors),
-            ) {
-                let ss = states
-                    .windows(2)
-                    .map(|pair| {
-                        let predicted: f64 = config.structural_model.transition()
-                            [index * d..(index + 1) * d]
-                            .iter()
-                            .zip(&pair[0][..d])
-                            .map(|(a, b)| a * b)
-                            .sum();
-                        (pair[1][index] - predicted).powi(2)
-                    })
-                    .sum();
-                *variance = prior.conditional_draw(y.len(), ss, rng)?;
+        |(filter, variances), rng, retain| {
+            // Coefficients are static states, so they are integrated out with
+            // the rest.
+            let mut log_likelihood = |variances: &[f64]| {
+                filter.log_likelihood(y, &variances[..inferred], variances[inferred], None)
+            };
+            slice_sweep(variances, &slice_priors, &mut log_likelihood, rng)?;
+            let mut state_rng = state_stream(rng);
+            if !retain {
+                return Ok(None);
             }
-            let ss = y
-                .iter()
-                .zip(design)
-                .zip(&states[1..])
-                .filter(|((y, _), _)| y.is_finite())
-                .map(|((&y, x), state)| {
-                    let structural: f64 = config
-                        .structural_model
-                        .observation()
-                        .iter()
-                        .zip(state)
-                        .map(|(a, b)| a * b)
-                        .sum();
-                    let regression: f64 = x.iter().zip(&state[d..]).map(|(a, b)| a * b).sum();
-                    (y - structural - regression).powi(2)
-                })
-                .sum();
-            *observation_variance = config
-                .observation_variance_prior
-                .conditional_draw(observed, ss, rng)?;
-            Ok(retain.then(|| {
-                let state = states.last().expect("validated nonempty data");
-                RegressionDraw {
-                    variances: variances.clone(),
-                    observation_variance: *observation_variance,
-                    coefficients: state[d..].to_vec(),
-                    terminal_state: state[..d].to_vec(),
-                }
+            // Leaves the filter at its terminal distribution.
+            log_likelihood(variances);
+            let state = filter.sample_terminal(&mut state_rng)?;
+            Ok(Some(RegressionDraw {
+                variances: variances[..inferred].to_vec(),
+                observation_variance: variances[inferred],
+                coefficients: state[d..].to_vec(),
+                terminal_state: state[..d].to_vec(),
             }))
         },
     )?;
     Ok(RegressionPosterior {
         config: config.clone(),
         chains,
+        initial_state: None,
     })
 }
 
@@ -355,12 +417,8 @@ impl RegressionPosterior {
     }
 
     /// Every failed or unavailable check of this fit (see
-    /// [`crate::diagnostics::fit_warnings`]), followed by a
-    /// `known_limitation` record when the structural model is the local
-    /// linear trend or the seasonal local level, whose state variances this
-    /// sampler mixes slowly.
+    /// [`crate::diagnostics::fit_warnings`]).
     pub fn warnings(&self) -> Vec<crate::diagnostics::FitWarning> {
-        use crate::diagnostics::warnings::slow_state_variance_mixing;
         // A terminal state that no innovation or initial variance can reach
         // (a zero transition row with no innovation pins it to 0) is
         // deterministic, so it is declared constant. Every other state has
@@ -381,23 +439,30 @@ impl RegressionPosterior {
                 constant: &constant,
             },
         );
-        // Ranges measured by benchmarks/state_variance_mixing.py, which
-        // samples both state variances; a config that fixes them has nothing
-        // to mix.
-        if self.config.is_local_linear_trend() {
-            warnings.push(slow_state_variance_mixing(
-                "the level and slope variances of a local linear trend fitted with exog",
-                1.057,
-                2.621,
-            ));
-        } else if self.config.seasonal && self.config.samples_first_two_variances() {
-            warnings.push(slow_state_variance_mixing(
-                "the level and seasonal variances of a seasonal local level fitted with exog",
-                1.012,
-                1.423,
-            ));
-        }
+        warnings.extend(conflict_warning(
+            self.initial_state.as_ref(),
+            "first observation",
+            |state| self.state_label(state),
+        ));
         warnings
+    }
+
+    /// The coordinate's name and the arguments that set its prior: those of
+    /// the model the configuration came from, or for any other structural
+    /// model the entries of its initial moments.
+    fn state_label(&self, state: usize) -> StateLabel {
+        let d = self.config.structural_model.dimension();
+        if state >= d {
+            StateLabel::coefficient(state - d)
+        } else if self.config.seasonal {
+            crate::bayesian_seasonal::seasonal_label(d, state)
+        } else if self.config.is_local_linear_trend() {
+            crate::bayesian_trend::trend_label(state)
+        } else if d == 1 && self.config.structural_model.transition()[0] == 1.0 {
+            StateLabel::new("initial level", "initial_mean", "initial_variance")
+        } else {
+            StateLabel::entry("", state)
+        }
     }
 
     pub fn forecast(
@@ -669,10 +734,9 @@ mod tests {
             // Mean 0.6, six times the observation variance the recovery test
             // simulates, and 1.4% of its mass inside that test's acceptance
             // window: the fit cannot meet the window by echoing this prior back.
-            // The cost of moving it there is small and one-directional - the
-            // conjugate update adds `scale / (shape + n / 2 - 1)`, so raising
-            // the scale from 0.4 to 1.2 pushes the posterior mean up by about
-            // 0.006 at that test's 250 rows, an eighth of its window. See
+            // Moving it there costs little: given the residuals, a scale of 1.2
+            // instead of 0.4 raises the variance's mean by about 0.006 at that
+            // test's 250 rows, an eighth of its window. See
             // `seeded_recovery_and_pool_independence`.
             observation_variance_prior: InverseGammaPrior {
                 shape: 3.0,
@@ -691,7 +755,7 @@ mod tests {
         }
     }
     #[test]
-    fn deterministic_states_and_fixed_variances_raise_no_false_failure() {
+    fn a_deterministic_state_raises_no_false_failure() {
         use crate::diagnostics::{WarningCode, WarningStatus};
         let y: Vec<f64> = (0..30).map(|t| (t as f64 * 0.3).sin()).collect();
         let x: Vec<Vec<f64>> = (0..30).map(|t| vec![t as f64 / 30.0]).collect();
@@ -721,52 +785,166 @@ mod tests {
         zero.variance_names.clear();
         let posterior = fit_regression(&y, &x, &zero).unwrap();
         assert_eq!(fails(&posterior, WarningCode::DiagnosticsUnavailable), 0);
+    }
 
-        // A seasonal local level whose state variances are fixed samples none,
-        // so it has none to mix slowly.
-        let prior = InverseGammaPrior {
-            shape: 3.0,
-            scale: 0.4,
+    /// Which variances are sampled, and in which order the configuration lists
+    /// them, is the caller's choice.
+    #[test]
+    fn variances_are_sampled_as_listed_and_the_rest_stay_fixed() {
+        let y: Vec<f64> = (0..60)
+            .map(|t| (t % 4) as f64 + (t as f64 * 0.3).sin())
+            .collect();
+        let x: Vec<Vec<f64>> = (0..60).map(|t| vec![(t as f64 * 0.37).cos()]).collect();
+        let mut sampled = config();
+        sampled.structural_model = LinearGaussianStateSpace::seasonal_local_level(
+            4,
+            0.1,
+            0.1,
+            1.0,
+            0.0,
+            vec![0.0; 4],
+            4.0,
+            4.0,
+        )
+        .unwrap();
+        let prior = |scale| InverseGammaPrior { shape: 4.0, scale };
+        sampled.innovation_indices = vec![0, 1];
+        sampled.variance_priors = vec![prior(0.6), prior(0.03)];
+        sampled.variance_names = vec!["level_variance".into(), "seasonal_variance".into()];
+        sampled.num_draws = 4000;
+        let mean = |posterior: &RegressionPosterior, index: usize| {
+            let draws = posterior.chains.iter().flatten();
+            draws.clone().map(|draw| draw.variances[index]).sum::<f64>() / draws.count() as f64
         };
-        let seasonal = crate::bayesian_seasonal::BayesianSeasonalLocalLevelConfig {
-            period: 4,
-            initial_level: 0.0,
-            initial_seasonal_effects: vec![0.0; 4],
-            initial_level_variance: 4.0,
-            initial_seasonal_variance: 1.0,
-            level_variance_prior: prior,
-            seasonal_variance_prior: prior,
-            observation_variance_prior: prior,
-            observation_noise: crate::bayesian_seasonal::ObservationNoise::Iid,
-            num_chains: 2,
-            num_warmup: 50,
-            num_draws: 100,
-            thinning: 1,
-            seed: 5,
-        };
-        let mut fixed =
-            RegressionConfig::from_seasonal(&seasonal, config().coefficient_prior).unwrap();
-        let sampled = fixed.clone();
-        fixed.innovation_indices.clear();
-        fixed.variance_priors.clear();
-        fixed.variance_names.clear();
-        fixed.num_draws = 100;
-        fixed.num_warmup = 50;
-        let posterior = fit_regression(&y, &x, &fixed).unwrap();
-        assert_eq!(fails(&posterior, WarningCode::KnownLimitation), 0);
-        let mut sampled = sampled;
-        sampled.num_draws = 100;
-        sampled.num_warmup = 50;
-        let posterior = fit_regression(&y, &x, &sampled).unwrap();
-        assert_eq!(fails(&posterior, WarningCode::KnownLimitation), 1);
-
-        // The same model with its sampled variances listed in the other order.
-        let mut reversed = sampled;
+        let listed = fit_regression(&y, &x, &sampled).unwrap();
+        let mut reversed = sampled.clone();
         reversed.innovation_indices.reverse();
         reversed.variance_priors.reverse();
         reversed.variance_names.reverse();
-        let posterior = fit_regression(&y, &x, &reversed).unwrap();
-        assert_eq!(fails(&posterior, WarningCode::KnownLimitation), 1);
+        let other = fit_regression(&y, &x, &reversed).unwrap();
+        for index in 0..2 {
+            let (a, b) = (mean(&listed, index), mean(&other, 1 - index));
+            assert!(
+                (a / b - 1.0).abs() < 0.1,
+                "variance {index}: {a} against {b}"
+            );
+        }
+        assert!(mean(&listed, 0) > 3.0 * mean(&listed, 1));
+
+        let mut fixed = sampled;
+        fixed.innovation_indices.clear();
+        fixed.variance_priors.clear();
+        fixed.variance_names.clear();
+        let posterior = fit_regression(&y, &x, &fixed).unwrap();
+        let mut draws = posterior.chains.iter().flatten();
+        assert!(draws.all(|draw| draw.variances.is_empty()));
+    }
+
+    /// Moments of the local linear trend with one covariate, against quadrature
+    /// over the three log variances with every state and the coefficient
+    /// integrated out in closed form from the model as written: no filter and
+    /// no augmented state. One step inside the series and the last are missing.
+    #[test]
+    fn draws_match_the_exact_posterior_of_every_variance_state_and_coefficient() {
+        use crate::exact_reference::TermVariance::{Fixed, Inferred};
+        use crate::exact_reference::{
+            assert_matches, exact_posterior, seed_offset, Axis, Linear, LinearGaussianModel,
+        };
+        use crate::forecast_common::standard_normal;
+
+        let mut rng = ChaCha8Rng::seed_from_u64(2207);
+        let steps = 16;
+        let design: Vec<Vec<f64>> = (0..steps).map(|t| vec![(1.3 * t as f64).cos()]).collect();
+        let (mut level, mut slope) = (0.5, 0.2);
+        let mut y = Vec::with_capacity(steps);
+        for row in &design {
+            level += slope + standard_normal(&mut rng) * 0.6;
+            slope += standard_normal(&mut rng) * 0.3;
+            y.push(level + 1.5 * row[0] + standard_normal(&mut rng) * 0.4);
+        }
+        y[6] = f64::NAN;
+        y[steps - 1] = f64::NAN;
+
+        // The priors differ in shape as well as scale, so an update that reads
+        // another variance's prior shows.
+        let ig = |shape, scale| InverseGammaPrior { shape, scale };
+        let trend = crate::bayesian_trend::BayesianLocalLinearTrendConfig {
+            initial_mean: [0.3, -0.1],
+            initial_covariance: [1.5, 0.0, 0.0, 0.4],
+            level_variance_prior: ig(3.0, 0.6),
+            slope_variance_prior: ig(4.0, 0.5),
+            observation_variance_prior: ig(5.0, 1.5),
+            num_chains: 4,
+            num_warmup: 1000,
+            num_draws: 25_000,
+            thinning: 1,
+            seed: 2208 + seed_offset(),
+        };
+        let coefficient_prior = GaussianCoefficientPrior::new(vec![0.5], vec![2.0]).unwrap();
+        let config = RegressionConfig::from_trend(&trend, coefficient_prior).unwrap();
+
+        // Terms: the two initial states, the coefficient, then one level
+        // innovation, one slope innovation and one error per step.
+        let mut terms = vec![Fixed(1.5), Fixed(0.4), Fixed(2.0)];
+        for variance in 0..3 {
+            terms.extend((0..steps).map(|_| Inferred(variance)));
+        }
+        let count = terms.len();
+        let start = |index, constant| Linear {
+            constant,
+            ..Linear::term(index, count)
+        };
+        let (mut level, mut slope) = (start(0, 0.3), start(1, -0.1));
+        let coefficient = start(2, 0.5);
+        let mut observed = Vec::new();
+        for t in 0..steps {
+            level = level.plus(&slope).plus(&Linear::term(3 + t, count));
+            slope = slope.plus(&Linear::term(3 + steps + t, count));
+            if y[t].is_finite() {
+                let error = Linear::term(3 + 2 * steps + t, count);
+                let mean = level.scaled_plus(design[t][0], &coefficient);
+                observed.push((mean.plus(&error), y[t]));
+            }
+        }
+        let model = LinearGaussianModel {
+            terms,
+            observed,
+            latents: vec![level, slope, coefficient],
+        };
+        let priors = [
+            trend.level_variance_prior,
+            trend.slope_variance_prior,
+            trend.observation_variance_prior,
+        ];
+        let axis = |low, high, points| Axis { low, high, points };
+        let exact = exact_posterior(
+            &model,
+            &priors,
+            &[
+                axis(-7.0, 4.0, 67),
+                axis(-7.0, 3.0, 61),
+                axis(-5.0, 3.0, 55),
+            ],
+        );
+
+        let posterior = fit_regression(&y, &design, &config).unwrap();
+        let draws = |name: &str, pick: &dyn Fn(&RegressionDraw) -> f64| {
+            let chains = posterior
+                .chains
+                .iter()
+                .map(|chain| chain.iter().map(pick).collect())
+                .collect();
+            (name.to_string(), chains)
+        };
+        let all = vec![
+            draws("level_variance", &|d| d.variances[0]),
+            draws("slope_variance", &|d| d.variances[1]),
+            draws("observation_variance", &|d| d.observation_variance),
+            draws("terminal_level", &|d| d.terminal_state[0]),
+            draws("terminal_slope", &|d| d.terminal_state[1]),
+            draws("coefficient", &|d| d.coefficients[0]),
+        ];
+        assert_matches(&all, &exact, &priors);
     }
 
     #[test]
@@ -925,6 +1103,7 @@ mod tests {
         let post = RegressionPosterior {
             config: c,
             chains: vec![vec![draw; 15000]],
+            initial_state: None,
         };
         let paths = post.forecast(&[vec![0.0], vec![0.0]], 81).unwrap();
         let product = |a: &Vec<Vec<f64>>, b: &Vec<Vec<f64>>, i: usize, j: usize| {

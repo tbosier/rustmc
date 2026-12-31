@@ -52,9 +52,10 @@ Choose coefficient and variance priors for the scales of your observations and
 features. Coefficient covariance must be finite, symmetric, and strictly positive
 definite. The coefficient prior is independent of the variance priors. Coefficients
 remain uncertain and constant through time; the observation design changes.
-The model samples coefficients and structural states together with augmented-state
-FFBS, then updates each variance from those same sampled states and residuals.
-The coefficient block has exactly zero process noise.
+The coefficients join the structural states as extra states with exactly zero process
+noise. Each sweep updates every variance with a slice step given the others, with all of
+those states integrated out by a Kalman filter. A retained draw then samples the
+coefficients and the terminal structural state jointly.
 
 Training `exog` must have shape `(len(y), features)` and contain finite numbers,
 including at missing observations. `NaN` in `y` preserves the calendar position;
@@ -63,9 +64,11 @@ inferred variance, the observation variance included: two for a local level, thr
 for a local linear trend or a stochastic seasonal.
 Every forecast requires finite future `exog` with shape `(steps, features)`.
 Columns have positional identity: supply them in the same order used for fitting.
-The API cannot detect a caller swapping equally shaped columns. Constant or
-collinear columns are allowed under proper priors, but their separate effects can
-remain weakly identified, especially alongside a structural level or trend.
+If both designs are DataFrames, `forecast()` raises when their
+[column names](reference.md#exog-column-names) or the order of them differ. It cannot
+detect swapped columns in an array. Constant or collinear columns are allowed under
+proper priors, but their separate effects can remain weakly identified, especially
+alongside a structural level or trend.
 
 `get_samples_2d()` retains variance arrays with shape `(chains, draws)`,
 `coefficients` with shape `(chains, draws, features)`, and `terminal_state` with
@@ -83,8 +86,9 @@ shape `(chains, draws, steps)`:
 Intervals are pointwise equal-tailed posterior-predictive intervals. Forecasts are
 conditional on supplied future features; random future feature scenarios are not
 modeled. Static uncertain coefficients do not implement time-varying coefficients.
-Dense augmented FFBS costs approximately `O(T * (structural_dimension + features)^3)`
-per iteration. Designs with many features therefore need measured runtime planning.
+Each filter pass costs approximately `O(T * (structural_dimension + features)^2)`, and a
+sweep makes several passes per variance. Designs with many features therefore need
+measured runtime planning.
 
 ## Fourier seasonality and short histories
 
@@ -149,6 +153,8 @@ forecast = varying.forecast(y, steps=12, future_observation_rows=Z_future)
 ```
 
 The future row count must equal `steps`; every row width must equal state dimension.
+If both sets of rows are DataFrames, `forecast()` also checks their
+[column names](reference.md#exog-column-names).
 Joint forecast covariance uses both corresponding horizon rows. Transition and
 process matrices remain constant. These fixed-parameter forecasts still condition on
 the supplied variances, unlike the fitted Bayesian regression forecasts.

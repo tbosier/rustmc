@@ -121,6 +121,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
             ];
             CHAINS
         ],
+        initial_state: None,
     };
     assert_size_refusal(local.forecast(HUGE_HORIZON, 1));
     assert_size_refusal(local.forecast(usize::MAX, 1));
@@ -139,6 +140,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
             ];
             CHAINS
         ],
+        initial_state: None,
     };
     assert_size_refusal(trend.forecast(HUGE_HORIZON, 1));
 
@@ -157,6 +159,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
             ];
             CHAINS
         ],
+        initial_state: None,
     };
     assert_size_refusal(seasonal.forecast(HUGE_HORIZON, 1));
 
@@ -192,6 +195,7 @@ fn oversized_forecasts_are_refused_before_any_path_is_allocated() {
         time_count: 1,
         observed_count: 1,
         positive_count: 1,
+        initial_state: None,
     };
     assert_size_refusal(hurdle.forecast(HUGE_HORIZON, 1));
 
@@ -262,7 +266,7 @@ fn oversized_fits_are_refused_instead_of_aborting() {
     let mut config = seasonal_config();
     config.period = 4000;
     config.initial_seasonal_effects = vec![0.0; 4000];
-    // One chain's FFBS working state alone: 6 x 4000^2 x 3 values.
+    // One chain's filter alone: three 4000 x 4000 buffers.
     assert_size_refusal(fit_bayesian_seasonal_local_level(&observations, &config));
 
     let ar = BayesianArConfig {

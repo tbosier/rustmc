@@ -14,11 +14,11 @@
 //!   model specifications (`VarianceParameter`, `StructuralComponent`,
 //!   `StructuralModel` and its JSON).
 //! - plain `ValueError`: argument checks every model shares - array
-//!   conversion, interval levels, quantile probabilities, batch options such
-//!   as `errors=` and `threads=`, and `fourier_design`, `DesignTerm` and
-//!   `TimeDesign` arguments; and every refusal from forecast reconciliation,
-//!   which fits no model.
-use crate::data_input::real_numbers;
+//!   conversion, the column names of a design, interval levels, quantile
+//!   probabilities, batch options such as `errors=` and `threads=`, and
+//!   `fourier_design`, `DesignTerm` and `TimeDesign` arguments; and every
+//!   refusal from forecast reconciliation, which fits no model.
+use crate::data_input::{column_names, real_numbers};
 use crate::{arviz_from_groups, forecast_diagnostics, InferenceError, StateSpaceError};
 use ndarray::{Array2, Array3, ArrayD, IxDyn};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArray3};
@@ -29,11 +29,16 @@ use rustmc_core::bayesian_forecast::{
     BayesianForecastError as CoreBayesianForecastError, ForecastQuantile,
     InverseGammaPrior as CoreInverseGammaPrior,
 };
+use rustmc_core::data::{check_column_names, match_column_names};
 pub(crate) use rustmc_core::diagnostics::DiagnosticsReport;
 use rustmc_core::diagnostics::{fit_warnings, FitWarning, SamplerTelemetry};
-use rustmc_core::forecast_common::{sorted_quantile, ShiftedBetaPrior as CoreShiftedBetaPrior};
+use rustmc_core::forecast_common::{
+    checked_value_count, sorted_quantile, ShiftedBetaPrior as CoreShiftedBetaPrior,
+    MAX_MATERIALIZED_VALUES,
+};
 use rustmc_core::seeding::default_forecast_seed;
 use rustmc_core::state_space::StateSpaceError as CoreStateSpaceError;
+use std::sync::Arc;
 
 pub(crate) type PyIntervalArrays<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>);
 pub(crate) type PyIntervalMatrices<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>);
@@ -50,6 +55,20 @@ pub(crate) fn inference_error(error: impl std::fmt::Display) -> PyErr {
 
 pub(crate) fn bayesian_forecast_error(error: CoreBayesianForecastError) -> PyErr {
     inference_error(error)
+}
+
+/// The default `initial_seasonal_effects`: one cycle of zeros.
+///
+/// `period` is unchecked here, so this makes the check the core constructor
+/// makes on its `period x period` matrices before allocating the cycle. An
+/// allocation that fails aborts the interpreter.
+pub(crate) fn zero_seasonal_effects(period: usize) -> Result<Vec<f64>, CoreStateSpaceError> {
+    checked_value_count(
+        "seasonal state-space matrices",
+        &[period, period],
+        MAX_MATERIALIZED_VALUES,
+    )?;
+    Ok(vec![0.0; period])
 }
 
 /// Real numbers with exactly `ndim` axes from any numeric array-like, by the
@@ -93,6 +112,41 @@ pub(crate) fn real_matrix(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<
         .outer_iter()
         .map(|row| row.iter().copied().collect())
         .collect())
+}
+
+/// The names of a design's columns, `None` for one that has none.
+pub(crate) type Columns = Option<Arc<[String]>>;
+
+/// The names a fit keeps of `design`, a training design with these `rows`.
+pub(crate) fn training_columns(
+    design: &Bound<'_, PyAny>,
+    rows: &[Vec<f64>],
+    name: &str,
+) -> PyResult<Columns> {
+    let columns = column_names(design)?;
+    if let Some(columns) = &columns {
+        // No rows, no width: a state-space model may have none yet.
+        let width = rows.first().map_or(columns.len(), Vec::len);
+        check_column_names(name, columns, width)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    }
+    Ok(columns)
+}
+
+/// Refuse a future design with other columns than the `trained` ones, or with
+/// them in another order. Names on one side only are held to no rule.
+pub(crate) fn match_columns(
+    trained: Option<&[String]>,
+    design: &Bound<'_, PyAny>,
+    name: &str,
+) -> PyResult<()> {
+    let Some(trained) = trained else {
+        return Ok(());
+    };
+    match column_names(design)? {
+        Some(given) => match_column_names(name, trained, &given).map_err(PyValueError::new_err),
+        None => Ok(()),
+    }
 }
 
 /// [`real_matrix`] of an optional argument.
@@ -359,7 +413,7 @@ pub(crate) fn summary_array<'py>(
 /// What a forecast made without a seed draws with when its fit does not know
 /// the seed it was sampled with: the fixed default every forecasting fit used
 /// through 0.16.0. Only a structural fit loaded from a version 1 artifact is
-/// in that position, and its default forecast is the one 0.16.0 drew for it.
+/// in that position.
 pub(crate) const UNSEEDED_FIT_FORECAST_SEED: u64 = 43;
 
 /// The seed a forecast draws with: `explicit` when the caller passed one,
@@ -374,7 +428,7 @@ pub(crate) fn forecast_seed(explicit: Option<u64>, fit_seed: Option<u64>) -> u64
 /// methods between `#[pyclass]`es, so each class keeps one-line wrappers
 /// around the `fit_*` functions below.
 pub(crate) trait ForecastFit {
-    /// The sampler named in `sampler_stats`, e.g. `"conjugate Gibbs/FFBS"`.
+    /// The sampler named in `sampler_stats`.
     fn sampler(&self) -> &'static str;
     /// Which retained quantities the diagnostics cover.
     fn coverage(&self) -> &'static str;
@@ -415,7 +469,7 @@ pub(crate) trait ForecastFit {
 
 pub(crate) fn fit_summary(fit: &impl ForecastFit) -> String {
     fit.report()
-        .to_table_with_sampler(Some(&fit.summary_line()))
+        .to_table_with_warnings(Some(&fit.summary_line()), &fit.warnings())
 }
 
 pub(crate) fn fit_diagnostics<'py>(

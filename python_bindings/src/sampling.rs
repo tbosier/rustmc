@@ -133,14 +133,17 @@ pub(crate) fn sample(
     .single(threads)?;
     reject_discrete_priors_for_gradient_sampling(&model_spec.priors)?;
     // Start from data bound at build time, then let call-site data override/extend.
-    let (data_map, matrix_map) = model_spec.data_with(data)?;
+    let (data_map, matrix_map, columns) = model_spec.data_with(data)?;
     if data_map.is_empty() && matrix_map.is_empty() && !model_spec.likelihoods.is_empty() {
         return Err(PyValueError::new_err(
             "No data provided. Pass data= to sample() or bind it via ModelBuilder(data=...).",
         ));
     }
     let compiled = compile_python_model(model_spec, &data_map, &matrix_map)?;
-    let binding = CoreDataBinding::from_graph(&compiled.graph)
+    let mut binding = CoreDataBinding::from_graph(&compiled.graph)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    binding
+        .set_matrix_columns(&columns)
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let model = compiled.into_model(model_spec);
     let fit = py
@@ -198,7 +201,7 @@ pub(crate) fn sample_prior_predictive<'py>(
     }
     rustmc_core::model::reject_potentials_for_prior_predictive(&model_spec.potentials)
         .map_err(model_error)?;
-    let (data_map, matrix_map) = model_spec.data_with(data)?;
+    let (data_map, matrix_map, _) = model_spec.data_with(data)?;
     let compiled = compile_python_model(model_spec, &data_map, &matrix_map)?;
     let graph = &compiled.graph;
     let heads = graph.observation_heads();

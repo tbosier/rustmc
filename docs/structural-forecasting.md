@@ -47,13 +47,14 @@ interval = np.quantile(forecast.observation_samples, [.05, .5, .95], axis=(0, 1)
 Use a level or a trend for the baseline, according to the intended model. Each
 component needs a unique name. Regression columns follow regression-component
 order and then coefficient order inside each component; future exog must contain
-exactly the same columns. Static regression is the default; pass one innovation
-variance per coefficient to select dynamic coefficients. No intercept or centering
-is added. All states have explicit proper Gaussian initial priors describing
-`x[-1]`, immediately before the first observation. Each observation first advances
-the state once. NaN observations are missing, and still require their exog row.
-Fitting needs one finite observation per inverse-gamma variance, and at least one
-even when every variance is fixed.
+exactly the same columns, which is [checked](reference.md#exog-column-names) if both are
+DataFrames. Static regression is the default; pass one innovation variance per
+coefficient to select dynamic coefficients. No intercept or centering is added. All
+states have explicit proper Gaussian initial priors describing `x[-1]`, immediately
+before the first observation. Each observation first advances the state once. NaN
+observations are missing, and still require their exog row. Fitting needs one finite
+observation per inverse-gamma variance, and at least one even when every variance is
+fixed.
 
 `VarianceParameter.inverse_gamma(shape, scale)` uses density proportional to
 `v**(-shape-1) * exp(-scale/v)` on positive variance. Fixed zero innovations are
@@ -73,10 +74,14 @@ covariance roots, so a direction a deterministic transition removes is dropped
 exactly instead of surviving as rounding noise. The strictly positive definite
 requirement applies to the initial covariance only.
 
-Inference alternates exact joint state FFBS with inverse-gamma conditional
-variance updates. The complete state trajectory includes `x[-1]`, so all observed
-and missing-time transitions enter innovation updates. Student-t observations use
-an additional Gamma precision update. Thus their observation variance parameter
+Each sweep updates every inferred variance with a slice step given the others, with
+the states integrated out by a Kalman filter; missing times still advance the states.
+A harmonic whose two innovation variances are both inferred gets one more step, on how
+their sum splits between them, because the data often determine the sum and not the
+split. A retained draw then samples the terminal state, or the whole trajectory from
+`x[-1]` when `store_states=True`, by forward filtering and backward sampling (FFBS).
+Student-t observations add a Gamma precision per observation. Their variances are
+updated given the precisions, and the precisions given a sampled trajectory. Thus their observation variance parameter
 is the squared Student-t scale; the marginal observation-error variance equals
 `scale_squared * df/(df-2)` when `df > 2` and is not finite for smaller df.
 Inverse-gamma scale priors can still make parameter-integrated moments infinite;
@@ -86,7 +91,7 @@ conditional mean draws are not a promise that every marginal moment exists.
 and MCSE for every innovation/noise variance and terminal state. They do not cover
 every historical state or latent Student-t precision. `get_samples_2d()` returns
 named `(chain, draw)` arrays, and `get_samples()` flattens these axes.
-`sampler_stats` identifies the Gibbs/FFBS kernel and fixed Student-t degrees of freedom.
+`sampler_stats` identifies the kernel and fixed Student-t degrees of freedom.
 `chains`, `draws`, and `steps` on a forecast expose its leading axes and horizon.
 
 Oversized working/retained array requests raise a validation error before allocation
@@ -100,8 +105,9 @@ exactly. What still has to be strictly positive definite is the initial
 covariance of each component, and the observation variance must be strictly
 positive. A backward conditioning step that fails numerically raises instead of
 returning an approximate draw. No posterior values are clipped. Numerical overflow or invalid conditionals raise
-an error. Variance/state mixing can be slow for short or weakly identified series;
-inspect convergence across chains and calibrate initial and innovation priors.
+an error. Mixing can still be slow for weakly identified models, for example several
+components that explain the same variation; inspect convergence across chains and
+calibrate initial and innovation priors.
 
 `fit.variance_draws` has shape `(chain, draw, dimension + 1)` with labels in
 `fit.variance_names`; the final column is observation variance. Fixed innovation
@@ -137,14 +143,19 @@ with a fit, and 0.12.0's seeded forecasts overstated predictive spread.
 
 Models and fits support `to_json()` and class-level `from_json(text)` with
 versioned, validated formats. A fit includes model priors, posterior variances,
-paired terminal states, training observation rows, optional state history, and the
+paired terminal states, training observation rows, optional state history, the result of
+the [initial state check](reference.md#initial-state-far-from-the-data), and the
 seed it was fitted with, so a restored fit's `forecast()` without a seed draws what
-the original's did. A fit is written as version 2 of the `rustmc.structural` format,
-which releases up to 0.16.0 cannot load. Version 1 artifacts still load; they do not
-record a seed, so their forecasts default to `seed=43` and draw what 0.16.0 drew for
-them, and they are saved again as version 1.
+the original's did. A fit is written as version 3 of the `rustmc.structural` format,
+which releases up to 0.16.0 cannot load. It records the column names of an exog given as a
+DataFrame. It also records the number of chains and draws, and `from_json` refuses an
+artifact that holds a different number. Version 1 artifacts still
+load; they do not record a seed, so their forecasts default to `seed=43`, and they are
+saved again as version 1. They do not record the counts either, so a missing chain in
+one goes unnoticed.
 Loading preserves floating-point values and seeded forecasts exactly within one
 version of rustmc; seeded draws are not promised to be stable across versions. The native
-fit intentionally does not store original observed values; retain those in your
-application if you want to refit after new data arrive. Existing specialized
+fit intentionally does not store original observed values, except that a fit which fails
+the initial state check keeps the first one for its message and does not save it. Retain
+them in your application if you want to refit after new data arrive. Existing specialized
 forecasting presets remain available.

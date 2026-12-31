@@ -8,13 +8,13 @@ use pyo3::types::{PyDict, PyList};
 use rustmc_core::bayesian_forecast::{
     fit_bayesian_local_level, BayesianLocalLevelConfig as CoreBayesianLocalLevelConfig,
     LocalLevelPosterior as CoreLocalLevelPosterior,
-    PosteriorPredictiveForecast as CorePosteriorPredictiveForecast,
+    PosteriorPredictiveForecast as CorePosteriorPredictiveForecast, SAMPLER_NAME,
 };
 use rustmc_core::bayesian_regression::RegressionConfig;
 use std::sync::Arc;
 
-/// Bayesian scalar Gaussian local-level model fitted with conjugate
-/// forward-filtering/backward-sampling Gibbs updates.
+/// Bayesian scalar Gaussian local-level model. It integrates the level out with a
+/// Kalman filter and updates the two variances by slice steps.
 #[pyclass(name = "BayesianLocalLevel", frozen, module = "rustmc")]
 #[derive(Clone)]
 pub(crate) struct PyBayesianLocalLevel {
@@ -197,13 +197,16 @@ impl ForecastFit for PyBayesianLocalLevelFit {
         self.config.seed
     }
     fn sampler(&self) -> &'static str {
-        "conjugate Gibbs/FFBS"
+        SAMPLER_NAME
     }
     fn coverage(&self) -> &'static str {
         "variance parameters and terminal level; historical states are not retained"
     }
     fn report(&self) -> DiagnosticsReport {
         self.posterior.diagnostics()
+    }
+    fn warnings(&self) -> Vec<rustmc_core::diagnostics::FitWarning> {
+        self.posterior.warnings()
     }
     fn shape(&self) -> (usize, usize) {
         chain_shape(&self.posterior.chains)

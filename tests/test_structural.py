@@ -23,7 +23,7 @@ def test_composition_joint_paths_and_persistence():
     assert len(fit.diagnostics()) == len(fit.param_names) == 19
     assert all(x.shape == (2, 8) for x in fit.get_samples_2d().values())
     assert all(x.shape == (16,) for x in fit.get_samples().values())
-    assert fit.sampler_stats["sampler"] == "gibbs_ffbs_student_t"
+    assert fit.sampler_stats["sampler"] == "gibbs_collapsed_student_t"
     assert "Gamma precision" in fit.summary()
     future = np.ones((3, 2))
     paths = fit.forecast(3, exog=future, seed=5)
@@ -45,6 +45,23 @@ def test_composition_joint_paths_and_persistence():
     broken["version"] = 999
     with pytest.raises(ValueError):
         mc.StructuralFit.from_json(json.dumps(broken))
+
+
+def test_a_saved_fit_missing_a_chain_or_the_last_draws_is_refused():
+    V = mc.VarianceParameter
+    model = mc.StructuralModel([mc.StructuralComponent.level("level", V.inverse_gamma(3., .1), 0., 1.)], V.fixed(.2))
+    fit = model.fit([1., 2., 1.], chains=2, draws=6, warmup=2, seed=5)
+    for edit in (lambda chains: chains.pop(), lambda chains: [chain.pop() for chain in chains]):
+        artifact = json.loads(fit.to_json())
+        edit(artifact["posterior"]["chains"])
+        with pytest.raises(mc.InferenceError, match="records 2 x 6 draws"):
+            mc.StructuralFit.from_json(json.dumps(artifact))
+    # Version 2 did not record the counts, so it still loads.
+    artifact = json.loads(fit.to_json())
+    del artifact["chains"], artifact["draws"]
+    artifact["version"] = 2
+    restored = mc.StructuralFit.from_json(json.dumps(artifact))
+    assert restored.to_json() == fit.to_json()
 
 
 def test_structural_validates_priors_dimensions_and_optional_history():
@@ -112,7 +129,7 @@ def test_forecast_reusing_the_fit_seed_stays_independent_of_the_terminal_state()
     model = mc.StructuralModel([C.level("a", V.fixed(q), 0., p0),
                                 C.level("b", V.fixed(q), 0., p0)], V.fixed(r))
     # One observation of the summed levels keeps the posterior exactly Gaussian,
-    # and fixed variances make every Gibbs sweep an independent FFBS draw.
+    # and fixed variances make every retained draw independent.
     fit = model.fit([1.], chains=1, draws=draws, warmup=0, seed=seed)
     terminal = fit.terminal_states[0]
     total = terminal.sum(-1)

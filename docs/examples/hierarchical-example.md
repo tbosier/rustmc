@@ -130,18 +130,18 @@ print(fit.summary())
 
 Parameter        mean      std     hdi_3%    hdi_97%   ess_bulk   ess_tail    r_hat  mcse_mean
 ──────────────────────────────────────────────────────────────────────────────────────────────
-mu_global      1.3507   1.3124    -0.8568     4.0559        896       1124   1.0044   0.044351
-sigma_group    3.5300   1.0647     1.8405     5.4506        696       1149   1.0051   0.040945
-mu_0           3.6672   0.3569     3.0189     4.3508      10167       6401   1.0005   0.003539
-mu_1          -0.4870   0.3610    -1.1705     0.1866      10421       6715   1.0003   0.003538
-mu_2           4.1951   0.3649     3.5170     4.8808       9743       6749   1.0002   0.003699
-mu_3           5.2365   0.3651     4.5668     5.9224      11182       7228   1.0005   0.003450
-mu_4          -3.4856   0.3605    -4.1611    -2.8083      10306       7084   0.9998   0.003552
-mu_5          -1.3029   0.3613    -1.9706    -0.6305      10077       5793   1.0005   0.003597
-mu_6           2.8564   0.3634     2.1738     3.5527      10481       5961   1.0007   0.003551
-mu_7           1.1118   0.3627     0.4668     1.8277       9655       6049   1.0002   0.003690
+mu_global      1.3983   1.2589    -1.1278     3.7121        870       1138   1.0044   0.042433
+sigma_group    3.4951   1.0370     1.8905     5.4598        890       1356   1.0016   0.034755
+mu_0           3.6685   0.3614     2.9745     4.3403      10508       6699   1.0000   0.003524
+mu_1          -0.4810   0.3646    -1.1778     0.1767      10831       6641   1.0009   0.003506
+mu_2           4.1961   0.3681     3.4803     4.8694      11178       7244   1.0003   0.003475
+mu_3           5.2419   0.3652     4.5527     5.9171      11410       7264   0.9999   0.003418
+mu_4          -3.4900   0.3652    -4.1971    -2.8258      10573       6895   1.0001   0.003552
+mu_5          -1.3006   0.3616    -2.0012    -0.6389      10459       6617   1.0002   0.003536
+mu_6           2.8505   0.3611     2.1665     3.5176       9977       6004   1.0000   0.003611
+mu_7           1.1138   0.3589     0.4369     1.7733       9313       6096   0.9997   0.003723
 ──────────────────────────────────────────────────────────────────────────────────────────────
-Mean accept rate: 0.91  │  Divergences: 0
+Mean accept rate: 0.92  │  Divergences: 0
 ```
 
 ## Recover the parameters
@@ -166,18 +166,18 @@ print("Divergences:", fit.divergences())
 ```text
 Parameter           True   Estimate      Std
 ---------------------------------------------
-mu_global           2.50     1.3507   1.3124
-sigma_group         3.00     3.5300   1.0647
-  mu_0              3.41     3.6672   0.3569
-  mu_1             -0.62    -0.4870   0.3610
-  mu_2              4.75     4.1951   0.3649
-  mu_3              5.32     5.2365   0.3651
-  mu_4             -3.35    -3.4856   0.3605
-  mu_5             -1.41    -1.3029   0.3613
-  mu_6              2.88     2.8564   0.3634
-  mu_7              1.55     1.1118   0.3627
+mu_global           2.50     1.3983   1.2589
+sigma_group         3.00     3.4951   1.0370
+  mu_0              3.41     3.6685   0.3614
+  mu_1             -0.62    -0.4810   0.3646
+  mu_2              4.75     4.1961   0.3681
+  mu_3              5.32     5.2419   0.3652
+  mu_4             -3.35    -3.4900   0.3652
+  mu_5             -1.41    -1.3006   0.3616
+  mu_6              2.88     2.8505   0.3611
+  mu_7              1.55     1.1138   0.3589
 
-Step sizes: [0.1072, 0.10161, 0.07235, 0.10609]
+Step sizes: [0.10309, 0.09355, 0.08269, 0.08574]
 Divergences: [0, 0, 0, 0]
 ```
 
@@ -218,14 +218,14 @@ print("sample size falls; examples/site_effects.py shows it with unequal counts.
 
 ```text
 Partial pooling effect (shrinkage toward the global mean):
-  Global mean estimate: 1.35
+  Global mean estimate: 1.40
   Group 0: raw=+3.69  pooled=+3.67  true=+3.41
-  Group 1: raw=-0.51  pooled=-0.49  true=-0.62
+  Group 1: raw=-0.51  pooled=-0.48  true=-0.62
   Group 2: raw=+4.23  pooled=+4.20  true=+4.75
   Group 3: raw=+5.29  pooled=+5.24  true=+5.32
   Group 4: raw=-3.56  pooled=-3.49  true=-3.35
   Group 5: raw=-1.34  pooled=-1.30  true=-1.41
-  Group 6: raw=+2.87  pooled=+2.86  true=+2.88
+  Group 6: raw=+2.87  pooled=+2.85  true=+2.88
   Group 7: raw=+1.11  pooled=+1.11  true=+1.55
 
 Each group has 30 observations and known noise, so the data pins mu_j down
@@ -251,12 +251,12 @@ for j in range(J):
 
 ```text
   Likelihood keys in PPC: ['obs_0', 'obs_1', 'obs_2', 'obs_3', 'obs_4', 'obs_5', 'obs_6', 'obs_7']
-  Group 0: obs mean=3.69  ppc mean=3.67  within +/-2 sd=96.67%
-  Group 1: obs mean=-0.51  ppc mean=-0.47  within +/-2 sd=100.00%
-  Group 2: obs mean=4.23  ppc mean=4.14  within +/-2 sd=100.00%
-  Group 3: obs mean=5.29  ppc mean=5.27  within +/-2 sd=100.00%
-  Group 4: obs mean=-3.56  ppc mean=-3.50  within +/-2 sd=90.00%
-  Group 5: obs mean=-1.34  ppc mean=-1.30  within +/-2 sd=100.00%
-  Group 6: obs mean=2.87  ppc mean=2.84  within +/-2 sd=96.67%
-  Group 7: obs mean=1.11  ppc mean=1.12  within +/-2 sd=93.33%
+  Group 0: obs mean=3.69  ppc mean=3.65  within +/-2 sd=100.00%
+  Group 1: obs mean=-0.51  ppc mean=-0.49  within +/-2 sd=100.00%
+  Group 2: obs mean=4.23  ppc mean=4.16  within +/-2 sd=100.00%
+  Group 3: obs mean=5.29  ppc mean=5.28  within +/-2 sd=100.00%
+  Group 4: obs mean=-3.56  ppc mean=-3.48  within +/-2 sd=93.33%
+  Group 5: obs mean=-1.34  ppc mean=-1.27  within +/-2 sd=96.67%
+  Group 6: obs mean=2.87  ppc mean=2.86  within +/-2 sd=96.67%
+  Group 7: obs mean=1.11  ppc mean=1.10  within +/-2 sd=86.67%
 ```

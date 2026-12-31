@@ -5,9 +5,10 @@
 //! in either language predicts, scores and persists through this one
 //! implementation.
 use crate::autodiff::Evaluator;
-use crate::data::{DataBinding, DataInputs};
+use crate::data::{match_column_names, DataBinding, DataInputs};
 use crate::graph::{Graph, ObservationHead, ParamTransform};
 use crate::sampler::{check_request_size, SampleResult, MAX_RETAINED_VALUES};
+use crate::seeding::{key_draws, posterior_seed, stream_seed, POSTERIOR_PREDICT_SEED_DOMAIN};
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -116,6 +117,16 @@ impl ModelFit {
         self.model.structure.with_binding(&self.binding)
     }
 
+    /// The stream predictions at `seed` draw from, keyed to this posterior so
+    /// that separate fits predicted at one seed do not share their noise.
+    fn predictive_rng(&self, seed: u64) -> ChaCha8Rng {
+        // Positions, not constrained values: probabilities can all round to 1.
+        let draws: Vec<usize> = (0..self.num_draws()).collect();
+        let positions = key_draws(&draws).flat_map(|&draw| self.position(0, draw).into_owned());
+        let seed = posterior_seed(seed, positions);
+        ChaCha8Rng::seed_from_u64(stream_seed(seed, POSTERIOR_PREDICT_SEED_DOMAIN))
+    }
+
     /// The unconstrained sampler position of one posterior draw.
     ///
     /// The stored exact position is preferred: a constrained value may have
@@ -131,20 +142,70 @@ impl ModelFit {
         }
     }
 
+    /// Refuse a matrix whose columns are named otherwise, or in another order,
+    /// than the training matrix's: a product multiplies columns by position, so
+    /// each would meet another column's coefficient. There is nothing to compare
+    /// when either matrix has no names.
+    ///
+    /// The names are taken from `inputs`: a graph has none, and those the fit
+    /// cannot compare are no reason to refuse the matrix.
+    fn match_columns(&self, inputs: &mut DataInputs) -> ModelResult<()> {
+        let slots = &self.model.structure.schema.matrices;
+        for (slot, matrix) in slots.iter().zip(&self.binding.matrices) {
+            let given = inputs
+                .matrices
+                .get_mut(&slot.key)
+                .and_then(|matrix| matrix.columns.take());
+            if let (Some(trained), Some(given)) = (&matrix.columns, given) {
+                match_column_names(&slot.key, trained, &given).map_err(ModelError::invalid)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The graph predictions are evaluated on: the training data when neither
     /// inputs nor sizes are given, otherwise the training structure bound to them.
+    /// A matrix in `inputs` with column names must have the names of the training
+    /// matrix, in the same order, if that one has names. The graph itself has
+    /// none, so nothing checks the columns of one built in any other way.
     pub fn prediction_graph(
         &self,
         inputs: Option<DataInputs>,
         sizes: Option<HashMap<String, usize>>,
     ) -> ModelResult<Graph> {
+        self.prediction_graph_for_samples(None, inputs, sizes)
+    }
+
+    /// [`Self::prediction_graph`] for a [`Self::posterior_predictive`] call
+    /// with the same `n_samples`: only the draws it uses count toward the
+    /// size limit.
+    pub fn prediction_graph_for_samples(
+        &self,
+        n_samples: Option<usize>,
+        mut inputs: Option<DataInputs>,
+        sizes: Option<HashMap<String, usize>>,
+    ) -> ModelResult<Graph> {
+        if let Some(inputs) = &mut inputs {
+            self.match_columns(inputs)?;
+        }
         let graph = self.graph();
         if let Some(sizes) = &sizes {
-            // Every prediction holds one value per posterior draw and
+            // Every prediction holds one value per posterior draw used and
             // observation, so refuse a size that could never be simulated
             // before its placeholder response is allocated.
+            let total = self.total_draws();
+            let draws = n_samples.unwrap_or(total).min(total).max(1);
             for &size in sizes.values() {
-                check_draw_values("prediction", self.total_draws().max(1), &[size])?;
+                check_draw_values("prediction", draws, &[size])?;
+            }
+            if n_samples.is_some() {
+                // For few draws that leaves room for large placeholders, one
+                // per likelihood, so count the likelihoods together here too.
+                let responses = graph.schema.observations.iter();
+                let per_draw: Vec<usize> = responses
+                    .filter_map(|slot| sizes.get(&slot.dim).copied())
+                    .collect();
+                check_draw_values("prediction", draws, &per_draw)?;
             }
         }
         if inputs.is_none() && sizes.is_none() {
@@ -193,8 +254,8 @@ impl ModelFit {
     /// Draws are taken chain-major; when `n_samples` asks for fewer than were
     /// sampled, that many are chosen without replacement and kept in
     /// chain-major order. `expected` returns each observation's mean instead
-    /// of a simulated value. The stream is keyed by `seed` alone, so a seeded
-    /// call reproduces exactly.
+    /// of a simulated value. The stream is keyed by `seed` and this
+    /// posterior, so a seeded call reproduces exactly.
     pub fn posterior_predictive(
         &self,
         graph: &Graph,
@@ -202,7 +263,7 @@ impl ModelFit {
         seed: u64,
         expected: bool,
     ) -> ModelResult<PredictiveDraws> {
-        let mut rng = predictive_rng(seed);
+        let mut rng = self.predictive_rng(seed);
         let all_draws: Vec<(usize, usize)> = self
             .raw
             .samples
@@ -232,7 +293,7 @@ impl ModelFit {
         seed: u64,
     ) -> ModelResult<(PredictiveDraws, Vec<usize>)> {
         let graph = self.prediction_graph(None, None)?;
-        let mut rng = predictive_rng(seed);
+        let mut rng = self.predictive_rng(seed);
         let (n_chains, n_draws) = (self.num_chains(), self.num_draws());
         let per_chain = match n_samples {
             Some(requested) if n_chains > 0 => (requested / n_chains).max(1).min(n_draws),
@@ -275,7 +336,9 @@ impl ModelFit {
                         } else {
                             crate::observation::sample(head.family, eta, aux, rng)
                         }
-                        .map_err(ModelError::invalid)?,
+                        .map_err(|error| {
+                            ModelError::invalid(format!("likelihood '{}': {error}", head.name))
+                        })?,
                     );
                 }
             }
@@ -436,13 +499,6 @@ fn pointwise_log_likelihood(
         );
     }
     Ok(())
-}
-
-fn predictive_rng(seed: u64) -> ChaCha8Rng {
-    ChaCha8Rng::seed_from_u64(crate::seeding::stream_seed(
-        seed,
-        crate::seeding::POSTERIOR_PREDICT_SEED_DOMAIN,
-    ))
 }
 
 /// `n_samples` of `total_draws` indices without replacement, sorted; all of

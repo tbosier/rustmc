@@ -11,7 +11,10 @@ use super::seasonal::{
 use super::trend::{
     PyBayesianLocalLinearTrend, PyBayesianLocalLinearTrendFit, PyBayesianTrendForecast,
 };
-use crate::forecast_support::{real_matrix, real_vector, DiagnosticsReport, ForecastFit, Schedule};
+use crate::forecast_support::{
+    match_columns, real_matrix, real_vector, training_columns, Columns, DiagnosticsReport,
+    ForecastFit, Schedule,
+};
 use crate::{forecast_diagnostics, InferenceError};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -44,8 +47,7 @@ use rustmc_core::forecast_batch::{
 use rustmc_core::hurdle::{fit_hurdle_lognormal, HurdleLogNormalConfig, HurdleLogNormalForecast};
 use std::sync::Arc;
 
-// Limit each call's retained scalar values and each cell's conservative FFBS
-// workspace estimate. Larger workloads must use caller-managed chunks.
+// Limit each call's retained scalar values and each cell's sampler workspace. Larger workloads must use caller-managed chunks.
 const MAX_BATCH_VALUES: usize = 25_000_000;
 fn allocation_product(values: &[usize]) -> Result<usize, String> {
     values.iter().try_fold(1usize, |product, value| product.checked_mul(*value))
@@ -67,7 +69,7 @@ pub(crate) enum Config {
     Trend(CoreBayesianLocalLinearTrendConfig),
     Ar(CoreBayesianArConfig),
     Hurdle(HurdleLogNormalConfig),
-    Regression(Box<RegressionConfig>, Vec<Vec<f64>>),
+    Regression(Box<RegressionConfig>, Vec<Vec<f64>>, Columns),
 }
 #[derive(Clone)]
 enum CellFit {
@@ -91,17 +93,17 @@ enum CellForecast {
 }
 impl Config {
     fn allocation_size(&self, history: usize) -> Result<usize, String> {
-        // Filter and smoother workspaces span the history, with eight dense
-        // buffers per step, except for the MA(1) seasonal filter, which keeps
-        // one square root of the augmented covariance per chain.
-        let mut workspace_steps = history.checked_add(1).ok_or("history overflow")?;
-        let mut buffers = 8;
+        // No sampler here keeps a state path. A chain holds up to two square
+        // matrices of the state's dimension (its filter's square roots, or an
+        // autoregression's precision and factor) whatever the history, and a
+        // regression also one design row per step.
+        let mut matrices = 2;
+        let mut design_rows = 0;
         let (chains, draws, parameters, dimension) = match self {
             Self::Hurdle(c) => (c.num_chains, c.num_draws, 4, 1),
             Self::Local(c) => (c.num_chains, c.num_draws, 3, 1),
             Self::Seasonal(c) if matches!(c.observation_noise, ObservationNoise::Ma1 { .. }) => {
-                workspace_steps = 1;
-                buffers = 1;
+                matrices = 1;
                 // Three variances, the coefficient, the terminal state and
                 // the terminal innovation; the filter's square root spans the
                 // state, the innovation and the previous innovation.
@@ -125,12 +127,13 @@ impl Config {
                 c.order.checked_add(2).ok_or("dimension overflow")?,
                 c.order,
             ),
-            Self::Regression(c, _) => {
+            Self::Regression(c, ..) => {
                 let dimension = c
                     .structural_model
                     .dimension()
                     .checked_add(c.coefficient_prior.mean.len())
                     .ok_or("dimension overflow")?;
+                design_rows = history;
                 let parameters = dimension
                     .checked_add(c.variance_priors.len())
                     .and_then(|n| n.checked_add(1))
@@ -138,14 +141,11 @@ impl Config {
                 (c.num_chains, c.num_draws, parameters, dimension)
             }
         };
-        // Include a pre-observation state and conservative dense filter/smoother buffers.
-        allocation_product(&[
-            chains.max(1),
-            workspace_steps,
-            dimension,
-            dimension,
-            buffers,
-        ])?;
+        let workspace_rows = dimension
+            .checked_mul(matrices)
+            .and_then(|rows| rows.checked_add(design_rows))
+            .ok_or("workspace overflow")?;
+        allocation_product(&[chains.max(1), workspace_rows, dimension])?;
         let posterior = allocation_product(&[chains, draws, parameters])?;
         let retained = posterior
             .checked_add(history)
@@ -155,6 +155,7 @@ impl Config {
     fn with_regression(
         self,
         design: Vec<Vec<f64>>,
+        columns: Columns,
         prior: GaussianCoefficientPrior,
     ) -> Result<Self, String> {
         let config = match self {
@@ -165,7 +166,7 @@ impl Config {
             _ => return Err("exog is supported for local-level, seasonal and trend models".into()),
         }
         .map_err(|error| error.to_string())?;
-        Ok(Self::Regression(Box::new(config), design))
+        Ok(Self::Regression(Box::new(config), design, columns))
     }
     fn fit(&self, observations: &[f64], seed: u64) -> Result<CellFit, String> {
         self.allocation_size(observations.len())?;
@@ -181,7 +182,7 @@ impl Config {
                     config,
                 }))
             }
-            Self::Regression(base, design) => {
+            Self::Regression(base, design, columns) => {
                 let mut config = (**base).clone();
                 config.seed = seed;
                 let posterior = fit_regression(observations, design, &config)
@@ -189,6 +190,7 @@ impl Config {
                 Ok(CellFit::Regression(Box::new(PyBayesianRegressionFit {
                     posterior: Arc::new(posterior),
                     observations: observations.into(),
+                    columns: columns.clone(),
                 })))
             }
             Self::Local(base) => {
@@ -571,13 +573,14 @@ pub(crate) fn fit_batch(
             let config =
                 match (design, prior) {
                     (Some(design), Some(prior)) => {
-                        let design = cell_input(py, real_matrix(design, "exog"))?;
+                        let rows = cell_input(py, real_matrix(design, "exog"))?;
+                        let columns = cell_input(py, training_columns(design, &rows, "exog"))?;
                         let prior = prior
                             .extract::<PyRef<'_, PyGaussianCoefficientPrior>>()
                             .map_err(|error| format!("invalid coefficient prior: {error}"))?
                             .inner
                             .clone();
-                        config.with_regression(design, prior)?
+                        config.with_regression(rows, columns, prior)?
                     }
                     (None, None) => config,
                     _ => return Err(
@@ -685,8 +688,8 @@ impl PyForecastBatchFit {
     }
     /// IDs of the successful cells with at least one failed check, in batch
     /// order. Checks whose code is in `ignore` do not count, so
-    /// `flagged(ignore=["known_limitation"])` leaves out cells of a slowly
-    /// mixing sampler that fail nothing else. Failed cells are not listed: they have
+    /// `flagged(ignore=["ess_tail"])` leaves out cells whose only failure is
+    /// a low tail ESS. Failed cells are not listed: they have
     /// no fit, and their errors are in `errors`.
     #[pyo3(signature = (ignore=None))]
     fn flagged(&self, py: Python<'_>, ignore: Option<Vec<String>>) -> PyResult<Vec<String>> {
@@ -725,11 +728,18 @@ impl PyForecastBatchFit {
         let designs = aligned_optional(exog, self.ids.len(), "exog")?;
         let designs = (0..self.ids.len())
             .map(|index| {
+                let trained = match &self.results[index] {
+                    Ok(CellFit::Regression(fit)) => fit.columns.as_deref(),
+                    _ => None,
+                };
                 designs
                     .as_ref()
                     .map(|items| &items[index])
                     .filter(|item| !item.is_none())
-                    .map(|item| cell_input(py, real_matrix(item, "future exog")))
+                    .map(|item| {
+                        let rows = cell_input(py, real_matrix(item, "future exog"))?;
+                        cell_input(py, match_columns(trained, item, "exog")).map(|()| rows)
+                    })
                     .transpose()
             })
             .collect::<Vec<_>>();

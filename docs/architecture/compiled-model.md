@@ -19,6 +19,9 @@ cardinalities are structural, while the observation row count belongs to each
 versus 2-D kind, non-empty payloads, row counts within each named dimension,
 matrix storage and column count, and finite values. Independent dimensions may
 have different lengths; indexed group arrays retain fixed parameter cardinality.
+A matrix's column names, when it is given as a DataFrame, belong to the binding and not
+to the schema: `bind()` keeps them for the fit's predictions to be compared with, and
+does not compare one dataset's with another's.
 It returns `BoundModel`. NumPy inputs are currently
 copied into `Arc<[f64]>`; this implementation intentionally makes no zero-copy
 claim.
@@ -83,8 +86,9 @@ and in each case both sides call the same helper. Those two are tripwires agains
 second formula being reintroduced, not checks on the formula — which is the same
 caveat that applies to the reference evaluator above.
 
-Structural components compile into validated state blocks handled by Gaussian
-FFBS/Gibbs (with Student-t latent precision updates when requested). Dynamic GLMs
+Structural components compile into validated state blocks. Their variances are sampled by
+Gibbs with the states integrated out (with Student-t latent precision updates given a
+sampled state path when requested). Dynamic GLMs
 use an explicitly selected elliptical-slice kernel for their Gaussian latent priors.
 The `LogDensity` trait is an independent Rust extension boundary sharing the HMC/NUTS
 integrators. These are explicit inference choices; there is no automatic kernel planner.

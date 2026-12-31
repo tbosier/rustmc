@@ -61,6 +61,7 @@ fn inputs() -> DataInputs {
             ),
             n_rows: ROWS,
             n_cols: 2,
+            columns: None,
         },
     );
     data.vectors.insert(

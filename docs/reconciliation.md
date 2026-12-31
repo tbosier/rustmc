@@ -95,7 +95,9 @@ step, so chain, draw and horizon keep their meaning. The bottom series are recon
 first and every aggregate is then their sum, so each draw adds up to within rounding.
 Intervals are pointwise and equal-tailed, and use the same quantile rule as every other
 forecast. `rmc.ForecastDraws.from_result(result)` gives a `ForecastDraws` with the node
-names as series labels, for saving and scoring.
+names as series labels, for saving and scoring. `result.uncertainty_kind` is the label of
+the forecast that was reconciled, so a prior predictive stays labeled as one; it is
+`None` for arrays and for a `ForecastDraws` without a label, such as a scenario mixture.
 
 `reconcile` also accepts, in place of the array:
 
@@ -200,19 +202,23 @@ base forecast for every node. Give each cell the node's name as its ID:
 
 ```python
 prior = rmc.InverseGammaPrior(3.0, 1.0)
-model = rmc.BayesianLocalLevel(process_variance_prior=prior,
-                               observation_variance_prior=prior)
 small = rmc.Hierarchy.from_labels([("north",), ("south",)])
 history = 50 + np.cumsum(rng.normal(0, 1, (40, 2)), axis=0)
 series = history @ small.summing_matrix.T                # (time, node): total, north, south
-batch = model.fit_batch(list(series.T), ids=small.node_names,
-                        chains=2, draws=200, warmup=200, seed=1)
+# Each node starts at its own level, far from the default initial_mean of 0.
+models = [rmc.BayesianLocalLevel(process_variance_prior=prior,
+                                 observation_variance_prior=prior,
+                                 initial_mean=node[0]) for node in series.T]
+batch = models[0].fit_batch(list(series.T), ids=small.node_names, models=models,
+                            chains=2, draws=200, warmup=200, seed=1)
 forecast = batch.forecast(4, seed=2)
 coherent = rmc.reconcile(forecast, small, method="ols")
 print(coherent.observation_mean[:, 0])
 ```
 
-These draws are independent across nodes, so the previous section applies.
+These draws are independent across nodes, so the previous section applies. So are the
+draws of forecasting models fitted node by node with the same seed, unless two nodes have
+identical observations (see [forecast seeds](reference.md#forecast-seeds)).
 
 ## What the tests check
 

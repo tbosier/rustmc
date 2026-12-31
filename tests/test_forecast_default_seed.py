@@ -16,8 +16,6 @@ STEPS = 5
 
 
 def series():
-    # The values pinned below were generated on unmodified main from this
-    # series, with these models and sampler settings.
     rng = np.random.default_rng(0)
     return np.cumsum(rng.normal(size=30)) + 10
 
@@ -25,6 +23,13 @@ def series():
 def local_level():
     return mc.BayesianLocalLevel(process_variance_prior=IG(2.5, 0.3), observation_variance_prior=IG(2.5, 0.6),
                                  initial_mean=10.0, initial_variance=4.0)
+
+
+def local_linear_trend():
+    return mc.BayesianLocalLinearTrend(
+        level_variance_prior=IG(3.0, 0.24), slope_variance_prior=IG(3.0, 0.04),
+        observation_variance_prior=IG(3.0, 0.70), initial_level=10.0, initial_slope=0.0,
+        initial_level_variance=4.0, initial_slope_variance=1.0, initial_level_slope_covariance=0.0)
 
 
 def autoregression():
@@ -45,10 +50,6 @@ def fits(seed):
         period=4, level_variance_prior=IG(3.0, 0.16), seasonal_variance_prior=IG(3.0, 0.08),
         observation_variance_prior=IG(3.0, 0.36), initial_level=10.0, initial_seasonal_effects=[0.0] * 4,
         initial_level_variance=4.0, initial_seasonal_variance=2.0)
-    trend = mc.BayesianLocalLinearTrend(
-        level_variance_prior=IG(3.0, 0.24), slope_variance_prior=IG(3.0, 0.04),
-        observation_variance_prior=IG(3.0, 0.70), initial_level=10.0, initial_slope=0.0,
-        initial_level_variance=4.0, initial_slope_variance=1.0, initial_level_slope_covariance=0.0)
     hurdle = mc.BayesianHurdleLogNormal(IG(4.0, 0.03), IG(4.0, 0.3), initial_log_level=0.0, initial_variance=0.2)
     hierarchical = mc.BayesianHierarchicalMean(group_variance_prior=IG(3.0, 2.0),
                                                program_variance_prior=IG(3.0, 2.0),
@@ -59,7 +60,7 @@ def fits(seed):
     built = {
         "local_level": (local_level().fit(y, seed=seed, **SMALL), {}),
         "seasonal": (seasonal.fit(y, seed=seed, **SMALL), {}),
-        "trend": (trend.fit(y, seed=seed, **SMALL), {}),
+        "trend": (local_linear_trend().fit(y, seed=seed, **SMALL), {}),
         "ar": (autoregression().fit(y, chains=2, draws=20, seed=seed), {}),
         "hurdle": (hurdle.fit(amounts, seed=seed, **SMALL), {}),
         "hierarchical": (hierarchical.fit([y[:15], y[15:]], [0, 1], seed=seed, **SMALL), {}),
@@ -147,28 +148,28 @@ def test_fits_with_one_posterior_but_different_seeds_forecast_with_different_noi
         np.testing.assert_array_equal(draws(other.forecast(STEPS, seed=5)), draws(fit.forecast(STEPS, seed=5)))
 
 
-def test_explicit_seeds_reproduce_the_draws_of_0_16_0():
-    # Generated on unmodified main (0.16.0) from fits with seed 7:
-    # `forecast(5, seed=1234)` and `forecast(5)`, whose seed was then 43. Each
-    # entry is the first and last path, and the sum and sum of squares of the
-    # whole (chain, draw, step) array. This is a tripwire for two models; the
-    # pull request compared every forecasting fit bit for bit against 0.16.0.
+def test_a_seeded_forecast_draws_the_pinned_values():
+    # `forecast(5, seed=1234)` and `forecast(5, seed=43)` of fits with seed 7,
+    # recorded for the release that keys streams to the data. Each entry is
+    # the first and last path, and the sum and sum of squares of the whole
+    # (chain, draw, step) array. A failure means that a release would change
+    # every user's seeded draws: do that only on purpose, and say so.
     y = series()
     pinned = {
         "ar": (autoregression().fit(y, chains=2, draws=20, seed=7), {
-            1234: ([5.862853728901711, 4.695736091361868, 5.33824987138083, 6.1512315229692724, 6.8748621624389985],
-                   [7.388665322820059, 7.701204870008072, 8.531722540550998, 9.017949487781092, 8.513349172998417],
-                   1392.2430583262822, 10310.490496488714),
-            43: ([6.892016211437379, 8.165381568399855, 8.459536077298674, 9.247011165760517, 9.294057887922019],
-                 [6.7575401171742335, 6.443333863241226, 5.876775202097862, 5.480815958877119, 4.926419452304839],
-                 1415.901066059164, 10656.754194058922)}),
-        "local_level": (local_level().fit(y, seed=7, **SMALL), {
-            1234: ([5.46145048656795, 4.764989043635614, 4.797819192207966, 5.053562510781275, 3.611268248810709],
-                   [8.703856076090986, 7.554915394016223, 7.832262632021574, 8.567090551574758, 8.428312954625172],
-                   1289.7708588736348, 8707.934225692861),
-            43: ([6.9783653784374655, 8.74612635517087, 6.464532377835929, 8.990723579311858, 9.812847960734416],
-                 [6.849451674399648, 5.645224085497065, 4.505001534017391, 5.085434407078898, 5.258969255565705],
-                 1266.3643139949163, 8406.764046929376)}),
+            1234: ([6.904674507100355, 7.519257621813597, 6.1030809894714055, 6.819324706144491, 6.775591438839383],
+                   [6.603320079244604, 6.466573905663936, 5.951432084875334, 6.0806147659057705, 5.656729267316352],
+                   1372.2121841501903, 9700.738310102),
+            43: ([4.633759067985362, 5.494288428396128, 6.178563346841791, 6.5920214243450435, 5.752758865341148],
+                 [5.617901446602623, 5.577349781236505, 5.444534737186195, 5.994284836372819, 5.845469578755029],
+                 1326.8328108706637, 9470.67814827346)}),
+        "trend": (local_linear_trend().fit(y, seed=7, **SMALL), {
+            1234: ([5.316861107728287, 4.9114637427422245, 5.61695984859489, 5.32297707230949, 4.0772356950698905],
+                   [6.279992046600618, 5.654923834667202, 5.160334419905137, 4.491024563586009, 4.044774103383147],
+                   1075.7774220762103, 6258.984763469303),
+            43: ([4.124907203540164, 3.6014544631738845, 5.326665293637464, 3.17283047995455, 3.145974564417899],
+                 [6.2588864580898536, 5.524319656432551, 4.6262181681662895, 4.49265564940673, 4.228369647537063],
+                 1085.670256510442, 6424.175973726029)}),
     }
     for name, (fit, by_seed) in pinned.items():
         for seed, (first, last, total, squares) in by_seed.items():
@@ -220,13 +221,15 @@ def test_batch_default_seeds_survive_a_failed_cell():
 def test_structural_artifacts_record_the_seed_and_old_ones_keep_the_old_default():
     fit = structural_model().fit(series(), seed=7, **SMALL)
     artifact = json.loads(fit.to_json())
-    assert (artifact["version"], artifact["posterior"]["seed"]) == (2, 7)
+    assert (artifact["version"], artifact["posterior"]["seed"]) == (3, 7)
     restored = mc.StructuralFit.from_json(fit.to_json())
     assert restored.default_forecast_seed == fit.default_forecast_seed
     np.testing.assert_array_equal(draws(restored.forecast(STEPS)), draws(fit.forecast(STEPS)))
     # A version 1 artifact, written before the seed was recorded, forecasts
     # without a seed with 43, the 0.16.0 default.
-    del artifact["posterior"]["seed"]
+    for field in ("seed", "states_integrated_out", "initial_state"):
+        del artifact["posterior"][field]
+    del artifact["chains"], artifact["draws"]
     artifact["version"] = 1
     old = mc.StructuralFit.from_json(json.dumps(artifact))
     assert old.default_forecast_seed == 43

@@ -7,7 +7,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rustmc_core::bayesian_regression::{
     self as core, GaussianCoefficientPrior, RegressionConfig, RegressionForecast,
-    RegressionPosterior,
+    RegressionPosterior, SAMPLER_NAME,
 };
 use rustmc_core::forecast_common::{path_means, path_quantiles};
 use rustmc_core::state_space::StateSpaceError;
@@ -74,6 +74,7 @@ pub(crate) fn fit(
     })?;
     let config = config(prior.inner.clone()).map_err(inference_error)?;
     let design = real_matrix(exog, "exog")?;
+    let columns = training_columns(exog, &design, "exog")?;
     let posterior = py
         .allow_threads(|| core::fit_regression(&observations, &design, &config))
         .map_err(inference_error)?;
@@ -82,6 +83,7 @@ pub(crate) fn fit(
         PyBayesianRegressionFit {
             posterior: Arc::new(posterior),
             observations: observations.into(),
+            columns,
         },
     )?
     .into_any())
@@ -92,13 +94,16 @@ pub(crate) fn fit(
 pub(crate) struct PyBayesianRegressionFit {
     pub(crate) posterior: Arc<RegressionPosterior>,
     pub(crate) observations: Arc<[f64]>,
+    /// The names of the training design's columns, which a future design with
+    /// names must have too.
+    pub(crate) columns: Columns,
 }
 impl ForecastFit for PyBayesianRegressionFit {
     fn fit_seed(&self) -> u64 {
         self.posterior.config.seed
     }
     fn sampler(&self) -> &'static str {
-        "joint conjugate Gibbs/FFBS"
+        SAMPLER_NAME
     }
     fn coverage(&self) -> &'static str {
         "all variance parameters, regression coefficients and terminal structural states; historical states are not retained"
@@ -106,8 +111,6 @@ impl ForecastFit for PyBayesianRegressionFit {
     fn report(&self) -> DiagnosticsReport {
         self.posterior.diagnostics()
     }
-    /// The core rule, plus the local-linear-trend limitation for a trend
-    /// fitted with `exog`.
     fn warnings(&self) -> Vec<rustmc_core::diagnostics::FitWarning> {
         self.posterior.warnings()
     }
@@ -216,6 +219,7 @@ impl PyBayesianRegressionFit {
             InferenceError::new_err("future exog is required for regression forecasts")
         })?;
         let design = real_matrix(exog, "exog")?;
+        match_columns(self.columns.as_deref(), exog, "exog")?;
         if design.len() != steps {
             return Err(InferenceError::new_err(
                 "future exog row count must equal steps",
