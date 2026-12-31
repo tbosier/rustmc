@@ -933,7 +933,7 @@ name = "rustmc_core"
 version = "0.17.0"
 dependencies = [
  "faer",
- "pulp 0.18.22",
+ "pulp 0.21.5",
  "rand",
  "rand_chacha",
  "rand_distr",

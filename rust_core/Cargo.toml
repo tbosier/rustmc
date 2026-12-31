@@ -24,7 +24,7 @@ rand_distr = "0.4"
 faer = { version = "0.19", features = ["rayon"] }
 # The version faer 0.19 already depends on, used to run the narrow
 # matrix-product loops with FMA enabled where the CPU has it.
-pulp = "0.18"
+pulp = "0.21"
 serde = { version = "1", features = ["derive"] }
 # `unbounded_depth` lets `model::json` parse past 128 levels, under its own limit.
 serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }
