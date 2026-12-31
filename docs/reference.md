@@ -1414,47 +1414,49 @@ integrated out by a Kalman filter. `benchmarks/state_variance_mixing.py` fits ea
 sampler to series simulated from its own model in five regimes at 200 and 1000 points,
 three data seeds each, with 4 chains, 300 warmup and 500 draws. Each row gives, over
 those ten settings, the range of the worst R-hat over seeds and the smallest bulk ESS
-of any fit, out of 2000 draws. "Before" is the same run with the samplers this change
+of any fit, out of 2000 draws. "Before" is the same benchmark with the samplers this change
 replaced, which are those of 0.16.0; "same" marks the two models that already integrated
 their states out. The full output is in
-`benchmarks/results/2026-12-28-state-variance-mixing-before.txt` and `-after.txt`:
+`benchmarks/results/2026-12-30-state-variance-mixing-0.17.0.txt` and
+`benchmarks/results/2026-12-28-state-variance-mixing-before.txt`:
 
 | Fit | Variance | Worst R-hat over the ten settings | Smallest bulk ESS | Before |
 |---|---|---|---|---|
-| BayesianLocalLevel | `process_variance` | 1.002 to 1.006 | 1308 | 1.004 to 1.171, ESS 18 |
-| BayesianLocalLevel with exog | `process_variance` | 1.001 to 1.004 | 1312 | 1.007 to 1.250, ESS 13 |
-| BayesianLocalLinearTrend | `level_variance` | 1.001 to 1.008 | 388 | same |
-| BayesianLocalLinearTrend | `slope_variance` | 1.001 to 1.007 | 474 | same |
-| BayesianLocalLinearTrend with exog | `level_variance` | 1.001 to 1.013 | 340 | 1.109 to 2.621, ESS 5 |
-| BayesianLocalLinearTrend with exog | `slope_variance` | 1.001 to 1.010 | 414 | 1.057 to 1.757, ESS 6 |
-| BayesianSeasonalLocalLevel | `level_variance` | 1.001 to 1.006 | 1188 | 1.011 to 1.282, ESS 11 |
-| BayesianSeasonalLocalLevel | `seasonal_variance` | 1.000 to 1.005 | 1421 | 1.031 to 1.595, ESS 7 |
-| BayesianSeasonalLocalLevel with exog | `level_variance` | 1.002 to 1.008 | 1105 | 1.012 to 1.221, ESS 17 |
-| BayesianSeasonalLocalLevel with exog | `seasonal_variance` | 1.000 to 1.008 | 1461 | 1.034 to 1.423, ESS 8 |
-| BayesianSeasonalLocalLevel, ma1 noise | `level_variance` | 1.000 to 1.006 | 960 | same |
-| BayesianSeasonalLocalLevel, ma1 noise | `seasonal_variance` | 1.002 to 1.004 | 1299 | same |
-| BayesianSeasonalLocalLevel, ma1 noise | `observation_variance` | 1.001 to 1.005 | 985 | same |
-| BayesianSeasonalLocalLevel, ma1 noise | `ma_coefficient` | 1.002 to 1.009 | 1145 | same |
-| BayesianHurdleLogNormal | `process_variance` | 1.002 to 1.005 | 1221 | 1.019 to 1.294, ESS 11 |
-| StructuralModel dynamic regression | `level.innovation[0]` | 1.001 to 1.005 | 707 | 1.027 to 1.270, ESS 11 |
-| StructuralModel dynamic regression | `x.innovation[0]` | 1.001 to 1.007 | 1105 | 1.154 to 1.544, ESS 7 |
-| StructuralModel level | `level.innovation[0]` | 1.003 to 1.006 | 1322 | 1.016 to 1.201, ESS 15 |
-| StructuralModel level and harmonics | `level.innovation[0]` | 1.002 to 1.005 | 746 | 1.024 to 1.239, ESS 15 |
-| StructuralModel level and harmonics | `season.innovation[0]` | 1.001 to 1.014 | 593 | 1.240 to 2.308, ESS 5 |
-| StructuralModel level and harmonics | `season.innovation[1]` | 1.000 to 1.012 | 564 | 1.211 to 2.505, ESS 5 |
-| StructuralModel level and harmonics | `season.innovation[2]` | 1.001 to 1.011 | 628 | 1.116 to 2.296, ESS 5 |
-| StructuralModel level and harmonics | `season.innovation[3]` | 1.000 to 1.009 | 582 | 1.144 to 2.575, ESS 5 |
-| StructuralModel trend | `trend.innovation[0]` | 1.002 to 1.012 | 340 | 1.063 to 2.587, ESS 5 |
-| StructuralModel trend | `trend.innovation[1]` | 1.001 to 1.009 | 385 | 1.063 to 1.415, ESS 9 |
-| StructuralModel trend, Student-t | `trend.innovation[0]` | 1.002 to 1.017 | 301 | 1.052 to 1.872, ESS 6 |
-| StructuralModel trend, Student-t | `trend.innovation[1]` | 1.001 to 1.010 | 384 | 1.086 to 1.764, ESS 6 |
-| StructuralModel trend, damping 0.9 | `trend.innovation[0]` | 1.002 to 1.017 | 350 | 1.080 to 2.387, ESS 5 |
-| StructuralModel trend, damping 0.9 | `trend.innovation[1]` | 1.002 to 1.016 | 425 | 1.082 to 1.882, ESS 6 |
+| BayesianLocalLevel | `process_variance` | 1.001 to 1.007 | 1274 | 1.004 to 1.171, ESS 18 |
+| BayesianLocalLevel with exog | `process_variance` | 1.001 to 1.004 | 1208 | 1.007 to 1.250, ESS 13 |
+| BayesianLocalLinearTrend | `level_variance` | 1.001 to 1.017 | 341 | same |
+| BayesianLocalLinearTrend | `slope_variance` | 1.001 to 1.012 | 398 | same |
+| BayesianLocalLinearTrend with exog | `level_variance` | 1.001 to 1.015 | 309 | 1.109 to 2.621, ESS 5 |
+| BayesianLocalLinearTrend with exog | `slope_variance` | 1.001 to 1.009 | 399 | 1.057 to 1.757, ESS 6 |
+| BayesianSeasonalLocalLevel | `level_variance` | 1.001 to 1.007 | 1299 | 1.011 to 1.282, ESS 11 |
+| BayesianSeasonalLocalLevel | `seasonal_variance` | 1.001 to 1.007 | 1443 | 1.031 to 1.595, ESS 7 |
+| BayesianSeasonalLocalLevel with exog | `level_variance` | 1.001 to 1.004 | 1135 | 1.012 to 1.221, ESS 17 |
+| BayesianSeasonalLocalLevel with exog | `seasonal_variance` | 1.001 to 1.005 | 1341 | 1.034 to 1.423, ESS 8 |
+| BayesianSeasonalLocalLevel, ma1 noise | `level_variance` | 1.001 to 1.005 | 866 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `seasonal_variance` | 1.001 to 1.006 | 1122 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `observation_variance` | 1.001 to 1.006 | 847 | same |
+| BayesianSeasonalLocalLevel, ma1 noise | `ma_coefficient` | 1.001 to 1.006 | 1063 | same |
+| BayesianHurdleLogNormal | `process_variance` | 1.001 to 1.005 | 1139 | 1.019 to 1.294, ESS 11 |
+| StructuralModel dynamic regression | `level.innovation[0]` | 1.000 to 1.006 | 812 | 1.027 to 1.270, ESS 11 |
+| StructuralModel dynamic regression | `x.innovation[0]` | 1.001 to 1.006 | 1127 | 1.154 to 1.544, ESS 7 |
+| StructuralModel level | `level.innovation[0]` | 1.000 to 1.005 | 1297 | 1.016 to 1.201, ESS 15 |
+| StructuralModel level and harmonics | `level.innovation[0]` | 1.002 to 1.007 | 894 | 1.024 to 1.239, ESS 15 |
+| StructuralModel level and harmonics | `season.innovation[0]` | 1.001 to 1.005 | 597 | 1.240 to 2.308, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[1]` | 1.000 to 1.005 | 632 | 1.211 to 2.505, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[2]` | 1.001 to 1.009 | 620 | 1.116 to 2.296, ESS 5 |
+| StructuralModel level and harmonics | `season.innovation[3]` | 1.000 to 1.007 | 610 | 1.144 to 2.575, ESS 5 |
+| StructuralModel trend | `trend.innovation[0]` | 1.002 to 1.009 | 418 | 1.063 to 2.587, ESS 5 |
+| StructuralModel trend | `trend.innovation[1]` | 1.002 to 1.008 | 504 | 1.063 to 1.415, ESS 9 |
+| StructuralModel trend, Student-t | `trend.innovation[0]` | 1.002 to 1.015 | 209 | 1.052 to 1.872, ESS 6 |
+| StructuralModel trend, Student-t | `trend.innovation[1]` | 1.002 to 1.006 | 315 | 1.086 to 1.764, ESS 6 |
+| StructuralModel trend, damping 0.9 | `trend.innovation[0]` | 1.003 to 1.015 | 272 | 1.080 to 2.387, ESS 5 |
+| StructuralModel trend, damping 0.9 | `trend.innovation[1]` | 1.002 to 1.012 | 361 | 1.082 to 1.882, ESS 6 |
 
 At these 500 draws per chain the worst fits still miss this library's thresholds, an R-hat
-of 1.01 and an ESS of 400, and are flagged. The harmonics miss on R-hat, the plain
-`BayesianLocalLinearTrend` on ESS, and the other four trends on both. Give those more
-draws. The `warnings()` of a fit are still the check to read.
+of 1.01 and an ESS of 400, and are flagged. In this run those were trends: both kinds of
+`BayesianLocalLinearTrend`, and the damped and Student-t structural ones. In an earlier
+run with other random streams the plain structural trend and the harmonics missed too.
+Give such fits more draws. The `warnings()` of a fit are still the check to read.
 
 The models with one state variance have no second one, so two of their ten settings
 repeat two others.
