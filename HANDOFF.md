@@ -30,18 +30,20 @@ Version 0.17.0 is out on PyPI and crates.io. Nothing here has been released sinc
 - **#107** CI runs its jobs side by side. A pull request takes about 19 minutes, down from 39.
 - **#109** serde_json, crossbeam-epoch and rand past their security advisories. pyo3 is left,
   in #108.
+- **#106** `AGENTS.md` with the rule to open an issue first, issue forms, a pull request
+  template and `SECURITY.md`. Open the "new issue" page once and look at the forms: nobody has
+  seen them on GitHub yet.
 
 ## Open pull requests
 
 | PR | What | Left to do |
 |---|---|---|
-| #106 | `AGENTS.md`, issue forms, pull request template, `SECURITY.md` (fixes #103) | Merge when green. Then open the "new issue" page once and look at the forms. |
 | #110 | Rust tests on ARM Linux, macOS and Windows, `cargo deny`, a check that every wheel arrived, a weekly run (fixes #104) | One test fails on Windows, see below. Bring it up to date with `main`. After the merge, start the "Weekly" workflow by hand once. |
 
 **The Windows failure in #110** is `centered_eight_schools_reports_bad_geometry` in
 `rust_core/tests/recovery_suite.rs`. It wants the diagnostics to call one fit unhealthy, with
-one seed. On Windows that seed gave a healthy fit (worst R-hat 1.008, smallest ESS 525), so
-the test fails. The divergences it also asks for were there. I read this as a test that
+one seed. On Windows every parameter of that fit met the standard (R-hat 1.01, ESS 400), so the
+test fails. The divergences it also asks for were there. I read this as a test that
 passed on Linux by luck, not as a fault in the sampler. Check a share over several seeds
 instead. The macOS job was canceled before it started, so those tests still have not run.
 
@@ -63,11 +65,11 @@ Linux. Left to do:
 
 **`docs/reference-split`** (part of #105). The API reference as topic pages, with the missing
 classes added, old links redirected, and `scripts/check_reference.py`.
-It is work in progress:
-all 101 public names have an entry, 358 signatures match 0.17.0, all 36 old anchors land in
+It is work in progress: all 101 public names have an entry, 358 signatures match 0.17.0, all 36 old anchors land in
 the right place, and the strict build passes. Left to do:
 
-- Two sentences in `docs/reference/forecasting-workflow.md` are wrong. `ForecastSession` does
+- The reviewer's log calls two sentences in `docs/reference/forecasting-workflow.md` wrong.
+  Check them, then fix them. `ForecastSession` does
   work with the hierarchical mean when the series have equal lengths, and
   `BacktestResult.summary()` averages over observed outcomes, not over folds.
 - In `building-models.md`, check the sentence on prior draws "reweighted by any `potential()`".
