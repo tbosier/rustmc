@@ -20,7 +20,7 @@ categories = ["science", "algorithms"]
 rayon = "1"
 rand = "0.8"
 rand_chacha = "0.3"
-rand_distr = "0.4"
+rand_distr = "0.6"
 faer = { version = "0.19", features = ["rayon"] }
 # The version faer 0.19 already depends on, used to run the narrow
 # matrix-product loops with FMA enabled where the CPU has it.
