@@ -3,6 +3,17 @@
 rustmc welcomes focused contributions that improve correctness, repeated inference,
 partial pooling, and deployment.
 
+## Start with an issue
+
+Open an [issue](https://github.com/tbosier/rustmc/issues/new/choose) before you fix
+something, and link it from the pull request: `Fixes #123`, or `Part of #123` if some of
+it is left. An issue shows others what is known and what is being worked on, and it is a
+cheap place to find out that a change is not wanted. Search first, and reproduce the
+problem on `main`. Small finds can share one issue. A typo or a broken link needs none.
+
+Coding agents follow the same rule. [AGENTS.md](AGENTS.md) has their instructions. Report
+a security problem as [SECURITY.md](SECURITY.md) says, not in an issue.
+
 ## Development setup
 
 ```bash
@@ -60,13 +71,9 @@ correct. State limitations and negative benchmark results plainly.
 
 ## Pull requests
 
-Keep each pull request narrow enough to review. Include:
-
-- the problem and intended behavior;
-- tests or independent evidence;
-- commands actually run;
-- compatibility or migration effects; and
-- remaining limitations.
+Keep each pull request narrow enough to review. The
+[template](.github/pull_request_template.md) asks for the issue, the problem, the change,
+the evidence with the commands you ran, compatibility, and what is left.
 
 Generated files, local worktrees, editor logs, and internal review notes do not belong in
 the repository.
