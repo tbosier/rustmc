@@ -49,8 +49,8 @@ given the others, which ended the slow mixing measured in 0.16.0. An interweavin
 update of the old trend sampler was tried first; on the twelve series of its mixing test
 it raised the level variance's bulk ESS only to 13 to 181, and it was not kept. The
 trends are slowest, in the balanced regime at 1000 points, where the level variance's
-smallest bulk ESS is 301 to 388 out of 2000 draws, and with a near-zero observation
-variance, where it is 397 to 503; a joint update of the three variances may help there.
+smallest bulk ESS is 209 to 418 out of 2000 draws, and with a near-zero observation
+variance, where it goes down to 311; a joint update of the three variances may help there.
 Structural models with several harmonics take the longest per sweep, since each variance
 needs its own filter passes.
 

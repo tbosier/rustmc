@@ -6,27 +6,40 @@ versioning while the public API is stabilized.
 
 ## [Unreleased]
 
-## [0.17.0] - 2026-12-30
+## [0.17.0] - 2026-12-31
 
 Upgrade if you use the forecasting models. Several could give wrong numbers in 0.16.0,
 sometimes with failed records in `warnings()` and sometimes without any. The entries under
 Fixed say which. Before you upgrade:
 
 - Seeded results change for nearly every fit and forecast.
-- A Gaussian series that starts far from 0 needs `initial_mean`. With the default of 0 its
-  forecast intervals can be far too wide, and `warnings()` now says so.
+- A Gaussian series that starts far from 0 needs a starting level near it. That is
+  `initial_mean` of `BayesianLocalLevel`, and `initial_level` of `BayesianLocalLinearTrend`
+  and `BayesianSeasonalLocalLevel`. With the default of 0, forecast intervals can be far
+  too wide. `warnings()` now reports this as `prior_conflict`. It can miss some cases, and
+  the dynamic GLMs do not have the check.
 - Some calls that ran now raise. Examples are DataFrame columns in another order than in
   training, a forecast without `exposure` from a count model fitted with it, and data keys
   that the model does not read.
-- Structural and dynamic GLM fits are saved in new formats that 0.16.0 cannot load. Files
-  saved by 0.16.0 still load.
+- Column names are checked only when training and forecast data both have them. The fit
+  inside a `ForecastSession` (`session.fit`) has none, and neither does a file saved from
+  it, so forecast through the session.
+- Results saved by 0.16.0 keep its faults. Refit structural models with an inferred
+  variance: their old files now always carry a failed `known_limitation` record. Rebuild
+  mixtures of reconciled forecasts: `aggregate()` can still count the totals in an old
+  file twice.
+- A Poisson or negative binomial dynamic GLM saved by 0.16.0 now needs `exposure` to
+  forecast. Pass all ones if it was fitted without any.
+- Structural fits, dynamic GLM fits and graph-model fits with named matrix columns are
+  saved in new formats that 0.16.0 cannot load. Files saved by 0.16.0 still load, except
+  a model or fit with more than 25 million parameters.
 
 ### Breaking changes
 
 A forecast made without a seed now derives its seed from the fit's own seed. Before,
-every forecast defaulted to `seed=43`. Its noise also depends on the posterior it is made
-from, so two fits share it only with the same data and the same seed. Version 1
-structural artifacts keep 43, as described below.
+every forecast defaulted to `seed=43`. Its noise also depends on the posterior draws it is
+made from, so two fits share it only if their seeds and those draws are the same, the
+draws to about 11 digits. Version 1 structural artifacts keep 43, as described below.
 
 - **Forecasts made without a seed draw differently.** `forecast()` on
   `BayesianLocalLevelFit`, `BayesianSeasonalLocalLevelFit`,
@@ -88,7 +101,19 @@ defaults, since they have no fit seed to derive from.
 - Rust only: struct literals of `StructuralPosterior`, `LocalLevelPosterior`,
   `LocalLinearTrendPosterior`, `SeasonalLocalLevelPosterior`, `RegressionPosterior` or
   `HurdleLogNormalPosterior` need the new `initial_state` field (`None` if there is no
-  result), and a `match` on `WarningCode` needs an arm for the new `PriorConflict`.
+  result). `StructuralPosterior` also needs the new `states_integrated_out` field. A
+  `match` on `WarningCode` needs arms for the new `PriorConflict` and `SingleChain`.
+
+These entries under Fixed also change what working code gets:
+
+- `warnings()` of a fit with one chain is never an empty list. It holds a `single_chain`
+  record, so a test for `warnings() == []` now fails on such a fit.
+- `FitResult.predict()`, `posterior_predictive()` and `deterministics()` return as many
+  rows as a response passed in `data` has, where nothing else sets the number of rows.
+- A `ForecastSession` trained on a DataFrame refuses a plain array, and
+  `forecast_scenarios()` with a fit in place of a session refuses DataFrames.
+- `naive_forecast()` takes only an integer `seed`, as documented. `None`, a NumPy
+  `Generator` and a `SeedSequence` worked before and now raise `TypeError`.
 
 ### Added
 
@@ -131,7 +156,7 @@ defaults, since they have no fit seed to derive from.
   roughly 27 or more orders of magnitude below the initial ones and part of the state is
   never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
   `observation_noise="iid"` is the model as it was. In `benchmarks/state_variance_mixing.py`, simulated with
-  `theta` 0.4, the worst R-hat over the ten settings was 1.000 to 1.009 for every
+  `theta` 0.4, the worst R-hat over the ten settings was 1.001 to 1.006 for every
   parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
   and the observation variance mixed slower (bulk ESS 148 to 497 of 2000 draws, R-hat
   up to 1.032) in `benchmarks/seasonal_ma1_validation.py`. On one 14-step series with a
@@ -227,7 +252,8 @@ defaults, since they have no fit seed to derive from.
   Rust only; the Python bindings do not expose it yet.
 - The NUTS and HMC blocks run the crate's only NUTS and HMC code. The chain loops in
   `nuts.rs` and `hmc.rs` now drive a per-transition state (`NutsChain`, `HmcChain`)
-  that the blocks drive too. This does not change seeded draws: 48 seeded NUTS and HMC fits
+  that the blocks drive too. That change alone moved no seeded draw (the new random streams
+  under Fixed do): 48 seeded NUTS and HMC fits
   (graph and custom targets, every metric kind, warmups from 20 to 500, a fixed and a
   searched step size) and both experimental frozen and adapted fits give the same draws
   and transition records to the bit before and after. The ignored test
@@ -360,7 +386,9 @@ defaults, since they have no fit seed to derive from.
   `naive_forecast()`. Consequences:
   - **Seeded draws of every fit, forecast, graph prediction and `naive_forecast()`
     change**, except for a graph model with no data.
-  - Series with identical observations still share a stream at one seed.
+  - Series with identical observations still share a stream at one seed. So do forecasts
+    of fits whose posterior draws are identical, as when every parameter is fixed by hand
+    and the data leave nothing to infer.
   - A graph model without a likelihood is keyed to all of its data. In one with a
     likelihood, data read only through `potential()` do not count.
   - Prior simulations are not keyed, so that two priors can be compared at one seed.
@@ -383,7 +411,7 @@ defaults, since they have no fit seed to derive from.
   variance by a slice step with the states integrated out by a Kalman filter. In
   `benchmarks/state_variance_mixing.py` (ten settings per model, 4 chains of 500 draws)
   the worst R-hat of a state variance fell from 2.62 to 1.017, and the smallest bulk ESS
-  rose from 5 to 301 of 2000 draws. This covers `BayesianLocalLevel`,
+  rose from 5 to 209 of 2000 draws. This covers `BayesianLocalLevel`,
   `BayesianSeasonalLocalLevel`, any of the three models with `exog`,
   `BayesianHurdleLogNormal` and `StructuralModel` with Gaussian or Student-t errors. **Only
   the trends and the seasonal model used to warn about this, so refit any model listed here
@@ -409,9 +437,9 @@ defaults, since they have no fit seed to derive from.
 - `fit_batch` no longer refuses ordinary long or seasonal series that `fit` accepts. Its
   size guard charged each cell for a state path that no sampler keeps, so a weekly
   seasonal model with 300 observations was over the limit. It still counts every chain's
-  working memory where `fit` counts one, so with 4 chains a period above about 1,750 is
-  refused only in a batch. `fit` itself also accepts
-  longer histories than it did, for the same reason.
+  working memory where `fit` counts one, so with 4 chains and the default noise a period
+  just above 1,750 is refused only in a batch. `fit` itself also accepts longer histories
+  than it did, for the same reason.
 - `BayesianAutoRegression` stays accurate when the series is far from zero compared with
   its own movement. It solved normal equations on the raw series, which loses about twice
   as many digits as the data call for. On 120 points of an AR(2) series with unit noise
@@ -515,12 +543,13 @@ defaults, since they have no fit seed to derive from.
   checked against exact probabilities up to 9e15 events. The probability given is itself
   rounded to about 1e-16, so near the 9e15 limit a runoff fit can still be wrong about an
   event expected about once: in one case it left the last period empty 59% of the time
-  instead of 50%. At 1e15 and below it was right. **Seeded draws change** for
+  instead of 50%. At 1e15 and below it was right. Besides the new random streams of every
+  fit, **seeded draws change** for
   runoff fits with a known ultimate that has two or more open lag categories, if a split
   expects at least 10 events on both sides or divides more than 2^31 - 1. Later draws in
   the same chain can change with them, including those for unknown ultimates. The three
   Rust samplers change when the probability they draw with gives at least 10 expected
-  successes and 10 failures. Other draws stay the same, except for up to about 3 in a
+  successes and 10 failures. This change leaves other draws alone, except for up to about 3 in a
   million at 1e9 events, where the old rounding mattered.
 - `ScenarioForecast.mixture()` of a reconciled forecast now keeps the marker that its
   series are hierarchy nodes, so `aggregate()` without weights raises instead of
