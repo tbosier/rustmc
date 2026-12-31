@@ -1,0 +1,80 @@
+name: Weekly
+
+# What is too slow for every pull request, or can break without a change here: a new
+# security advisory, or a new release of something the tests install.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  samplers:
+    name: Sampler gates over many seeds
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # Tests that carry #[ignore] because they fit a model hundreds of times. Named one
+      # by one: other ignored tests only print a measurement, or reproduce an open finding.
+      - run: cargo test --release -p rustmc_core --test modeling_exactness -- --ignored --exact the_modeling_gate_over_twenty_seeds_per_case
+      - run: cargo test --release -p rustmc_core --test ad_sampler -- --ignored --exact the_ad_gate_over_twenty_seeds_per_style
+      - run: cargo test --release -p rustmc_core --lib -- --ignored --exact decision::tests::decision_mcse_calibration_over_3000_replicates
+
+  python:
+    name: Python suite with the newest dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.14"
+      - run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install maturin numpy pytest arviz pandas polars
+          VIRTUAL_ENV="$PWD/.venv" .venv/bin/maturin develop --release --manifest-path python_bindings/Cargo.toml
+      # `-m` replaces the default in pyproject.toml, which leaves out the network tests.
+      - run: .venv/bin/python -m pytest -q -m "network or not network" tests
+
+  dependencies:
+    name: Dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  # A scheduled run that fails shows up nowhere, so say it where the work is tracked.
+  report:
+    name: Open an issue if something failed
+    needs: [samplers, python, dependencies]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The weekly checks fail
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          number=$(gh issue list --state open --label ci --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "It failed again: $RUN"
+          else
+            gh issue create --title "$TITLE" --label ci --body "The scheduled run failed: $RUN"
+          fi
