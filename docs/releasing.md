@@ -30,7 +30,7 @@ Both registries publish from CI when the matching `vX.Y.Z` tag is pushed; neithe
 published by hand. The tag triggers `.github/workflows/ci.yml`, whose release path
 requires Rust tests/package verification, version checks (including the tag),
 source installs on CPython 3.11 and 3.12, and wheel installs across CPython
-3.9–3.14. Each release wheel is then built and installed on a matching native
+3.9–3.14. Each release wheel is built and installed on a matching native
 platform; a clean temporary environment runs the full Python tests against that exact
 wheel before upload.
 The source archive is likewise installed and tested before upload. Pull requests run
@@ -62,7 +62,7 @@ skips files PyPI already holds. See
 Release builds use CPython 3.11 and retain the `cp39-abi3` compatibility tag. Native
 Linux ARM and Intel/ARM macOS jobs use standard GitHub-hosted runner labels; see
 [GitHub's runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
-The earlier Linux matrix separately verifies the advertised Python compatibility
+A separate Linux matrix verifies the advertised Python compatibility
 floor. Test commands can also be run locally after building exactly one artifact:
 
 ```bash

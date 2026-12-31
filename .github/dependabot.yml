@@ -1,0 +1,20 @@
+# Updates come once a month, grouped. A major version of a crate gets its own pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  # A new version of a numeric crate can move seeded draws in the last digits. Read the
+  # changelog and the example pages before merging one.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
