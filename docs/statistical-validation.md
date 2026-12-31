@@ -8,7 +8,7 @@ not need it to use the library.
 Many results below come from a dated file in `benchmarks/results/`. Before 2026-12-28 a
 graph fit's random stream did not depend on its observations. The same commands now give
 those fits other draws from the same samplers, except where the data are written into the
-graph as constants (see [forecast seeds](reference.md#forecast-seeds)).
+graph as constants (see [forecast seeds](reference/forecasting-workflow.md#forecast-seeds)).
 
 Run `python -m benchmarks.validate_posteriors --output /tmp/posteriors.json` after
 building rustmc. The command returns a nonzero status if a fit or gate fails.
@@ -503,5 +503,5 @@ tail ESS of at least 400 for every variance. It leaves out the plain local linea
 and the MA(1) seasonal model, whose samplers already integrated the states out. The samplers of 0.16.0, which drew each variance given sampled states, fail all
 eleven of its tests, with a smallest bulk ESS of 7 to 258 per fitted series.
 `benchmarks/state_variance_mixing.py` covers more regimes and longer series, and the
-reference's [state-variance mixing](reference.md#state-variance-mixing) section lists its
+reference's [state-variance mixing](reference/results.md#state-variance-mixing) section lists its
 results.

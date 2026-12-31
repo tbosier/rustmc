@@ -133,6 +133,5 @@ ran.
   dimensions, prediction, and saving a model.
 - **[Forecasting workflows](forecasting-workflows.md)** — fitting, predicting, and
   backtesting time series.
-- **[API reference](reference.md)** — per-class arguments, output shapes, and stated
-  limits. It does not yet cover every public class; `StructuralModel` and
-  `BayesianDynamicGLM` are documented in their guides instead.
+- **[API reference](reference/index.md)** — arguments, output shapes, errors and stated
+  limits of every public name.

@@ -56,7 +56,7 @@ Duplicate IDs, wrong batch lengths, or invalid execution options always raise.
 `batch.diagnostics()` maps successful IDs to parameter reports and failed IDs to
 `None`; `batch.warnings()` maps them to fit warnings the same way, and
 `batch.flagged()` lists the successful IDs with a failed check (see
-[fit warnings](reference.md#fit-warnings-and-batch-triage)). Forecast errors follow the same contract, including previous fit failures.
+[fit warnings](reference/results.md#fit-warnings-and-batch-triage)). Forecast errors follow the same contract, including previous fit failures.
 
 One private Rayon pool serves the entire call, including nested chain work. `threads`
 and `chunk_size` must be positive; the default worker limit is one. Native execution
@@ -110,7 +110,7 @@ Regression batches accept `exog=[X_cell, ...]` and
 history length and coefficient count across cells. Supply the corresponding
 `exog=[X_future_cell, ...]` to `batch.forecast(steps, ...)`. Missing or malformed
 future designs are per-cell errors, and so is a DataFrame whose
-[columns](reference.md#exog-column-names) are not those of the cell's own training
+[columns](reference/forecasting-workflow.md#exog-column-names) are not those of the cell's own training
 DataFrame, in the same order; a design is also rejected for a cell fitted
 without regression. Static Fourier designs from `fourier_design` use this same
 contract, preserving their time origin in the future rows. Regression diagnostics

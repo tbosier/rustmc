@@ -47,7 +47,7 @@ interval = np.quantile(forecast.observation_samples, [.05, .5, .95], axis=(0, 1)
 Use a level or a trend for the baseline, according to the intended model. Each
 component needs a unique name. Regression columns follow regression-component
 order and then coefficient order inside each component; future exog must contain
-exactly the same columns, which is [checked](reference.md#exog-column-names) if both are
+exactly the same columns, which is [checked](reference/forecasting-workflow.md#exog-column-names) if both are
 DataFrames. Static regression is the default; pass one innovation variance per
 coefficient to select dynamic coefficients. No intercept or centering is added. All
 states have explicit proper Gaussian initial priors describing `x[-1]`, immediately
@@ -144,7 +144,7 @@ with a fit, and 0.12.0's seeded forecasts overstated predictive spread.
 Models and fits support `to_json()` and class-level `from_json(text)` with
 versioned, validated formats. A fit includes model priors, posterior variances,
 paired terminal states, training observation rows, optional state history, the result of
-the [initial state check](reference.md#initial-state-far-from-the-data), and the
+the [initial state check](reference/results.md#initial-state-far-from-the-data), and the
 seed it was fitted with, so a restored fit's `forecast()` without a seed draws what
 the original's did. A fit is written as version 3 of the `rustmc.structural` format,
 which releases up to 0.16.0 cannot load. It records the column names of an exog given as a

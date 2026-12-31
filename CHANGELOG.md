@@ -135,7 +135,7 @@ These entries under Fixed also change what working code gets:
     share.
   - A `StructuralFit` saves the result. One saved by an earlier version reports the check
     as `"unavailable"`.
-  See "Initial state far from the data" in `docs/reference.md`. The reconciliation example
+  See "Initial state far from the data" in `docs/reference/results.md`. The reconciliation example
   and guide had the problem and now set `initial_mean`.
 - Rust only: `MuExpr::nodes()`, `depth()` and `validate_depth()`, and
   `model::MAX_EXPRESSION_DEPTH`.
@@ -154,7 +154,7 @@ These entries under Fixed also change what working code gets:
   `exog`, and needs at least three observed values, two of them neighbors: without a
   neighboring pair the likelihood is the same at `theta` and `-theta`. The filter loses precision when the variances are
   roughly 27 or more orders of magnitude below the initial ones and part of the state is
-  never observed; "Precision limits" in `docs/reference.md` gives the cases. The default
+  never observed; "Precision limits" in `docs/reference/forecasting-models.md` gives the cases. The default
   `observation_noise="iid"` is the model as it was. In `benchmarks/state_variance_mixing.py`, simulated with
   `theta` 0.4, the worst R-hat over the ten settings was 1.001 to 1.006 for every
   parameter, so these fits carry no `known_limitation` record; at `theta` -0.6, `theta`
@@ -206,7 +206,7 @@ These entries under Fixed also change what working code gets:
   funnels collapse into the neck. k-hat exceeded its threshold in every such case
   measured, though it cannot flag a
   mode that no path found, or mass misallocated between modes that different paths
-  found. See [the reference](docs/reference.md#compiledmodelpathfinder).
+  found. See [the reference](docs/reference/fitting.md#compiledmodelpathfinder).
 - `sample(..., init="pathfinder")`, on `CompiledModel` and `rmc.sample`, starts each
   chain at a Pathfinder draw where the log density and gradient are finite, a
   different one per chain while there are enough. The default start is unchanged.

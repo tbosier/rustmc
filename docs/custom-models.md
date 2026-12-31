@@ -68,7 +68,7 @@ in `data` must be finite, but its values do not affect the predictions. Its leng
 dimension that has neither predictors nor an entry in `sizes`; with none of the three, the
 training size is kept.
 A matrix given as a DataFrame must have the training DataFrame's columns in the same
-order; see [matrix columns](reference.md#matrix-column-names).
+order; see [matrix columns](reference/building-models.md#matrix-column-names).
 
 A response that the model also reads as data is an exception: as a predictor in any
 likelihood, or in a deterministic or a potential. `data` must hold it, like any other
@@ -154,7 +154,7 @@ version 2 using the reconstructed coordinates.
 
 Version 3 adds the energy of every transition and, for NUTS, the maximum tree depth
 the chains ran with, which E-BFMI and tree-depth saturation are computed from (see
-[fit warnings](reference.md#fit-warnings-and-batch-triage)). Versions 1 and 2 store
+[fit warnings](reference/results.md#fit-warnings-and-batch-triage)). Versions 1 and 2 store
 neither, so a fit restored from one reports those two checks as unavailable, and
 saving it writes version 2 again, which readers older than version 3 can still load.
 A version 1 or 2 artifact that carries energies is refused.

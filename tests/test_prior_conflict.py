@@ -3,8 +3,8 @@
 Twenty points near 200 are 20 prior standard deviations from the default
 initial_mean=0 with initial_variance=100. The exact posterior explains the
 jump with a process variance near 1,400, but chains can stay near 0.3. At
-about one seed in nine all four do, and R-hat is 1.00 (docs/reference.md,
-"State-variance mixing").
+about one seed in nine all four do, and R-hat is 1.00 (docs/reference/results.md,
+"Initial state far from the data").
 """
 import json
 import re
@@ -209,7 +209,7 @@ def test_a_small_transition_coefficient_is_not_taken_for_rounding():
 
 
 def test_series_from_the_prior_do_not_warn():
-    # The rate over 2,000 series per model and prior is in docs/reference.md.
+    # The rate over 2,000 series per model and prior is in docs/reference/results.md.
     rng = np.random.default_rng(11)
     flagged = 0
     for seed in range(200):

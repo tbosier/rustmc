@@ -373,9 +373,9 @@ VERIFIED_SNIPPETS: dict[str, str] = {"index.md": "A complete example"}
 
 
 # Guide pages whose python blocks are signature fragments rather than a script a
-# reader could run. `reference.md` documents call signatures one at a time and is
-# not meant to execute.
-NON_RUNNABLE_PAGES = {"reference.md"}
+# reader could run. The pages in docs/reference/ are such fragments as well, but the
+# glob below takes docs/*.md only and never reaches them.
+NON_RUNNABLE_PAGES: set[str] = set()
 
 
 def unrunnable_pages() -> list[str]:

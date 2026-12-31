@@ -54,7 +54,7 @@ string is rejected rather than read as its characters.
 A failed fit has an `.error`, no fit and empty `.warnings`: no check ran on it, so test
 `.error` first. For a successful fit, under either retention, `.warnings` holds the
 fit's failed or unavailable checks as `BatchResult.warnings()` reports them (see
-[fit warnings](reference.md#fit-warnings-and-batch-triage)); an empty tuple then means
+[fit warnings](reference/results.md#fit-warnings-and-batch-triage)); an empty tuple then means
 every check passed, not that the posterior is right. Inspect the diagnostics too.
 
 Memory is bounded by the current input chunk, its fits, and worker scratch space: the

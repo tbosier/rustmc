@@ -65,7 +65,7 @@ for a local linear trend or a stochastic seasonal.
 Every forecast requires finite future `exog` with shape `(steps, features)`.
 Columns have positional identity: supply them in the same order used for fitting.
 If both designs are DataFrames, `forecast()` raises when their
-[column names](reference.md#exog-column-names) or the order of them differ. It cannot
+[column names](reference/forecasting-workflow.md#exog-column-names) or the order of them differ. It cannot
 detect swapped columns in an array. Constant or collinear columns are allowed under
 proper priors, but their separate effects can remain weakly identified, especially
 alongside a structural level or trend.
@@ -154,7 +154,7 @@ forecast = varying.forecast(y, steps=12, future_observation_rows=Z_future)
 
 The future row count must equal `steps`; every row width must equal state dimension.
 If both sets of rows are DataFrames, `forecast()` also checks their
-[column names](reference.md#exog-column-names).
+[column names](reference/forecasting-workflow.md#exog-column-names).
 Joint forecast covariance uses both corresponding horizon rows. Transition and
 process matrices remain constant. These fixed-parameter forecasts still condition on
 the supplied variances, unlike the fitted Bayesian regression forecasts.

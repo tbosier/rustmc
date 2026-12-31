@@ -44,9 +44,9 @@ _Diagnostic = TypedDict(
         "mcse_mean": float | None,
     },
 )
-# One record per failed or unavailable check; see docs/reference.md, "Fit
-# warnings and batch triage". `value` is None when the check could not compute
-# one; `chain` is set for the per-chain E-BFMI check only.
+# One record per failed or unavailable check; see "Fit warnings and
+# batch triage" in docs/reference/results.md. `value` is None when the check could
+# not compute one; `chain` is set for the per-chain E-BFMI check only.
 _WarningCode = Literal[
     "r_hat",
     "ess_bulk",
@@ -71,8 +71,8 @@ _FitWarning = TypedDict(
         "message": str,
     },
 )
-# One record per reason not to trust a Pathfinder run; see docs/reference.md,
-# "Pathfinder". `path` is set for `path_failed` only.
+# One record per reason not to trust a Pathfinder run; see "PathfinderResult"
+# in docs/reference/fitting.md. `path` is set for `path_failed` only.
 _PathfinderWarning = TypedDict(
     "_PathfinderWarning",
     {

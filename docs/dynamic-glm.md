@@ -40,7 +40,7 @@ For predictors, pass finite `exog[group][time][feature]` to `fit` and `forecast`
 An intercept is added automatically. Future design widths must match the fitted
 model, and a future design is required when fitting used predictors. Columns are
 positional. If the designs are lists with one DataFrame per series, their
-[column names](reference.md#exog-column-names) are checked; in arrays, callers must
+[column names](reference/forecasting-workflow.md#exog-column-names) are checked; in arrays, callers must
 preserve the order. For hurdle models, the same design enters separate occurrence and
 positive severity regressions; a zero effect in either component can be learned
 independently.

@@ -71,7 +71,17 @@ nav:
     - Batch inference: examples/batch-inference.md
     - High-dimensional regression: examples/large-linear-regression.md
     - Forecast calibration: examples/forecast-calibration.md
-  - API reference: reference.md
+  - API reference:
+    - Overview: reference/index.md
+    - Building models: reference/building-models.md
+    - Fitting: reference/fitting.md
+    - Results and diagnostics: reference/results.md
+    - Forecasting models: reference/forecasting-models.md
+    - Structural and state-space models: reference/structural-models.md
+    - Counts and amounts: reference/counts-and-amounts.md
+    - Forecasting workflow: reference/forecasting-workflow.md
+    - Decisions and reconciliation: reference/decisions-and-reconciliation.md
+    - Exceptions: reference/exceptions.md
   - Project:
     - Architecture:
       - Compiled models: architecture/compiled-model.md
