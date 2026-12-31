@@ -1,0 +1,38 @@
+name: Wrong result or bug
+description: A fit, forecast or diagnostic is wrong, or something raises, crashes or never finishes.
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What goes wrong
+      description: What you did, what you expected, and what you got. Start with why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Smallest example that shows it
+      description: Simulated data is best. Include the seed. If you cannot reproduce it, say what you saw.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: For a fit, paste `fit.warnings()` and `fit.summary()`. A batch has them on each of its fits, not on the batch.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+      description: From `python -c "import rustmc, platform; print(rustmc.__version__, platform.platform())"`
+      placeholder: 0.17.0 Linux-6.18-x86_64
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Who is affected, and since when
+      description: Which models or calls, which versions if you know, and any way around it.

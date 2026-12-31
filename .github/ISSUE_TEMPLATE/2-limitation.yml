@@ -1,0 +1,30 @@
+name: Limitation or design problem
+description: Something the library cannot do, does too slowly, or is built in a way that holds it back.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: Who runs into it and what it costs them. Describe the problem before any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: A measurement with its command, a link to the code, or a workload that fails.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What would be true once this is solved, stated so that somebody else can check it.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: Approaches you see, and what each would break.

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/tbosier/rustmc/security
+    about: Report it in private, not in a public issue.
+  - name: Documentation
+    url: https://tbosier.github.io/rustmc/
+    about: Guides and the API reference.
