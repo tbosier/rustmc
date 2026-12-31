@@ -17,4 +17,4 @@ crate-type = ["cdylib"]
 rustmc_core = { path = "../rust_core", version = "0.17.0" }
 pyo3 = { version = "0.25", features = ["extension-module", "abi3-py39"] }
 numpy = "0.25"
-ndarray = "0.16"
+ndarray = "0.17"
