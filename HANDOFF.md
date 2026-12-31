@@ -50,6 +50,10 @@ instead. The macOS job was canceled before it started, so those tests still have
 A Mac job that shows as failed or canceled after 15 minutes without a runner is not a test
 failure. Run `gh run rerun RUN_ID --failed`.
 
+**#112 to #117** come from Dependabot, which #107 turned on. Nobody has read them yet. Take
+care with rand and rand_distr (#113, #114): a new version can change every seeded draw, and
+with it the example pages and the tests that expect fixed numbers.
+
 ## Branches without a pull request
 
 **`docs/site-design`** (part of #105). The new look of the site, a new front page, figures
