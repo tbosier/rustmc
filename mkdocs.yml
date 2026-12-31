@@ -1,27 +1,31 @@
 site_name: rustmc
-site_description: Bayesian models in Python. Inference in Rust.
+site_description: Bayesian models and forecasts in Python, with the sampling done in Rust.
 site_url: https://tbosier.github.io/rustmc
 repo_url: https://github.com/tbosier/rustmc
 repo_name: tbosier/rustmc
 
 theme:
   name: material
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
+  # Colors and fonts are in docs/assets/site.css. The site opens in the reader's own
+  # light or dark setting, and the button changes it.
   palette:
-    - scheme: slate
-      primary: deep orange
-      accent: orange
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
-    - scheme: default
-      primary: deep orange
-      accent: orange
+        icon: material/weather-night
+        name: Use dark colors
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
-  font:
-    text: Inter
-    code: JetBrains Mono
+        icon: material/weather-sunny
+        name: Use light colors
+  font: false
   features:
     # Top-level nav entries become tabs; their children are grouped headings in
     # the sidebar rather than a single long expandable tree.
@@ -38,6 +42,9 @@ theme:
     - content.tabs.link
     - content.code.copy
     - content.code.annotate
+
+extra_css:
+  - assets/site.css
 
 nav:
   - Home: index.md
@@ -71,6 +78,7 @@ nav:
     - Batch inference: examples/batch-inference.md
     - High-dimensional regression: examples/large-linear-regression.md
     - Forecast calibration: examples/forecast-calibration.md
+    - Retail sales forecast: examples/retail-sales.md
   - API reference: reference.md
   - Project:
     - Architecture:
@@ -111,6 +119,7 @@ validation:
 # nothing excluded here is in git; excluding them lets a local strict build pass
 # without anyone having to move the notes aside first.
 exclude_docs: |
+  README.txt
   *.local.md
   *-review.md
 
@@ -127,6 +136,7 @@ markdown_extensions:
   - pymdownx.details
   - tables
   - attr_list
+  - md_in_html
 
 extra:
   social:

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" font-family="'Libre Franklin','Helvetica Neue',Helvetica,Arial,sans-serif" role="img">
+<title>Events paid so far and the estimated total for five cohorts</title>
+<rect width="720" height="300" fill="#0f1d26"/>
+<rect x="160" y="70.0" width="265.8" height="14" fill="#2f6985"/>
+<path d="M425.8,77.0 425.8,77.0" fill="none" stroke="#a8d8ec" stroke-width="2.0" stroke-linejoin="round"/>
+<circle cx="425.8" cy="77.0" r="5.0" fill="#a8d8ec" stroke="#0f1d26" stroke-width="1"/>
+<text x="150.0" y="82.0" fill="#d9e4e9" font-size="13" text-anchor="end" font-weight="400">Origin 0, closed</text>
+<rect x="160" y="112.0" width="224.3" height="14" fill="#2f6985"/>
+<path d="M384.3,119.0 417.5,119.0" fill="none" stroke="#a8d8ec" stroke-width="2.0" stroke-linejoin="round"/>
+<circle cx="392.6" cy="119.0" r="5.0" fill="#a8d8ec" stroke="#0f1d26" stroke-width="1"/>
+<text x="150.0" y="124.0" fill="#d9e4e9" font-size="13" text-anchor="end" font-weight="400">Origin 1, tail open</text>
+<rect x="160" y="154.0" width="99.7" height="14" fill="#2f6985"/>
+<path d="M259.7,161.0 317.8,161.0" fill="none" stroke="#a8d8ec" stroke-width="2.0" stroke-linejoin="round"/>
+<circle cx="276.3" cy="161.0" r="5.0" fill="#a8d8ec" stroke="#0f1d26" stroke-width="1"/>
+<text x="150.0" y="166.0" fill="#d9e4e9" font-size="13" text-anchor="end" font-weight="400">Origin 2</text>
+<rect x="160" y="196.0" width="58.2" height="14" fill="#2f6985"/>
+<path d="M234.8,203.0 326.2,203.0" fill="none" stroke="#a8d8ec" stroke-width="2.0" stroke-linejoin="round"/>
+<circle cx="268.0" cy="203.0" r="5.0" fill="#a8d8ec" stroke="#0f1d26" stroke-width="1"/>
+<text x="150.0" y="208.0" fill="#d9e4e9" font-size="13" text-anchor="end" font-weight="400">Origin 3</text>
+<rect x="160" y="238.0" width="0.0" height="14" fill="#2f6985"/>
+<path d="M243.1,245.0 691.7,245.0" fill="none" stroke="#a8d8ec" stroke-width="2.0" stroke-linejoin="round"/>
+<circle cx="400.9" cy="245.0" r="5.0" fill="#a8d8ec" stroke="#0f1d26" stroke-width="1"/>
+<text x="150.0" y="250.0" fill="#d9e4e9" font-size="13" text-anchor="end" font-weight="400">Origin 4, not started</text>
+<text x="160.0" y="286.0" fill="#a0b3bd" font-size="13" text-anchor="middle" font-weight="400">0</text>
+<text x="243.1" y="286.0" fill="#a0b3bd" font-size="13" text-anchor="middle" font-weight="400">10</text>
+<text x="326.2" y="286.0" fill="#a0b3bd" font-size="13" text-anchor="middle" font-weight="400">20</text>
+<text x="409.2" y="286.0" fill="#a0b3bd" font-size="13" text-anchor="middle" font-weight="400">30</text>
+<text x="492.3" y="286.0" fill="#a0b3bd" font-size="13" text-anchor="middle" font-weight="400">40</text>
+<text x="575.4" y="286.0" fill="#a0b3bd" font-size="13" text-anchor="middle" font-weight="400">50</text>
+<text x="658.5" y="286.0" fill="#a0b3bd" font-size="13" text-anchor="middle" font-weight="400">60</text>
+<rect x="160" y="13" width="20" height="12" fill="#2f6985"/>
+<text x="186.0" y="24.0" fill="#a0b3bd" font-size="13" text-anchor="start" font-weight="400">events paid so far</text>
+<path d="M332,19 362,19" stroke="#a8d8ec" stroke-width="2"/><circle cx="347" cy="19" r="5" fill="#a8d8ec"/>
+<text x="370.0" y="24.0" fill="#a0b3bd" font-size="13" text-anchor="start" font-weight="400">estimated total: median and 90% range</text>
+</svg>

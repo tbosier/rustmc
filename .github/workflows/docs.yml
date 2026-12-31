@@ -51,7 +51,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install docs dependencies
-        run: python -m pip install mkdocs-material
+        run: python -m pip install mkdocs-material==9.8.3
 
       # `inputs` is empty on push and pull_request, so these three steps run
       # only when a caller asks for the check.
@@ -94,6 +94,6 @@ jobs:
 
       # The pages were checked against the package in `build`; deploying needs
       # only mkdocs, which regenerates nothing.
-      - run: python -m pip install mkdocs-material
+      - run: python -m pip install mkdocs-material==9.8.3
 
       - run: mkdocs gh-deploy --force

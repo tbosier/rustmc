@@ -40,6 +40,9 @@ print(np.quantile(calendar.sum(axis=-1), [.025, .5, .975]))
 print(fit.summary())
 ```
 
+![Five cohorts. Bars show events paid so far, and dots with lines show the estimated total and its 90% range. The newer the cohort, the wider the range.](assets/figures/runoff-day.svg#only-light)
+![Five cohorts. Bars show events paid so far, and dots with lines show the estimated total and its 90% range. The newer the cohort, the wider the range.](assets/figures/runoff-night.svg#only-dark)
+
 ## Data and time contract
 
 The input matrix is a two-dimensional float64 NumPy array. Finite cells must be

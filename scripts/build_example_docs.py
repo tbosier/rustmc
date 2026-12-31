@@ -66,6 +66,7 @@ import difflib
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -364,18 +365,25 @@ HAND_WRITTEN: set[str] = set()
 # land there first. So it is checked too.
 #
 # Checked, and deliberately never rewritten. These pages quote their own numbers in
-# the prose around the block: docs/index.md discusses the posterior standard
-# deviation on `offset` going from 0.0156 to 0.0749, and names the rustmc version
-# the output came from. Regenerating the block on its own would leave those
-# sentences describing numbers that are no longer above them. A drift here is for a
-# person to reconcile, block and prose together.
-VERIFIED_SNIPPETS: dict[str, str] = {"index.md": "A complete example"}
+# the prose around the block, or in a caption. Regenerating the block on its own would
+# leave those sentences describing numbers that are no longer above them. A drift here
+# is for a person to reconcile, block and prose together.
+VERIFIED_SNIPPETS: dict[str, str] = {
+    "index.md": "The code for this forecast",
+    "getting-started.md": "Estimate an instrument's gain",
+}
 
 
 # Guide pages whose python blocks are signature fragments rather than a script a
 # reader could run. `reference.md` documents call signatures one at a time and is
 # not meant to execute.
 NON_RUNNABLE_PAGES = {"reference.md"}
+
+
+def with_data(folder: str) -> None:
+    """Put the data files that the pages offer for download next to the code."""
+    for source in (ROOT / "docs" / "assets" / "data").glob("*.csv"):
+        shutil.copy(source, folder)
 
 
 def unrunnable_pages() -> list[str]:
@@ -402,6 +410,7 @@ def unrunnable_pages() -> list[str]:
         if not blocks:
             continue
         with tempfile.TemporaryDirectory() as scratch:
+            with_data(scratch)
             script = Path(scratch) / "page.py"
             script.write_text("\n".join(blocks), encoding="utf-8")
             # Run in the scratch directory, not the repository. Two guides
@@ -446,10 +455,11 @@ def snippet_drift(page_name: str, heading: str, fired: set[str]) -> str:
         return f"{page_name}: {heading!r} has no python block followed by a text block"
 
     with tempfile.TemporaryDirectory() as scratch:
+        with_data(scratch)
         snippet = Path(scratch) / "snippet.py"
         snippet.write_text(found.group("code"), encoding="utf-8")
         done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            [sys.executable, str(snippet)], cwd=ROOT, capture_output=True, text=True
+            [sys.executable, str(snippet)], cwd=scratch, capture_output=True, text=True
         )
     if done.returncode != 0:
         return f"{page_name}: the snippet under {heading!r} exited {done.returncode}\n{done.stderr.rstrip()}"

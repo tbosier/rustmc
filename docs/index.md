@@ -1,138 +1,96 @@
-# rustmc
+---
+hide:
+  - navigation
+---
 
-Bayesian models in Python. Inference in Rust.
+# Bayesian forecasts and models that you run again and again
 
-rustmc is for small, structured models that you fit again and again: regressions,
-calibration curves, group comparisons, and time-series forecasts. You describe the
-model once, compile it once, and then fit it to one dataset after another — a new
-instrument, a new site, a new week of data — keeping the posterior draws for
-prediction and diagnostics.
+<div class="lede" markdown>
+rustmc fits small Bayesian models from Python and does the sampling in Rust. It is made
+for repeated work: a forecast for each product, a calibration for each instrument, a new
+fit every Monday. You get thousands of possible futures instead of one number, so a total
+or a cost keeps its uncertainty.
+</div>
 
 ```bash
 pip install rustmc
 ```
 
-NumPy is the only required dependency. Python 3.9–3.14 are covered by install tests.
+<div class="hero" markdown>
+![Monthly sales of US liquor stores. The last 24 months are a forecast with its 50% and 90% ranges, and dots show what happened. Most dots lie in the lower half of the range.](assets/figures/retail-forecast-day.svg#only-light){ .large }
+![Monthly sales of US liquor stores. The last 24 months are a forecast with its 50% and 90% ranges, and dots show what happened. Most dots lie in the lower half of the range.](assets/figures/retail-forecast-night.svg#only-dark){ .large }
+![Monthly sales of US liquor stores. The last 24 months are a forecast with its 50% and 90% ranges, and dots show what happened. Most dots lie in the lower half of the range.](assets/figures/retail-forecast-phone-day.svg#only-light){ .small }
+![Monthly sales of US liquor stores. The last 24 months are a forecast with its 50% and 90% ranges, and dots show what happened. Most dots lie in the lower half of the range.](assets/figures/retail-forecast-phone-night.svg#only-dark){ .small }
+</div>
 
-## Is this the right library for you?
+<div class="caption" markdown>
+Sales of US beer, wine and liquor stores, forecast two years ahead from the eight years
+before. Dots are what happened. The axis starts at $4 billion. This one went well: 21 of the 24 months fell inside
+the 90% range. Over ten starting dates it was 79% of months, and the
+[example](examples/retail-sales.md) shows where the model fails and why.
+</div>
 
-It probably suits you if you fit the same small model shape repeatedly, in a service
-or a scheduled job; if you want posterior uncertainty carried through to predictions
-rather than a point estimate; or if you need inference to run inside a Rust process.
+## Which model fits your data
 
-It probably does not suit you if you are exploring model space. The modeling language
-is deliberately small — a handful of distributions, elementwise arithmetic, group
-indexing, and matrix products. [PyMC](https://www.pymc.io) and
-[Stan](https://mc-stan.org) cover far more, have much larger ecosystems, and are the
-right default for a model you have not written before. rustmc is not trying to replace
-them. Come here once you know the model and the bottleneck is fitting it often.
+| What you have | Model | Guide |
+|---|---|---|
+| A series with a trend, seasons, or drivers such as price | `StructuralModel` | [Structural forecasts](structural-forecasting.md) |
+| A level that drifts, with or without one season | `BayesianLocalLevel`, `BayesianSeasonalLocalLevel` | [Forecasting workflows](forecasting-workflows.md) |
+| Counts for related groups, such as orders by store | `BayesianDynamicGLM` | [Dynamic counts and pooling](dynamic-glm.md) |
+| Many zeros and an occasional amount | `BayesianHurdleLogNormal` | [Sparse amounts](sparse-amounts.md) |
+| Events that are paid over several later periods | `DirichletMultinomialRunoff` | [Payment runoff](runoff.md) |
+| Forecasts that must add up to a total | `reconcile` | [Reconciliation](reconciliation.md) |
+| A promotion or a price change to measure | `StructuralModel` | [Interventions](interventions.md) |
+| A regression, or a model of your own | `ModelBuilder` | [Get started](getting-started.md), then [custom models](custom-models.md) |
 
-The project is alpha. The Python package is supported; the Rust API is still changing.
+Whichever you choose, [compare it with a simple baseline](forecasting-workflows.md#compare-at-historical-forecast-origins)
+on past dates before you rely on it.
 
-## A complete example
+## The code for this forecast
 
-This estimates an instrument's offset, gain, and measurement noise, then refits the
-same compiled model to a shorter dataset without rebuilding it.
+Download [liquor-store-sales.csv](assets/data/liquor-store-sales.csv) to run it. The model
+adds up a trend and a season on the logarithm of sales.
 
 ```python
 import numpy as np
-import rustmc as rmc
+from rustmc import StructuralComponent as C, StructuralModel, VarianceParameter as V
 
-rng = np.random.default_rng(42)
-x = np.linspace(-2, 2, 100)
-y = 0.3 + 1.2 * x + rng.normal(0, 0.2, x.size)
+sales = np.genfromtxt("liquor-store-sales.csv", delimiter=",", skip_header=1, usecols=1)
+history = np.log(sales[-120:-24])  # eight years; the last two are held out
 
-model = rmc.ModelBuilder()
-offset = model.normal_prior("offset", 0.0, 1.0)
-gain = model.normal_prior("gain", 1.0, 0.5)
-noise = model.half_normal_prior("noise", 0.5)
-model.normal_likelihood("reading", offset + gain * "x", noise, "y")
-compiled = model.compile()
-
-fit = compiled.sample(
-    {"x": x, "y": y}, chains=4, warmup=1000, draws=1000, seed=42,
-    show_progress=False,
+model = StructuralModel(
+    [
+        C.trend("trend", V.inverse_gamma(3, 0.0004), V.fixed(0),
+                initial_mean=[history[0], 0], initial_covariance=[[0.04, 0], [0, 0.0004]]),
+        C.seasonal("season", period=12, harmonics=5, innovation=V.fixed(0),
+                   initial_variance=0.04),
+    ],
+    observation_variance=V.inverse_gamma(3, 0.0008),
 )
-print(fit.summary())
+fit = model.fit(history, chains=4, warmup=1000, draws=1000, seed=1)
+paths = np.exp(fit.forecast(24, seed=2).observation_samples)  # (chain, draw, month)
 
-# Same compiled model, fewer readings. A real second instrument would supply
-# its own x and y here; this reuses the first 40 rows to keep the example short.
-second = compiled.sample(
-    {"x": x[:40], "y": y[:40]}, chains=4, warmup=1000, draws=1000, seed=7,
-    show_progress=False,
-)
-print(second.summary())
+year = paths[:, :, :12].sum(axis=2)
+low, middle, high = np.quantile(year, [0.05, 0.5, 0.95])
+print(f"next 12 months: ${middle:,.0f}M, 90% range ${low:,.0f}M to ${high:,.0f}M")
+print(f"what happened:  ${sales[-24:-12].sum():,.0f}M")
 ```
 
 ```text
-4 chains × 1000 draws per chain
-
-Parameter        mean      std     hdi_3%    hdi_97%   ess_bulk   ess_tail    r_hat  mcse_mean
-──────────────────────────────────────────────────────────────────────────────────────────────
-offset         0.2898   0.0154     0.2622     0.3185       3917       2606   1.0003   0.000245
-gain           1.1790   0.0135     1.1535     1.2039       3447       2391   1.0011   0.000230
-noise          0.1561   0.0114     0.1354     0.1782       3459       2679   1.0006   0.000196
-──────────────────────────────────────────────────────────────────────────────────────────────
-Mean accept rate: 0.92  │  Divergences: 0
-4 chains × 1000 draws per chain
-
-Parameter        mean      std     hdi_3%    hdi_97%   ess_bulk   ess_tail    r_hat  mcse_mean
-──────────────────────────────────────────────────────────────────────────────────────────────
-offset         0.3513   0.0731     0.2153     0.4898       1414       1488   1.0027   0.001939
-gain           1.2359   0.0560     1.1380     1.3494       1374       1532   1.0026   0.001504
-noise          0.1705   0.0199     0.1354     0.2081       1649       1641   1.0035   0.000498
-──────────────────────────────────────────────────────────────────────────────────────────────
-Mean accept rate: 0.94  │  Divergences: 0
+next 12 months: $71,684M, 90% range $67,444M to $76,066M
+what happened:  $68,290M
 ```
 
-CI runs that script on Linux x86-64 and checks that it prints that output. Sampling is
-deterministic for a given seed, build, and platform; digits in the last places can
-differ elsewhere.
+The range for the year comes from adding up each path first. Adding the ends of the monthly
+ranges would give a range that is too wide.
 
-The `hdi_3%` and `hdi_97%` columns are the shortest intervals containing 94% of the
-draws, not equal-tailed quantiles.
+## When to use something else
 
-R-hat near one, ample effective sample size and zero divergences mean the chains that
-ran agree with each other and show no obvious pathology. They cannot show that a region
-of the posterior was never visited — four chains that all miss the same mode agree
-perfectly — and they say nothing about whether the model describes your data. Treat
-them as necessary, not sufficient, and compare predictive draws against observations
-as well.
+rustmc suits you if you know the model and fit it often. It does not suit you if you are
+still looking for the model. Its modeling language is small on purpose: a handful of
+distributions, elementwise arithmetic, group indexing and matrix products.
+[PyMC](https://www.pymc.io) and [Stan](https://mc-stan.org) cover far more and have much
+larger communities. They are the right start for a model that you have not written before.
 
-The data were generated with offset 0.3 and gain 1.2, and both fits cover those values.
-The second is much less certain: the posterior standard deviation on `offset` goes from
-0.0154 to 0.0731. Some of that is the smaller sample and some is the narrower predictor
-range, since `x[:40]` spans only part of the original sweep — the two are not separable
-here. The point is that the width is reported rather than assumed.
-
-## Two inference paths
-
-Models you write with `ModelBuilder` compile to a differentiable graph and are fitted
-by NUTS or HMC. The forecasting models — structural, seasonal, AR, dynamic GLM,
-hurdle, runoff, and the Gaussian hierarchy — are separate hand-written samplers that do
-not use that graph at all. Each exploits structure the general sampler cannot: Gibbs
-over variances with the states integrated out, exact conjugate draws, block elliptical
-slice sampling, or a choice between two kernels, depending on the model.
-
-`diagnostics` is shared, so R-hat, ESS and MCSE are computed by the same code for every
-fit, and `summary()` and `diagnostics()` read the same way wherever you find them. The
-objects around them are not uniform: a graph fit's `predict()` returns a dict of arrays,
-while a forecasting fit's `forecast(steps)` returns a forecast object, and `RunoffFit`
-has neither. The guide for each model says what it returns.
-
-Two things to know about a forecasting fit: it has no notion of a divergence or an
-accept rate, so those fields are `None`; and where its draws are exact and independent
-there is no warmup and no convergence period at all. `sampler_stats` says which kernel
-ran.
-
-## Where to go next
-
-- **[Get started](getting-started.md)** — install, fit the model above, and read the
-  diagnostics.
-- **[Custom graph models](custom-models.md)** — the full expression language,
-  dimensions, prediction, and saving a model.
-- **[Forecasting workflows](forecasting-workflows.md)** — fitting, predicting, and
-  backtesting time series.
-- **[API reference](reference.md)** — per-class arguments, output shapes, and stated
-  limits. It does not yet cover every public class; `StructuralModel` and
-  `BayesianDynamicGLM` are documented in their guides instead.
+rustmc is alpha software. The Python package is supported on Python 3.9 to 3.14 and needs
+only NumPy. The Rust API still changes.

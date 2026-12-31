@@ -8,7 +8,7 @@ python examples/site_effects.py
 python examples/custom_forecast_workflow.py
 ```
 
-Every script generates its own data. Their priors describe those examples; adapt them
+Every script but `retail_sales.py` generates its own data. Their priors describe those examples; adapt them
 to your units. Short runs demonstrate the API. Inspect diagnostics before interpreting
 a fit.
 
@@ -39,6 +39,7 @@ a fit.
 | Example | Use it for |
 |---|---|
 | `custom_forecast_workflow.py` | Structural forecasts and held-out scoring. |
+| `retail_sales.py` | A real monthly series with a trend and a season, forecast at ten dates and compared with what happened. |
 | `forecast_calibration.py` | Comparing a model with the seasonal naive baseline on accuracy, interval coverage, width and PIT values. |
 | `state_space_forecasting.py` | Fixed-parameter local-level, local-trend, and AR(1) forecasts. |
 | `custom_state_space_forecasting.py` | A custom latent state-space system built from explicit matrices. |
